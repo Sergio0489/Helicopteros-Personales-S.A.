@@ -79,7 +79,7 @@ function nativeView(data,account,policy,page){
     for(const kind of ['salvavidas','extintor','flares','botiquin'])
      Object.assign(aircraft,pick(ac,'emerg_'+kind+' emerg_'+kind+'_fechas'));
     aircraft.mantenimiento=records(ac.mantenimiento).filter(m=>m.nombre&&!m.resuelto).map(m=>({
-     ...pick(m,'nombre resuelto'),piezas:list(m.piezas).filter(p=>p.estado==='pedida'&&p.nombre).map(p=>pick(p,'nombre estado fecha_pedido proveedor'))
+     ...pick(m,'nombre createdAt fecha resuelto'),piezas:list(m.piezas).filter(p=>p.estado==='pedida'&&p.nombre).map(p=>pick(p,'nombre estado fecha_pedido proveedor'))
     }));
     out.fleet[id]=aircraft;
    }
