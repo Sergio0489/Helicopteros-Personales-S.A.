@@ -80,8 +80,9 @@ test('Maintenance dates preserve legacy history, use Panama day, save resolution
  let saved=await page.evaluate(()=>previewData.fleet.HP_1784.mantenimiento[3]);
  assert.equal(saved.fecha,'2026-11-20');assert.equal(saved.fecha_resuelto,'2026-11-20');assert.equal(saved.resuelto,true);
  assert.equal(await currentLog.locator('input[aria-label="Fecha de creación del mantenimiento"]').inputValue(),'20/11/2026');assert.equal(await currentLog.locator('input[aria-label="Fecha de cierre del mantenimiento"]').inputValue(),'20/11/2026');
- assert.equal(await page.locator('#bitacora-list-0 > div').first().locator('span').first().textContent(),'Tarea resuelta en el nuevo día');
+ assert.equal(await page.locator('#bitacora-list-0 > div').first().locator('span').first().textContent(),'Reporte: Tarea resuelta en el nuevo día');
  assert.match(await currentLog.innerText(),/Duración: 0d/);
+ assert.match(await currentLog.innerText(),/Se ajustó el freno y se verificó su funcionamiento\./,'The maintenance log shows the work performed');
 
  // The Director can correct historical dates, and those edits persist as ISO dates.
  const currentCreated=currentLog.locator('input[aria-label="Fecha de creación del mantenimiento"]'),currentClosed=currentLog.locator('input[aria-label="Fecha de cierre del mantenimiento"]');
