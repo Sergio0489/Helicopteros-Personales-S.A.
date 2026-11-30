@@ -549,7 +549,7 @@ function buildPanel(ac, data, idx) {
         <div class="card-title">🔧 Pendientes de Taller</div>
         <div style="display:grid;grid-template-columns:1fr 150px 60px auto auto;gap:8px;border-bottom:1px solid var(--dim);padding-bottom:6px;margin-bottom:4px">
           <span style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--muted)">TAREA</span>
-          <span style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--muted)">FECHA DE INICIO</span>
+          <span style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--muted)">FECHA DE CREACIÓN</span>
           <span style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--muted)">DÍAS</span>
           <span></span>
           <span></span>
@@ -859,7 +859,7 @@ function renderMaintList(idx, items) {
     mainRow.style = `display:grid;grid-template-columns:1fr 150px 60px auto auto${director ? ' auto' : ''};gap:8px;align-items:center;margin-bottom:6px`;
     mainRow.innerHTML = `
       <input type="text" class="maint-input" placeholder="Tarea de mantenimiento" value="${m.nombre||''}" onchange="updateMaint(${idx},${mi},'nombre',this.value)">
-      <input type="date" class="maint-input" aria-label="Fecha de inicio de la tarea" title="Fecha de inicio" value="${isoFecha(m.fecha)||''}" onchange="updateMaint(${idx},${mi},'fecha',this.value);renderMaintList(${idx},state[${idx}].mantenimiento)">
+      <input type="date" class="maint-input" aria-label="Fecha de creación del pendiente" title="Fecha de creación" value="${isoFecha(m.fecha)||''}" onchange="updateMaint(${idx},${mi},'fecha',this.value);renderMaintList(${idx},state[${idx}].mantenimiento)">
       <span style="font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--accent);font-weight:700;text-align:center">${dias !== null ? dias + 'd' : '—'}</span>
       <button onclick="togglePiezas(${idx},${mi})" style="font-family:'IBM Plex Mono',monospace;font-size:8px;background:transparent;border:1px solid var(--border);border-radius:8px;padding:2px 7px;cursor:pointer;color:var(--muted)">🔩 Piezas</button>
       <button onclick="resolverTarea(${idx},${mi})" style="font-family:'IBM Plex Mono',monospace;font-size:8px;background:rgba(0,119,68,0.1);border:1px solid var(--ok);border-radius:8px;padding:2px 7px;cursor:pointer;color:var(--ok)">✓ Resuelto</button>
@@ -1301,7 +1301,8 @@ function updateDoc(idx, di, key, val) {
 }
 
 function addMaintRow(idx) {
-  state[idx].mantenimiento.push({ nombre: '', fecha: panamaISO(), resuelto: false, piezas: [] });
+  const createdAt=new Date().toISOString(),id=globalThis.crypto?.randomUUID?.()||'maintenance-'+Date.now()+'-'+Math.random().toString(16).slice(2);
+  state[idx].mantenimiento.push({ id, createdAt, nombre: '', fecha: panamaISO(), resuelto: false, piezas: [] });
   renderMaintList(idx, state[idx].mantenimiento);
 }
 function addDocRow(idx) {
