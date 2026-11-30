@@ -1108,12 +1108,28 @@ function renderSeguimiento(idx) {
     </div>`).join('');
 }
 
+function requestMaintenanceResolution(reg, taskName) {
+  return new Promise(resolve => {
+    const dialog=document.createElement('dialog');dialog.className='record-dialog';
+    dialog.innerHTML='<form><h3>Resolver pendiente de taller · '+escapeRecord(reg)+'</h3><p><strong>Reporte:</strong> '+escapeRecord(taskName)+'</p><label class="full-field">Trabajo realizado · obligatorio<textarea name="resolution" maxlength="2000" rows="5" required placeholder="Describe el trabajo realizado para resolver el pendiente"></textarea></label><div class="record-error" role="alert"></div><div class="record-actions"><button type="button" class="record-btn" data-cancel>Cancelar</button><button type="submit" class="save-btn">Guardar y resolver</button></div></form>';
+    const form=dialog.querySelector('form'),input=form.elements.resolution;let settled=false;
+    const finish=value=>{if(settled)return;settled=true;resolve(value);};
+    dialog.querySelector('[data-cancel]').onclick=()=>dialog.close();
+    input.oninput=()=>input.setCustomValidity('');
+    form.onsubmit=event=>{event.preventDefault();const resolution=input.value.trim();if(!resolution){input.setCustomValidity('Describe el trabajo realizado.');input.reportValidity();return;}finish(resolution);dialog.close();};
+    dialog.addEventListener('close',()=>{finish('');dialog.remove();});
+    document.body.append(dialog);dialog.showModal();input.focus();
+  });
+}
+
 async function resolverTarea(idx, mi) {
+  const task=state[idx]?.mantenimiento?.[mi];if(!task||task.resuelto)return false;
+  const reg=fleet[idx].reg,resolution=await requestMaintenanceResolution(reg,task.nombre);if(!resolution)return false;
   const before=structuredClone(state[idx]);
-  const reg=fleet[idx].reg;
-  const today = panamaISO();
-  state[idx].mantenimiento[mi].resuelto = true;
-  state[idx].mantenimiento[mi].fecha_resuelto = today;
+  const today=panamaISO();
+  state[idx].mantenimiento[mi].resuelto=true;
+  state[idx].mantenimiento[mi].fecha_resuelto=today;
+  state[idx].mantenimiento[mi].resolucion=resolution;
   const draftKey='aircraft:'+reg;
   let saved=false;
   try{
@@ -1170,13 +1186,15 @@ function renderBitacora(idx, items) {
       <span style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--ok);font-weight:700">✓ ${fechaVista(m.fecha_resuelto)||'—'}</span>`;
     return `<div style="padding:8px 12px;border-bottom:1px solid var(--border);background:rgba(0,119,68,0.03)">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:4px">
-        <span style="font-family:'IBM Plex Sans',sans-serif;font-size:11px;font-weight:700;color:var(--text)">${m.nombre}</span>
+        <span style="font-family:'IBM Plex Sans',sans-serif;font-size:11px;font-weight:700;color:var(--text)"><strong>Reporte:</strong> ${escapeRecord(m.nombre)}</span>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           ${dates}
           <span style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--muted)">Duración: ${diasTotal}</span>
           <button onclick="eliminarBitacora(${idx},${origIdx})" style="background:transparent;border:none;color:var(--danger);cursor:pointer;font-size:14px;padding:0 4px" title="Eliminar registro">✕</button>
         </div>
       </div>
+      ${m.description && m.description !== m.nombre ? `<div style="font-family:'IBM Plex Sans',sans-serif;font-size:10px;color:var(--muted);margin:4px 0"><strong>Detalle reportado:</strong> ${escapeRecord(m.description)}</div>` : ''}
+      <div style="font-family:'IBM Plex Sans',sans-serif;font-size:10px;color:var(--text);margin:4px 0"><strong>Trabajo realizado:</strong> ${escapeRecord(m.resolucion||'Sin detalle registrado')}</div>
       ${piezas.length ? `<div style="font-family:'IBM Plex Mono',monospace;font-size:8px;color:var(--muted);margin-top:2px">
         Piezas: ${piezas.map(p => `<span style="margin-right:8px">${p.nombre} (${p.estado||'disponible'})</span>`).join('')}
       </div>` : ''}
