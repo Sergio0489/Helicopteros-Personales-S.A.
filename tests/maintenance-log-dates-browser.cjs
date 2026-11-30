@@ -72,6 +72,9 @@ test('Maintenance dates preserve legacy history, use Panama day, save resolution
  await newTask.fill('Tarea resuelta en el nuevo día');await newTask.press('Tab');
  const row=page.locator('#maint-wrap-0-3');
  await row.getByRole('button',{name:'✓ Resuelto'}).click();
+ const resolutionDialog=page.getByRole('dialog');
+ await resolutionDialog.getByLabel('Trabajo realizado · obligatorio').fill('Se ajustó el freno y se verificó su funcionamiento.');
+ await resolutionDialog.getByRole('button',{name:'Guardar y resolver'}).click();
  await page.waitForFunction(()=>writes.length===1);
  const currentLog=page.locator('#bitacora-list-0 > div').filter({hasText:'Tarea resuelta en el nuevo día'});
  let saved=await page.evaluate(()=>previewData.fleet.HP_1784.mantenimiento[3]);
