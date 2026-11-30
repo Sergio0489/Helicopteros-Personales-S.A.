@@ -1519,7 +1519,7 @@ function tacDifference(previous,current){
   return (b-a)/100;
 }
 function dualTACInputValues(idx){
- const readings={};let any=false,complete=true;const saved=state[idx]||{},changed=(value,prior)=>!Object.is(tacCents(value),tacCents(prior));
+ const readings={};let any=false,complete=true;const saved=typeof state==='undefined'?{}:(state[idx]||{}),changed=(value,prior)=>!Object.is(tacCents(value),tacCents(prior));
  for(const meter of DUAL_TAC_METERS){
   const previous=document.getElementById('tac-'+meter.key+'-anterior-'+idx),current=document.getElementById('tac-'+meter.key+'-actual-'+idx);
   if(!previous||!current)continue;
