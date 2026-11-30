@@ -562,3 +562,17 @@ test('relocation cannot alter history, begin before publication or repeat an unc
  assert.equal(H.reallocatePublished(s,'HP1907','operativo','2026-10-30T10:00:00-05:00').changes.length,0);
  const active=H.reallocatePublished(s,'HP1907','operativo','2026-10-30T07:00:00-05:00');assert.equal(active.changes[0].kind,'review');assert.equal(active.flights[0].aircraft,'HP1907');
 });
+
+test('Joined request choices respect minute gaps and the enabled flight type rules',()=>{
+ const s=base(),a=s.aircraft.find(row=>row.id==='HP1907');
+ a.scheduleWindow={start:'11:45',end:'13:15'};
+ const [slot]=H.requestSlotChoices(a,s.date);
+ assert.deepEqual([slot.start,slot.end],['11:45','13:15']);
+ for(const type of Object.keys(H.flightTypes).filter(type=>H.allowedForType(s,type).includes(a.id))){
+  const q={...request('q1','a',type,a.id,slot.id),start:slot.start,end:slot.end,socioName:'Socio de prueba',delegationNumber:'TEST-104'};
+  assert.equal(H.requestError(s,q),'',type);
+ }
+ a.slots.find(row=>row.id==='b3').start='12:31';
+ assert.deepEqual(H.requestSlotChoices(a,s.date),[]);
+ assert.equal(H.requestCovers(a,slot,s.date),false);
+});

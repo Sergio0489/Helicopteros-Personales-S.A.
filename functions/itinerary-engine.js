@@ -58,6 +58,28 @@ function requestSlots(a,date){
  // window still limits the request; otherwise use its normal enabled blocks.
  return bookingSlots(a.status==='mantenimiento'?{...a,status:'operativo'}:a,date);
 }
+// Keep regular block entry points. Extend short fragments only inside an uninterrupted window.
+function requestSlotChoices(aircraft,date){
+ const slots=requestSlots(aircraft,date).sort((a,b)=>minutes(a.start)-minutes(b.start));
+ const choices=[];
+ for(let first=0;first<slots.length;){
+  let last=first;
+  while(last+1<slots.length&&slots[last].end===slots[last+1].start)last++;
+  const windowStart=minutes(slots[first].start),windowEnd=minutes(slots[last].end);
+  if(windowEnd-windowStart>=MIN_ASSIGNMENT_MINUTES){
+   for(const slot of slots.slice(first,last+1)){
+    const start=minutes(slot.start),end=minutes(slot.end);
+    if(end-start>=MIN_ASSIGNMENT_MINUTES){choices.push(slot);continue;}
+    const from=Math.min(start,windowEnd-MIN_ASSIGNMENT_MINUTES),to=from+MIN_ASSIGNMENT_MINUTES;
+    if(!choices.some(choice=>minutes(choice.start)===from&&minutes(choice.end)===to)){
+     choices.push({...slot,start:timeLabel(from),end:timeLabel(to)});
+    }
+   }
+  }
+  first=last+1;
+ }
+ return choices;
+}
 function requestCovers(a,q,date){return coversWindow(requestSlots(a,date),q);}
 function assignmentEligible(a,state){return !!a&&a.status==='operativo'&&(!Array.isArray(state?.assignmentAircraftIds)||state.assignmentAircraftIds.includes(a.id));}
 function covers(a,q,date){return coversWindow(bookingSlots(a,date),q);}
@@ -551,7 +573,7 @@ function simulate(state){
  }
  return {assignments,results:results.sort((a,b)=>a.created-b.created)};
 }
-const api={slots,fleet,minutes,overlaps,active,validWindow,coversWindow,availabilityBounds,availabilityStart,availabilityEnd,bookable,bookingSlots,requestSelectable,requestSlots,requestCovers,assignmentEligible,covers,scheduleWindowError,operatingHoursWarning,operatingHoursError,directorWindowAvailable,flightAvailable,isNightFlight,nightPublication,sourceSnapshot,timeError,validateSlots,requestError,reservationGate,panamaClock,operationalAlerts,competingRequests,studentConflicts,sameStudentConflict,prepareApproval,publishedChange,publicationNotice,canCancelRelocated,reallocatePublished,restorePublished,directorFlightError,pilotCanRequest,canSchedule,allowedForType,defaultTypeRules,normalizeRequest,typeHint,flightTypeLabel,typeConfigAircraft,canChooseFlightType,routeError,normalizeRoute,delegationNumberError,flightDataError,simulate,fitRequest,fitDeviation,MIN_ASSIGNMENT_MINUTES,flightTypes,typeOf,aircraftOrder,compatible};
+const api={slots,fleet,minutes,overlaps,active,validWindow,coversWindow,availabilityBounds,availabilityStart,availabilityEnd,bookable,bookingSlots,requestSelectable,requestSlots,requestSlotChoices,requestCovers,assignmentEligible,covers,scheduleWindowError,operatingHoursWarning,operatingHoursError,directorWindowAvailable,flightAvailable,isNightFlight,nightPublication,sourceSnapshot,timeError,validateSlots,requestError,reservationGate,panamaClock,operationalAlerts,competingRequests,studentConflicts,sameStudentConflict,prepareApproval,publishedChange,publicationNotice,canCancelRelocated,reallocatePublished,restorePublished,directorFlightError,pilotCanRequest,canSchedule,allowedForType,defaultTypeRules,normalizeRequest,typeHint,flightTypeLabel,typeConfigAircraft,canChooseFlightType,routeError,normalizeRoute,delegationNumberError,flightDataError,simulate,fitRequest,fitDeviation,MIN_ASSIGNMENT_MINUTES,flightTypes,typeOf,aircraftOrder,compatible};
 if(typeof module==='object'&&module.exports)module.exports=api;else root.HPItinerary=api;
 })(typeof globalThis==='object'?globalThis:this);
 

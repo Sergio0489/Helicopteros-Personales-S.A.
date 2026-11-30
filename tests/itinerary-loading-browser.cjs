@@ -399,3 +399,52 @@ test('A Multi request started from a monomotor uses HP880BL hours outside the mo
  await form.locator('[name="flightType"]').selectOption('multi');
  assert.equal(await windowNotice.isVisible(),false);assert.equal(await submit.isEnabled(),true);
 });
+
+test('Saved close review shows each request once and labels only the manual approval',async t=>{
+ const page=await app(t),result=response(),s=result.state;
+ s.draftMode=true;
+ s.requests=initial().requests.slice(0,2);
+ s.confirmed=s.requests.map((q,i)=>({...q,id:'flight-'+i,sourceRequestId:q.id,fixed:i===0,directorApproved:i===0}));
+ s.lastResults=s.requests.map(q=>({...q,status:'assigned',assignedAircraft:q.aircraft}));
+ await page.evaluate(result=>resolveRead(result),result);
+ await page.locator('[data-preview]').click();
+ const cards=page.locator('dialog .hp-notice').filter({hasText:'Solicitó:'});
+ assert.equal(await cards.count(),2);
+ assert.match(await cards.filter({hasText:'Piloto B'}).innerText(),/Aprobado por Dirección/);
+ assert.match(await cards.filter({hasText:'Piloto A'}).innerText(),/Asignación actual del borrador/);
+});
+
+test('Official WhatsApp text excludes held and blocked night flights',async t=>{
+ const page=await app(t),result=response(),s=result.state,flight=s.confirmed[0];
+ s.published=true;
+ s.confirmed=[{...flight,route:'PUBLICADO'},
+  {...flight,id:'held',route:'RETENIDO',publicationStatus:'held'},
+  {...flight,id:'night',route:'NOCTURNO',start:'18:30',end:'20:00'}];
+ await page.evaluate(result=>resolveRead(result),result);
+ const link=page.getByRole('link',{name:'Compartir horario por WhatsApp'});
+ const shared=new URL(await link.getAttribute('href')).searchParams.get('text');
+ assert.match(shared,/PUBLICADO/);
+ assert.doesNotMatch(shared,/RETENIDO|NOCTURNO/);
+});
+
+test('Pilot submits a 90-minute request spanning two short blocks',async t=>{
+ const page=await app(t,390),result=response(),s=result.state;
+ result.rights={role:'pilot',request:true,pilot:'a',boxes:{planner:true,flights:true,requests:true}};
+ s.students=[{id:'student:demo',name:'Alumno de Prueba',kind:'student'}];
+ const aircraft=s.aircraft.find(a=>a.id==='HP1907');
+ aircraft.scheduleWindow={start:'11:45',end:'13:15'};
+ s.scheduleWindow=aircraft.scheduleWindow;
+ await page.evaluate(result=>{window.commandResult=result;resolveRead(result);},result);
+ await page.locator('[data-slot="HP1907:b2"]').click();
+ const form=page.locator('dialog form');
+ assert.equal(await form.locator('[name=start]').inputValue(),'11:45');
+ assert.equal(await form.locator('[name=end]').inputValue(),'13:15');
+ await form.locator('[name=flightType]').selectOption('privado');
+ await form.locator('[name=studentName]').fill('Alumno');
+ await form.locator('[data-person-suggestion="student:demo"]').click();
+ for(const [i,code] of ['MPMG','MPDA','MPMG'].entries())await form.locator('[name="routePart'+(i+1)+'"]').fill(code);
+ await form.locator('[type=submit]').click();
+ await page.locator('dialog').waitFor({state:'detached'});
+ const [command]=await page.evaluate(()=>itineraryCommands);
+ assert.deepEqual([command.flight.start,command.flight.end],['11:45','13:15']);
+});
