@@ -13,8 +13,9 @@ async function run(saveOK){
  const messages={};
  const context={state,fleet:[{reg:'HP1819'}],aircraftDirty:new Set(),structuredClone,Date,
    window:{DraftRecovery:{capture(){},clear:async()=>{}}},
+   requestMaintenanceResolution:async(reg,name)=>{assert.equal(reg,'HP1819');assert.equal(name,'Revisar freno');return 'Se ajustó el freno y se verificó su funcionamiento.';},
    panamaISO:()=> '2026-11-18',fechaVista:s=>s,
-   saveData:async(reg,data)=>{saveCalls++;assert.equal(reg,'HP1819');assert.equal(data.mantenimiento[0].resuelto,true);return saveOK;},
+   saveData:async(reg,data)=>{saveCalls++;assert.equal(reg,'HP1819');assert.equal(data.mantenimiento[0].resuelto,true);assert.equal(data.mantenimiento[0].resolucion,'Se ajustó el freno y se verificó su funcionamiento.');return saveOK;},
    savePanel:async()=>{legacySaveCalls++;return false;},
    refreshPanel(){},renderMaintList(){maintenanceRenders++;},renderBitacora(){logRenders++;},
    updateUndoButtons(){},updateSummary(){},setTimeout(){},
@@ -26,9 +27,9 @@ async function run(saveOK){
 }
 (async()=>{
  const saved=await run(true);
- assert.equal(saved.result,true);assert.equal(saved.state.resuelto,true);assert.equal(saved.saveCalls,1);assert.equal(saved.legacySaveCalls,0);
+ assert.equal(saved.result,true);assert.equal(saved.state.resuelto,true);assert.equal(saved.state.resolucion,'Se ajustó el freno y se verificó su funcionamiento.');assert.equal(saved.saveCalls,1);assert.equal(saved.legacySaveCalls,0);
  assert.equal(saved.maintenanceRenders,1);assert.equal(saved.logRenders,1);assert.equal(saved.message,'✓ Guardado');
  const failed=await run(false);
- assert.equal(failed.result,false);assert.equal(failed.state.resuelto,false);assert.equal(failed.saveCalls,1);assert.equal(failed.maintenanceRenders,0);assert.equal(failed.message,'✗ Error al guardar');
+ assert.equal(failed.result,false);assert.equal(failed.state.resuelto,false);assert.equal(failed.state.resolucion,undefined);assert.equal(failed.saveCalls,1);assert.equal(failed.maintenanceRenders,0);assert.equal(failed.message,'✗ Error al guardar');
  console.log('PASS: workshop resolution saves directly and restores the task when saving fails');
 })().catch(error=>{console.error(error);process.exitCode=1;});

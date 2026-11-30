@@ -52,7 +52,7 @@ async function handle(db,{user,account,actor,body,now=()=>new Date().toISOString
    }
    if(!Array.isArray(aircraft.mantenimiento))aircraft.mantenimiento=aircraft.mantenimiento&&typeof aircraft.mantenimiento==='object'?Object.values(aircraft.mantenimiento):[];
    taskId=newTaskId;
-   aircraft.mantenimiento.push({id:taskId,nombre:'Reporte de piloto: '+description,fecha:panamaDate(createdAt),resuelto:false,piezas:[],reportadoPor:pilot.nombre||account.profile?.name||user.email,reportadoPorUid:user.uid,reportadoAt:createdAt,reportIdempotencyKey:idempotencyKey,reportOperation:operation,registration,description});
+   aircraft.mantenimiento.push({id:taskId,createdAt,nombre:'Reporte de piloto: '+description,fecha:panamaDate(createdAt),resuelto:false,piezas:[],reportadoPor:pilot.nombre||account.profile?.name||user.email,reportadoPorUid:user.uid,reportadoAt:createdAt,reportIdempotencyKey:idempotencyKey,reportOperation:operation,registration,description});
    data.operationalNotices||=[];data.operationalNotices.push({id:'aircraft-report:'+taskId,kind:'aircraft-report',aircraft:registration.replaceAll('_','-'),taskId,createdAt,recipients:[{kind:'group',id:'mechanics'},{kind:'group',id:'pilots'}],message:'Reporte de piloto para '+registration.replaceAll('_','-')+': '+description});data.operationalNotices=data.operationalNotices.slice(-500);
    savedOperation=operation;return require('./audit').attach(root,{...remember(),payload:JSON.stringify(data),operation,revision:(root.revision||0)+1,updatedAt:createdAt,updatedBy:user.uid},actor,'dashboard','Reporte de aeronave por piloto');
   }catch(error){failure=error.message;return;}
