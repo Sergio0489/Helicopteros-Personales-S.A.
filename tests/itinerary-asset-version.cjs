@@ -20,7 +20,7 @@ test('Director and role frames load the repaired itinerary engine through the sa
  assert(mobile,'The mobile itinerary stylesheet must be available to both views');
  assert.equal(mobile[1],ui[1],'Director stylesheet and itinerary UI must refresh together');
  assert.equal(mobile[1],native[1],'RoleMainView must request the same fresh stylesheet version');
- assert(loader.includes("'itinerary.css','itinerary-mobile-fixes.css''),'RoleMainView must fetch the mobile itinerary stylesheet');
+ assert(loader.includes("'itinerary.css','itinerary-mobile-fixes.css'"),'RoleMainView must fetch the mobile itinerary stylesheet');
  assert(loader.includes('itineraryUI,itineraryCSS,itineraryMobileCSS,chart'),'RoleMainView must bind the mobile stylesheet to its bundle');
  assert(loader.includes("schoolCSS+'\\n'+itineraryCSS+'\\n'+itineraryMobileCSS"),'RoleMainView must append mobile overrides after the base itinerary stylesheet');
 });
