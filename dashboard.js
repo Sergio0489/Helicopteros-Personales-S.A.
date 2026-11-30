@@ -1519,13 +1519,14 @@ function tacDifference(previous,current){
   return (b-a)/100;
 }
 function dualTACInputValues(idx){
- const readings={};let any=false,complete=true;
+ const readings={};let any=false,complete=true;const saved=state[idx]||{},changed=(value,prior)=>!Object.is(tacCents(value),tacCents(prior));
  for(const meter of DUAL_TAC_METERS){
   const previous=document.getElementById('tac-'+meter.key+'-anterior-'+idx),current=document.getElementById('tac-'+meter.key+'-actual-'+idx);
   if(!previous||!current)continue;
   previous.setCustomValidity('');
   let delta=tacDifference(previous.value,current.value);if(Number.isFinite(delta)&&delta<=0)delta=NaN;
-  if(current.value!==''||previous.value!=='')any=true;
+  // Los TAC anteriores guardados son la base de la próxima lectura, no una lectura incompleta nueva.
+  if(changed(previous.value,saved[meter.previous])||changed(current.value,saved[meter.current]))any=true;
   current.setCustomValidity(current.value!==''&&Number.isNaN(delta)?meter.label+': el TAC actual debe ser mayor al anterior, con máximo 5 dígitos y 2 decimales.':'');
   if(current.value===''||previous.value===''||!Number.isFinite(delta))complete=false;
   readings[meter.key]={previous:previous.value,current:current.value,delta,label:meter.label,manualOverride:current.dataset.manualOverride==='true'};
@@ -1742,7 +1743,8 @@ async function savePanelInternal(idx){
   const dualInputs=dual?dualTACInputValues(idx):null;
   let delta=null,meterLog=null,priorRaw='',currentRaw='';
   if(dual){
-    if(!dualInputs.any&&((Number(document.getElementById('horas_diarias-'+idx)?.value)||0)>0||(Number(document.getElementById('horas-venc-dia-'+idx)?.value)||0)>0)){alert('Para registrar horas en esta aeronave, ingresa el TAC anterior y actual de ambos motores y el TAC anterior de Hobbs. El TAC actual de Hobbs se calcula automáticamente.');return false;}
+    const manualHoursError=['horas_diarias-','horas-venc-dia-'].some(id=>document.getElementById(id+idx)?.dataset.manualError),manualHoursOverride=document.getElementById('tac-hobbs-actual-'+idx)?.dataset.manualOverride==='true';
+    if(!dualInputs.any&&(manualHoursError||manualHoursOverride)&&((Number(document.getElementById('horas_diarias-'+idx)?.value)||0)>0||(Number(document.getElementById('horas-venc-dia-'+idx)?.value)||0)>0)){alert('Para registrar horas en esta aeronave, ingresa el TAC anterior y actual de ambos motores y el TAC anterior de Hobbs. El TAC actual de Hobbs se calcula automáticamente.');return false;}
     if(dualInputs.any&&!dualInputs.complete){const missing=DUAL_TAC_METERS.map(m=>({m,p:document.getElementById('tac-'+m.key+'-anterior-'+idx),c:document.getElementById('tac-'+m.key+'-actual-'+idx)})).find(x=>!x.p.value||!x.c.value);if(missing){const needsPrevious=!missing.p.value||missing.m.key==='hobbs',field=needsPrevious?missing.p:missing.c;field.setCustomValidity(needsPrevious?'Ingresa un TAC anterior válido de '+missing.m.label+'.':'Ingresa el TAC actual de '+missing.m.label+'.');field.reportValidity();}else document.querySelector('#panel-'+idx+' input:invalid')?.reportValidity();return false;}
     if(dualInputs.any){const winner=dualInputs.readings.left.delta>=dualInputs.readings.right.delta?'left':'right';delta=dualInputs.readings.hobbs.delta;meterLog={};for(const meter of DUAL_TAC_METERS){const reading=dualInputs.readings[meter.key],stem=meter.key==='left'?'tacLeft':meter.key==='right'?'tacRight':'hobbs';meterLog[stem+'Previous100']=tacCents(reading.previous);meterLog[stem+'Current100']=tacCents(reading.current);meterLog[stem+'Hours100']=meter.key==='hobbs'?Math.round(delta*100):Math.round(reading.delta*100);if(meter.key==='hobbs')meterLog.hobbsMeasuredHours100=Math.round(reading.delta*100);}meterLog.hobbsAccountingSource=winner;}
   }else{
