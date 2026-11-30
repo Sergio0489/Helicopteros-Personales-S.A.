@@ -43,7 +43,7 @@ async function app(t,role,initial=fixture()){
 
 test('Maintenance dates preserve legacy history, use Panama day, save resolution, and allow director edits',async t=>{
  const page=await app(t);
- const pending=page.locator('#maint-list-0 input[aria-label="Fecha de inicio de la tarea"]').first();
+ const pending=page.locator('#maint-list-0 input[aria-label="Fecha de creación del pendiente"]').first();
  assert.equal(await pending.inputValue(),'18/11/2026','Legacy pending dates display DD/MM/YYYY');
  const historical=page.locator('#bitacora-list-0 > div').filter({hasText:'Inspección histórica'});
  const created=historical.locator('input[aria-label="Fecha de creación del mantenimiento"]');
@@ -55,26 +55,34 @@ test('Maintenance dates preserve legacy history, use Panama day, save resolution
  // 04:30 UTC is still the prior calendar day in Panama (UTC-5).
  await page.getByRole('button',{name:'+ Agregar tarea',exact:true}).click();
  let newTask=page.locator('#maint-list-0 input[placeholder="Tarea de mantenimiento"]').last();
- assert.equal(await page.locator('#maint-list-0 input[aria-label="Fecha de inicio de la tarea"]').last().inputValue(),'19/11/2026');
+ assert.equal(await page.locator('#maint-list-0 input[aria-label="Fecha de creación del pendiente"]').last().inputValue(),'19/11/2026');
  assert.equal(await page.evaluate(()=>state[0].mantenimiento.at(-1).fecha),'2026-11-19');
+ assert.ok(await page.evaluate(()=>state[0].mantenimiento.at(-1).createdAt),'Manual task retains its creation timestamp');
+ assert.ok(await page.evaluate(()=>state[0].mantenimiento.at(-1).id),'Manual task receives a stable record id');
  await newTask.fill('Tarea al cruzar medianoche de Panamá');await newTask.press('Tab');
 
  // 05:30 UTC is the new day in Panama.
  await page.clock.setSystemTime(new Date('2026-11-20T05:30:00Z'));
  await page.getByRole('button',{name:'+ Agregar tarea',exact:true}).click();
  newTask=page.locator('#maint-list-0 input[placeholder="Tarea de mantenimiento"]').last();
- assert.equal(await page.locator('#maint-list-0 input[aria-label="Fecha de inicio de la tarea"]').last().inputValue(),'20/11/2026');
+ assert.equal(await page.locator('#maint-list-0 input[aria-label="Fecha de creación del pendiente"]').last().inputValue(),'20/11/2026');
  assert.equal(await page.evaluate(()=>state[0].mantenimiento.at(-1).fecha),'2026-11-20');
+ assert.ok(await page.evaluate(()=>state[0].mantenimiento.at(-1).createdAt),'Second manual task retains its creation timestamp');
+ assert.ok(await page.evaluate(()=>state[0].mantenimiento.at(-1).id),'Second manual task receives a stable record id');
  await newTask.fill('Tarea resuelta en el nuevo día');await newTask.press('Tab');
  const row=page.locator('#maint-wrap-0-3');
  await row.getByRole('button',{name:'✓ Resuelto'}).click();
+ const resolutionDialog=page.getByRole('dialog');
+ await resolutionDialog.getByLabel('Trabajo realizado · obligatorio').fill('Se ajustó el freno y se verificó su funcionamiento.');
+ await resolutionDialog.getByRole('button',{name:'Guardar y resolver'}).click();
  await page.waitForFunction(()=>writes.length===1);
  const currentLog=page.locator('#bitacora-list-0 > div').filter({hasText:'Tarea resuelta en el nuevo día'});
  let saved=await page.evaluate(()=>previewData.fleet.HP_1784.mantenimiento[3]);
  assert.equal(saved.fecha,'2026-11-20');assert.equal(saved.fecha_resuelto,'2026-11-20');assert.equal(saved.resuelto,true);
  assert.equal(await currentLog.locator('input[aria-label="Fecha de creación del mantenimiento"]').inputValue(),'20/11/2026');assert.equal(await currentLog.locator('input[aria-label="Fecha de cierre del mantenimiento"]').inputValue(),'20/11/2026');
- assert.equal(await page.locator('#bitacora-list-0 > div').first().locator('span').first().textContent(),'Tarea resuelta en el nuevo día');
+ assert.equal(await page.locator('#bitacora-list-0 > div').first().locator('span').first().textContent(),'Reporte: Tarea resuelta en el nuevo día');
  assert.match(await currentLog.innerText(),/Duración: 0d/);
+ assert.match(await currentLog.innerText(),/Se ajustó el freno y se verificó su funcionamiento\./,'The maintenance log shows the work performed');
 
  // The Director can correct historical dates, and those edits persist as ISO dates.
  const currentCreated=currentLog.locator('input[aria-label="Fecha de creación del mantenimiento"]'),currentClosed=currentLog.locator('input[aria-label="Fecha de cierre del mantenimiento"]');
