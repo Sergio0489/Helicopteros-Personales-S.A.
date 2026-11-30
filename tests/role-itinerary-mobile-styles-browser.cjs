@@ -29,7 +29,7 @@ test('itinerary toolbar and WhatsApp button align on desktop, iPhone and iPad',a
    '<a class="hp-primary hp-tool-action" href="https://wa.me/?text=Horario%20ficticio">Compartir horario por WhatsApp</a>',
    ...['Agendar vuelo','Horario monomotores','Prioridades de asignación','Aeronaves por tipo de vuelo','Prioridad de monomotores','Revisar cierre','Publicar horario'].map(label=>'<button type="button">'+label+'</button>')
   ].join('');
-  await page.setContent('<style>'+baseCSS+'\n'+mobileCSS+'</style><main class="hp-itinerary"><div class="hp-tools"><div class="hp-tool-filter"><label>Categoría<select><option>Todas</option></select></label><button type="button">Actualizar</button></div><div class="hp-tool-buttons">'+actions+'</div><label class="hp-check hp-tool-night"><input type="checkbox">Habilitar horario nocturno</label></div></main>');
+  await page.setContent('<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>'+baseCSS+'\n'+mobileCSS+'</style></head><body><main class="hp-itinerary"><div class="hp-tools"><div class="hp-tool-filter"><label>Categoría<select><option>Todas</option></select></label><button type="button">Actualizar</button></div><div class="hp-tool-buttons">'+actions+'</div><label class="hp-check hp-tool-night"><input type="checkbox">Habilitar horario nocturno</label></div></main></body></html>');
   const grid=page.locator('.hp-tool-buttons');
   const layout=await grid.evaluate(el=>{
    const style=getComputedStyle(el),box=el.getBoundingClientRect();
