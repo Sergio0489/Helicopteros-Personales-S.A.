@@ -15,5 +15,5 @@ test('Director and role frames load the repaired itinerary engine through the sa
  assert.notEqual(native[1],'20261112-maintenance-duration-1','Do not retain the older role bundle cache key');
  assert.notEqual(ui[1],'20261125-mobile-route-picker-1','The prior mobile itinerary must refresh its dossier form');
  assert.equal(html.match(/href="itinerary-mobile-fixes\.css\?v=([^"\s]+)"/)?.[1],ui[1],'Keep mobile styles and itinerary script on the same release');
- assert.equal(dashboard[1],'20261129-whatsapp-workshop-1','Director dashboard cache key must match the combined itinerary release');
+ assert.equal(dashboard[1],'20261129-itinerary-toolbar-1','Director dashboard cache key must match the combined itinerary release');
 });
