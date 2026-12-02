@@ -180,6 +180,49 @@ test('Director cannot add an aircraft excluded by the saved cutoff; grounded sel
  assert.match(ui,/E\.requestSelectable\(a\)/);assert.match(ui,/MANTENIMIENTO\. Puedes enviar la solicitud/);
 });
 
+test('Director can manually edit and approve draft flights on aircraft restored after 20:00, while live status and role gates remain enforced',()=>{
+ const data=fixture(),date='2026-11-25',atCutoff='2026-11-24T20:00:00-05:00',afterCutoff='2026-11-24T20:05:00-05:00',later='2026-11-24T20:15:00-05:00',director={user:{uid:'director',email:'director@example.test',emailVerified:true},account:{role:'Director',assignedAt:'2026-11-24T19:00:00-05:00'},director:true};
+ const mono={...request('HP1579'),id:'restored-mono-request',pilot:'p1',status:'pending',studentId:'student:s1',studentName:'Estudiante Uno',route:'MPMG - MPCE - MPMG',note:'',created:1};
+ const multi={...request('HP880BL','multi'),id:'restored-multi-request',pilot:'p1',start:'12:30',end:'15:30',status:'pending',studentId:'student:s2',studentName:'Estudiante Dos',route:'MPMG - MPCE - MPMG',note:'',created:2};
+ M.day(data,date).requests.push(mono,multi);
+ data.fleet.HP_1579.status='mantenimiento';data.fleet.HP_880BL.status='mantenimiento';
+ M.createDraftPlan(data,date,atCutoff);
+ const cutoff=M.day(data,date).draftPlan.operationalAircraftIds;
+ assert.ok(!cutoff.includes('HP1579'));assert.ok(!cutoff.includes('HP880BL'));
+
+ const beforeRestore=structuredClone(data);
+ data.fleet.HP_1579.status='operativo';data.fleet.HP_880BL.status='operativo';
+ M.reconcile(beforeRestore,data,afterCutoff,[]);
+ assert.deepEqual(M.day(data,date).draftPlan.operationalAircraftIds,cutoff,'restoration does not rewrite the historical 20:00 snapshot');
+ const scheduledMono=M.day(data,date).draftPlan.assignments.find(q=>q.sourceRequestId===mono.id);
+ assert.ok(scheduledMono);assert.notEqual(scheduledMono.aircraft,'HP1579','automatic allocation still honors the 20:00 cutoff');
+
+ const editId=scheduledMono.id;
+ M.apply(data,director,{date,command:'flight',id:editId,originalDate:date,originalRevision:M.day(data,date).revision,actionId:'director-restore-mono-0001',revision:M.day(data,date).revision,flight:{...scheduledMono,aircraft:'HP1579'}},afterCutoff);
+ const edited=M.day(data,date).draftPlan.assignments.find(q=>q.id===editId);
+ assert.equal(edited.aircraft,'HP1579');assert.equal(edited.directorOperationalOverride,'HP1579');
+
+ const pilotActor={user:{uid:'pilot-user',email:'piloto@example.test',emailVerified:true},account:{role:'Piloto',assignedAt:'2026-11-24T19:00:00-05:00'}};
+ assert.throws(()=>M.apply(data,pilotActor,{date,command:'flight',id:editId,originalDate:date,originalRevision:M.day(data,date).revision,actionId:'pilot-restore-mono-0001',revision:M.day(data,date).revision,flight:{...edited,aircraft:'HP880BL'}},afterCutoff),/Este cargo no puede agendar vuelos/);
+
+ const savedRequest=M.day(data,date).requests.find(q=>q.id===multi.id);
+ data.fleet.HP_880BL.status='grounded';
+ assert.throws(()=>M.apply(data,director,{date,command:'approve',id:multi.id,actionId:'director-restore-multi-denied',revision:M.day(data,date).revision},afterCutoff),/GROUNDED/);
+ data.fleet.HP_880BL.status='operativo';
+ M.apply(data,director,{date,command:'approve',id:savedRequest.id,actionId:'director-restore-multi-0001',revision:M.day(data,date).revision},afterCutoff);
+ const approved=M.day(data,date).draftPlan.assignments.find(q=>q.sourceRequestId===multi.id);
+ assert.ok(approved);assert.equal(approved.aircraft,'HP880BL');assert.equal(approved.directorOperationalOverride,'HP880BL');
+
+ data.fleet.HP_880BL.status='mantenimiento';
+ assert.throws(()=>M.publish(data,date,later),/en mantenimiento/,'publication rechecks that an override aircraft remains operational');
+ assert.equal(M.day(data,date).published,false);
+ data.fleet.HP_880BL.status='operativo';
+ assert.equal(M.publish(data,date,later),true);
+ const flights=data.itinerarios.filter(q=>q.fecha===date);
+ assert.ok(flights.some(q=>q.schedule?.directorOperationalOverride==='HP1579'&&q.aeronave==='HP-1579'));
+ assert.ok(flights.some(q=>q.schedule?.directorOperationalOverride==='HP880BL'&&q.aeronave==='HP-880BL'));
+});
+
 test('a recovered aircraft restores its preconfirmed flights in the private draft before 20:15',()=>{
  const data=fixture(),date='2026-11-25',beforeCutoff='2026-11-24T19:00:00-05:00',atCutoff='2026-11-24T20:00:00-05:00',director={user:{uid:'director',email:'director@example.test',emailVerified:true},account:{role:'Director',assignedAt:beforeCutoff},director:true};
  M.day(data,date).requests.push({...request('HP1907'),id:'new-request-after-cutoff',pilot:'p1',start:'09:30',end:'12:30',status:'pending',studentId:'student:s2',studentName:'Estudiante Dos',route:'MPMG - MPCE - MPMG',created:2});
