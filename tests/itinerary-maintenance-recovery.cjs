@@ -56,3 +56,151 @@ test('status mail accepts Firebase records with an empty flights array omitted',
  await mail.deliver({db,event:{params:{publicationId:publication.id},data:{val:()=>publication}},from:'sender@example.test',recipients:['director@example.test'],send:async message=>({accepted:[message.to]}),now:()=>1000});
  const [receipt]=Object.values(receipts);assert.equal(receipt.status,'sent');assert.equal(receipt.code,'smtp-accepted');
 });
+
+// PR #105: fixed expectations describe the approved state-to-color contract.
+const statusCases=[
+ {status:'operativo',label:'OPERATIVA',background:'#e8f5e9',border:'#2e7d32',color:'#1b5e20'},
+ {status:'mantenimiento',label:'MANTENIMIENTO',background:'#fff8e1',border:'#f9a825',color:'#6d4c00'},
+ {status:'grounded',label:'GROUNDED',background:'#fff0f0',border:'#b4232d',color:'#8f1820'}
+];
+function statusPublication(status){
+ return {id:'aircraft-status-2026-12-01-pr105-'+status+'-001',date:'2026-12-01',notificationType:'aircraft-status',notificationRoles:['Director','Piloto','Mecánico'],pilotRecipients:['pilot-list@example.test'],mechanicRecipients:['mechanic-list@example.test'],aircraftStatus:{aircraft:'HP-FICTICIO-01',status,previous:status==='operativo'?'grounded':'operativo',restoring:status==='operativo'},flights:[]};
+}
+function paragraph(html,label){
+ const matches=[...html.matchAll(/<p\b([^>]*)>([\s\S]*?)<\/p>/g)].filter(([,attributes,body])=>body.startsWith('<b>'+label));
+ assert.equal(matches.length,1,'exactly one '+label+' paragraph');
+ const [,attributes,body]=matches[0],style=attributes.match(/\bstyle="([^"]*)"/);
+ assert.ok(style,'the banner has inline styles for email clients');
+ const styles=Object.fromEntries(style[1].split(';').filter(Boolean).map(declaration=>{
+  const colon=declaration.indexOf(':');return [declaration.slice(0,colon).trim(),declaration.slice(colon+1).trim()];
+ }));
+ return {body,styles};
+}
+function assertStatusBanner(message,expected){
+ const banner=paragraph(message.html,'ALERTA OPERATIVA · ');
+ assert.deepEqual({background:banner.styles.background,border:banner.styles.border,color:banner.styles.color},{background:expected.background,border:'1px solid '+expected.border,color:expected.color},expected.status+' uses its own background, border and text color');
+ assert.ok(!Object.hasOwn(banner.styles,'background-color')||banner.styles['background-color']===expected.background,'background-color must not override the approved banner background');
+ assert.ok(banner.body.startsWith('<b>ALERTA OPERATIVA · HP-FICTICIO-01 · '+expected.label+'</b>'),'the state remains explicit without color');
+ return banner;
+}
+// WCAG relative luminance; compare the unrounded ratio with 4.5:1.
+function contrastRatio(foreground,background){
+ const luminance=hex=>{
+  assert.match(hex,/^#[0-9a-f]{6}$/i);
+  const [r,g,b]=hex.slice(1).match(/../g).map(channel=>{
+   const value=parseInt(channel,16)/255;return value<=0.04045?value/12.92:((value+0.055)/1.055)**2.4;
+  });
+  return 0.2126*r+0.7152*g+0.0722*b;
+ };
+ const values=[luminance(foreground),luminance(background)].sort((a,b)=>b-a);
+ return (values[0]+0.05)/(values[1]+0.05);
+}
+for(const expected of statusCases){
+ for(const omitFlights of [false,true])test('PR #105: '+expected.status+' has the approved banner, readable text and '+(omitFlights?'omitted':'empty')+' flights',()=>{
+  const publication=statusPublication(expected.status);if(omitFlights)delete publication.flights;
+  const before=structuredClone(publication),message=mail.message(publication,'sender@example.test','director@example.test'),banner=assertStatusBanner(message,expected);
+  assert.equal(message.subject,'ALERTA OPERATIVA · HP-FICTICIO-01 · '+expected.label+' · 01/12/2026');
+  assert.ok(message.text.startsWith(message.subject+'\n\n'),'plain text carries the same aircraft and state');
+  assert.ok(contrastRatio(banner.styles.color,banner.styles['background-color']||banner.styles.background)>=4.5,'banner inline text and background colors meet WCAG AA contrast');
+  if(expected.status==='operativo'){
+   assert.match(banner.body,/La aeronave restableció sus operaciones\./);
+   assert.match(message.text,/La aeronave HP-FICTICIO-01 restableció sus operaciones\./);
+  }else{
+   assert.match(banner.body,/Se está actualizando el horario publicado\./);
+   assert.ok(message.text.includes('cambió a '+expected.label+'.'));
+   assert.doesNotMatch(banner.body,/restableció sus operaciones/);
+  }
+  assert.equal(message.to,'director@example.test');
+  assert.equal(message.from.address,'sender@example.test');
+  assert.equal(message.disableFileAccess,true);assert.equal(message.disableUrlAccess,true);
+  assert.deepEqual(publication,before,'rendering does not alter status or recipient permissions');
+ });
+}
+test('PR #105: operative color is based on status, independently of restoration wording',()=>{
+ const publication=statusPublication('operativo');publication.aircraftStatus.restoring=false;
+ const message=mail.message(publication,'sender@example.test','director@example.test');
+ const banner=assertStatusBanner(message,statusCases[0]);
+ assert.doesNotMatch(banner.body,/restableció sus operaciones/);
+});
+test('PR #105: state labels escape aircraft text in HTML while preserving plain text',()=>{
+ const publication=statusPublication('grounded');publication.aircraftStatus.aircraft='HP-<DEMO>&"';
+ const message=mail.message(publication,'sender@example.test','director@example.test');
+ assert.match(paragraph(message.html,'ALERTA OPERATIVA · ').body,/HP-&lt;DEMO&gt;&amp;&quot; · GROUNDED/);
+ assert.ok(message.text.includes('HP-<DEMO>&"'));
+ assert.doesNotMatch(message.html,/<DEMO>/);
+});
+test('PR #105: non-status maintenance, draft and practice banners retain their own colors',()=>{
+ const controls=[
+  {publication:{maintenanceChange:true},label:'HORARIO ACTUALIZADO POR MANTENIMIENTO',background:'#fff0f0',border:'#b4232d',color:'#8f1820'},
+  {publication:{draft:true},label:'BORRADOR PARA DIRECCIÓN',background:'#fff3cd',border:'#edcf6e'},
+  {publication:{practice:true},label:'SIMULACIÓN DE REUNIÓN',background:'#fff3cd',border:'#edcf6e'}
+ ];
+ for(const control of controls){
+  const publication={...statusPublication('operativo'),notificationType:undefined,...control.publication};
+  const message=mail.message(publication,'sender@example.test','director@example.test'),banner=paragraph(message.html,control.label);
+  assert.equal(banner.styles.background,control.background);assert.equal(banner.styles.border,'1px solid '+control.border);assert.equal(banner.styles.color,control.color);
+  assert.doesNotMatch(message.html,/ALERTA OPERATIVA/);
+ }
+ const ordinary=mail.message({...statusPublication('grounded'),notificationType:undefined},'sender@example.test','director@example.test');
+ assert.doesNotMatch(ordinary.html,/ALERTA OPERATIVA|HORARIO ACTUALIZADO POR MANTENIMIENTO|BORRADOR PARA DIRECCIÓN|SIMULACIÓN DE REUNIÓN/);
+});
+function recipientFixture(){
+ const assigned=role=>({role,assignedAt:now});
+ const accounts={pilot:assigned('Piloto'),mechanic:assigned('  mEcÁnIcO  '),otherDirector:assigned('Director'),student:assigned('Estudiante'),manager:assigned('Gerente'),admin:assigned('Administrativo'),accounting:assigned('Contabilidad'),unassigned:{role:'Piloto'},merged:{...assigned('Piloto'),mergedInto:'pilot'},disabled:assigned('Piloto'),unverified:assigned('Mecánico'),missing:assigned('Piloto'),invalid:assigned('Piloto')};
+ const users=Object.fromEntries(['director',...Object.keys(accounts)].map(uid=>[uid,{email:uid+'@example.test',emailVerified:true}]));
+ users.pilot.email='PILOT@EXAMPLE.TEST';users.disabled.disabled=true;users.unverified.emailVerified=false;users.invalid.email='not-an-email';delete users.missing;
+ const lookedUp=[],auth={getUser:async uid=>{lookedUp.push(uid);if(!users[uid])throw Error('missing fictitious user');return users[uid];},listUsers:async()=>{assert.fail('status alerts and drafts must not enumerate practice recipients');}};
+ return {accounts,users,lookedUp,auth};
+}
+for(const expected of statusCases)test('PR #105: '+expected.status+' preserves recipient roles, explicit lists and account exclusions',async()=>{
+ const publication=statusPublication(expected.status),f=recipientFixture();
+ publication.pilotRecipients.push('PILOT@EXAMPLE.TEST','pilot-list@example.test','invalid-address');
+ publication.mechanicRecipients.push('MECHANIC@EXAMPLE.TEST','PILOT-LIST@EXAMPLE.TEST');
+ const before=structuredClone(publication);
+ const targets=await mail.recipients(publication,f.accounts,f.auth,'director');
+ assert.deepEqual(targets,['director@example.test','mechanic-list@example.test','mechanic@example.test','otherdirector@example.test','pilot-list@example.test','pilot@example.test'].sort());
+ // These exclusions exercise account lookup; explicit lists have a separate contract.
+ assert.deepEqual(f.lookedUp.sort(),['director','disabled','invalid','mechanic','missing','otherDirector','pilot','unverified'].sort());
+ assert.deepEqual(publication,before,'selecting recipients does not change permissions');
+});
+test('PR #105: explicit directory recipients remain independent of account eligibility',async()=>{
+ const publication=statusPublication('mantenimiento'),f=recipientFixture();
+ publication.pilotRecipients.push('disabled@example.test','student@example.test');
+ const targets=await mail.recipients(publication,f.accounts,f.auth,'director');
+ assert.ok(targets.includes('disabled@example.test'));assert.ok(targets.includes('student@example.test'));
+ // Existing behavior: explicit pilot/mechanic lists validate addresses, not account roles.
+ // Color regression tests must not silently change this delivery policy.
+});
+test('PR #105: drafts remain Director-only and do not fall back to broader recipients',async()=>{
+ const publication={...statusPublication('operativo'),id:'draft-2026-12-01',notificationType:undefined,draft:true};
+ for(const condition of ['valid','disabled','unverified','missing','no-director']){
+  const f=recipientFixture();
+  if(condition==='disabled')f.users.director.disabled=true;
+  if(condition==='unverified')f.users.director.emailVerified=false;
+  if(condition==='missing')delete f.users.director;
+  const targets=await mail.recipients(publication,f.accounts,f.auth,condition==='no-director'?undefined:'director');
+  assert.deepEqual(targets,condition==='valid'?['director@example.test']:[],condition);
+  assert.deepEqual(f.lookedUp,condition==='no-director'?[]:['director']);
+ }
+});
+function memoryDeliveryDatabase(){
+ const receipts=new Map();
+ return {receipts,db:{ref(path){return {transaction:async update=>{
+  const old=receipts.get(path)??null,next=update(structuredClone(old));
+  if(next===undefined)return {committed:false,snapshot:{val:()=>structuredClone(old)}};
+  receipts.set(path,structuredClone(next));return {committed:true,snapshot:{val:()=>structuredClone(next)}};
+ }};}}};
+}
+for(const expected of statusCases)test('PR #105: '+expected.status+' delivery uses the correct banner and remains idempotent with in-memory transport',async()=>{
+ const publication=statusPublication(expected.status);delete publication.flights;
+ const f=recipientFixture(),targets=await mail.recipients(publication,f.accounts,f.auth,'director'),{db,receipts}=memoryDeliveryDatabase(),sent=[];
+ const delivery={db,event:{params:{publicationId:publication.id},data:{val:()=>publication}},from:'sender@example.test',recipients:targets,send:async message=>{sent.push(message);return {accepted:[message.to]};},now:()=>1000};
+ await mail.deliver(delivery);
+ assert.deepEqual(sent.map(message=>message.to),targets);
+ for(const message of sent)assertStatusBanner(message,expected);
+ assert.equal(receipts.size,targets.length);
+ for(const receipt of receipts.values()){assert.equal(receipt.status,'sent');assert.equal(receipt.code,'smtp-accepted');assert.equal(receipt.attempts,1);}
+ await mail.deliver(delivery);
+ assert.equal(sent.length,targets.length,'reprocessing the same fictitious event does not send again');
+ for(const receipt of receipts.values())assert.equal(receipt.attempts,1);
+});
