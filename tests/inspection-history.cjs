@@ -85,8 +85,8 @@ test('deleting an earlier flight updates later inspection snapshots before the s
  assert.throws(()=>protect({fleet:{0:before}},{fleet:{0:stale}},{role:'Director'}),/historial de inspecciones/);
 });
 
-test('HP880BL historical dual-TAC editing passes the aircraft into component adjustment',()=>{
- const source=fs.readFileSync(require.resolve('../dashboard.js'),'utf8');
- assert.match(source,/adjustDualAircraftComponents\(d,\(next\.left\.hours-old\.left\.hours\)\/100-maintenanceChange,/);
+test('the server enforces Director inspection-reset protection',()=>{
+ // Dual-TAC component correction is exercised through real saves in
+ // dual-tac-persisted-save.cjs, including manual Hobbs and reset boundaries.
  const endpoint=fs.readFileSync(require.resolve('../functions/index.js'),'utf8');assert.match(endpoint,/inspection-resets'\)\.protect\(before,data,\{role:'Director'\}\)/);
 });
