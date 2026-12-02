@@ -315,11 +315,12 @@ function operationalAlerts(scheduleDays,now){
  }
  return alerts.sort((a,b)=>a.date.localeCompare(b.date)||minutes(a.start)-minutes(b.start)||a.aircraft.localeCompare(b.aircraft));
 }
-function directorFlightError(state,q,excludeId,role='director'){
+function directorFlightError(state,q,excludeId,role='director',options={}){
  const a=state.aircraft.find(x=>x.id===q.aircraft),p=state.pilots.find(x=>x.id===q.pilot);
  if(!canSchedule(role,a))return 'Este cargo no puede agendar esta aeronave.';
  if(a?.status==='grounded')return 'La aeronave está GROUNDED y no se puede seleccionar para agendar vuelos.';
- if(role==='director'&&Array.isArray(state.assignmentAircraftIds)&&!assignmentEligible(a,state))return 'Esta aeronave no estaba operativa al cierre de las 8:00 p. m. o ahora no está operativa; no se puede agregar al borrador.';
+ const currentOperationalOverride=options.allowCurrentOperational===true&&a?.status==='operativo';
+ if(role==='director'&&Array.isArray(state.assignmentAircraftIds)&&!assignmentEligible(a,state)&&!currentOperationalOverride)return 'Esta aeronave no estaba operativa al cierre de las 8:00 p. m. o ahora no está operativa; no se puede agregar al borrador.';
  const metadataError=flightDataError(state,q);if(metadataError)return metadataError;
  if(role!=='director'&&(!a||!bookable(a,state.date)))return 'La aeronave no está operativa ni tiene disponibilidad prevista para esta fecha.';
  if(!p||!p.valid||!p.categories.includes(a.category))return 'El piloto no está habilitado para esta aeronave.';
@@ -413,15 +414,18 @@ function fitRequest(state,request,aircraft,assignments){
  }
  return best;
 }
-function prepareApproval(state,requestId,role='director'){
+function prepareApproval(state,requestId,role='director',options={}){
  if(role!=='director')return {error:'Solo el director puede aprobar y fijar solicitudes.'};
  if(state.published)return {error:'El horario ya está publicado. Usa la edición del director.'};
  const request=state.requests.find(q=>q.id===requestId);
  if(!request||state.cancelled.includes(requestId))return {error:'La solicitud ya no está disponible.'};
  if(request.status==='approved'||state.confirmed.some(q=>q.sourceRequestId===requestId))return {error:'Esta solicitud ya fue aprobada.'};
- const error=directorFlightError(state,request);if(error)return {error};
  const aircraft=state.aircraft.find(a=>a.id===request.aircraft);
- return {error:'',flight:{...request,id:'approved-'+request.id,sourceRequestId:request.id,fixed:true,createdByRole:'director',directorApproved:true,approvedAt:state.now,conditional:aircraft.status!=='operativo',reason:'Aprobado por director · fuera del orden de prioridades'}};
+ const operationalOverride=options.allowCurrentOperational===true&&Array.isArray(state.assignmentAircraftIds)&&!state.assignmentAircraftIds.includes(aircraft?.id)&&aircraft?.status==='operativo';
+ const error=directorFlightError(state,request,undefined,role,{allowCurrentOperational:operationalOverride});if(error)return {error};
+ const flight={...request,id:'approved-'+request.id,sourceRequestId:request.id,fixed:true,createdByRole:'director',directorApproved:true,approvedAt:state.now,conditional:aircraft.status!=='operativo',reason:'Aprobado por director · fuera del orden de prioridades'};
+ if(operationalOverride)flight.directorOperationalOverride=aircraft.id;else delete flight.directorOperationalOverride;
+ return {error:'',flight};
 }
 function publishedChange(before,after,isPublished){
  if(!isPublished||!before&&!after)return null;
