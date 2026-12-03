@@ -37,7 +37,7 @@ function protect(beforeData,afterData,account,now=new Date().toISOString()){
  if(before.lots.some(row=>!after.lots.some(next=>next.id===row.id)))throw Error('No se pueden eliminar lotes registrados.');
  if(before.movements.some(row=>!after.movements.some(next=>next.id===row.id)))throw Error('No se pueden eliminar movimientos de inventario.');
  const existingReferences=new Set([...before.lots.map(row=>row.itemId),...before.movements.map(row=>row.itemId)].filter(Boolean));
- for(const old of before.items){const next=after.items.find(row=>row.id===old.id);if(next.code!==old.code&&existingReferences.has(old.id))throw Error('El código de un producto con movimientos no se puede cambiar.');if(!director&&['legacy','sourceSheet','sourceRow','sourceSheets','sourceRows','sourceDescriptions','legacySources','needsReconciliation','reportedLegacyBalance','stockCountedAt','stockCountedByName','stockCountedByUid'].some(field=>JSON.stringify(old[field])!==JSON.stringify(next[field])))throw Error('Los datos de conciliación del archivo histórico no se pueden modificar.');}
+ for(const old of before.items){const next=after.items.find(row=>row.id===old.id);if(next.code!==old.code&&existingReferences.has(old.id))throw Error('El código de un producto con movimientos no se puede cambiar.');if(next.unit!==old.unit&&existingReferences.has(old.id))throw Error('La unidad de un producto con lotes o movimientos no se puede cambiar.');if(!director&&['legacy','sourceSheet','sourceRow','sourceSheets','sourceRows','sourceDescriptions','legacySources','needsReconciliation','reportedLegacyBalance','stockCountedAt','stockCountedByName','stockCountedByUid'].some(field=>JSON.stringify(old[field])!==JSON.stringify(next[field])))throw Error('Los datos de conciliación del archivo histórico no se pueden modificar.');}
  for(const old of before.lots){const next=after.lots.find(row=>row.id===old.id);if(JSON.stringify(old)!==JSON.stringify(next))throw Error('Los datos de un lote guardado son inmutables. Registra un lote nuevo para corregir la información.');}
  for(const old of before.movements){const next=after.movements.find(row=>row.id===old.id);if(JSON.stringify(old)!==JSON.stringify(next))throw Error('Los movimientos guardados son inmutables.');}
  for(const old of before.countSessions){const next=after.countSessions.find(row=>row.id===old.id);if(JSON.stringify(old)!==JSON.stringify(next))throw Error('Los conteos físicos guardados son inmutables.');}
@@ -142,8 +142,9 @@ function protect(beforeData,afterData,account,now=new Date().toISOString()){
   if(!positive(lot.quantity))throw Error('La cantidad de un lote debe ser mayor que cero.');
   const remaining=available(lot.id,after.lots,after.movements);if(remaining< -1e-9)throw Error('El inventario no puede quedar en negativo.');
  }
- for(const item of after.items){
-  if(!text(item.code,100)||!text(item.description,240))throw Error('El catálogo tiene un producto incompleto.');
+ const catalogCodes=new Set();for(const item of after.items){
+  if(!text(item.code,100)||!text(item.description,240)||item.unit!=null&&!text(item.unit,40))throw Error('El catálogo tiene un producto incompleto.');
+  const normalizedCode=key(item.code);if(!normalizedCode||catalogCodes.has(normalizedCode))throw Error('El catálogo tiene códigos de producto repetidos o no válidos.');catalogCodes.add(normalizedCode);
   const stock=after.lots.filter(lot=>lot.itemId===item.id).reduce((sum,lot)=>sum+available(lot.id,after.lots,after.movements),0);
   if(item.active===false&&stock>1e-9)throw Error('No puedes desactivar un producto que mantiene existencia.');
  }
