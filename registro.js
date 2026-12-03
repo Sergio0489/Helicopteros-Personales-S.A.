@@ -110,7 +110,7 @@ function prepareStatusRegistration(base,f,id,status){
  const entry={id,aircraft:aircraft.reg,equipmentKind:'vuelo',book:'',bookStatus:status,date,pilot:f.pilot.trim(),copilot:String(f.copilot||'').trim(),pilotId:'',personId:person.id,personKind:person.kind,personName:person.name,operationType:f.operationType==='charter'?'charter':'instruction',hours100:0,aircraftHours100:0,tacPrevious100:null,tacCurrent100:null,origin:'',destinations:[],cancellationReason:reason,createdAt:new Date().toISOString(),modifications:[]};r.entries.push(entry);return {next,entry,idx:fleet.findIndex(a=>a.reg===aircraft.reg)};
 }
 function readDualMeters(f,before){
- const result={};for(const meter of dualMeters){const previous=number100(f[meter.previous]),current=number100(f[meter.current]);if(previous===null||current===null||current<previous)throw Error('Ingresa lecturas válidas para '+meter.label+'; el actual no puede ser menor al anterior.');const stored=number100(before[meter.stored]);if(stored!==null&&stored!==previous)throw Error(meter.label+' cambió desde que abriste el registro. Vuelve a seleccionar la aeronave.');result[meter.key]={previous,current,hours:current-previous};}return result;
+ const result={};for(const meter of dualMeters){const previous=number100(f[meter.previous]),current=number100(f[meter.current]);if(previous===null||current===null||current<=previous)throw Error('Ingresa lecturas válidas para '+meter.label+'; el actual debe ser mayor al anterior.');const stored=number100(before[meter.stored]);if(stored!==null&&stored!==previous)throw Error(meter.label+' cambió desde que abriste el registro. Vuelve a seleccionar la aeronave.');result[meter.key]={previous,current,hours:current-previous};}return result;
 }
 function addDualComponentHours(d,key,cents){if(!cents)return;const raw=d[key];if(raw!==''&&raw!=null&&!Number.isFinite(Number(raw)))throw Error('Revisa las horas actuales de los componentes.');const next=Math.round(Number(raw||0)*100)+cents;if(next<0)throw Error('La corrección produciría horas negativas. Revisa las lecturas.');d[key]=fmt(next);}
 function applyDualComponentChange(d,leftCents,rightCents){addDualComponentHours(d,'ciclos_totales',leftCents);addDualComponentHours(d,'helice1_ciclos',leftCents);addDualComponentHours(d,'ciclos_limite',rightCents);addDualComponentHours(d,'helice2_ciclos',rightCents);}
@@ -137,14 +137,14 @@ function prepareRegistration(base,f,id){
  const course=operationType==='charter'?null:assignedCourse({...target,kind:person.kind},aircraft.reg);
  const charge=!!f.charge,rate=charge?number100(f.rate,999999999.99):0;if(charge&&(rate===null||rate<=0))throw Error('Ingresa la tarifa por hora para registrar el cargo.');
  const cost=Math.round(hours*rate/100);if(!Number.isSafeInteger(cost))throw Error('El cargo excede el rango permitido.');
- const leftDelta=dual?readings.left.hours:0,rightDelta=dual?readings.right.hours:0,hobbsDelta=dual?readings.hobbs.hours:0,delta=rpa?0:dual?Math.max(leftDelta,rightDelta):current-prior,fecha=fechaVista(date),hora=getHoraPanama(),createdAt=new Date().toISOString();
+ const leftDelta=dual?readings.left.hours:0,rightDelta=dual?readings.right.hours:0,hobbsDelta=dual?readings.hobbs.hours:0,delta=rpa?0:dual?hobbsDelta:current-prior,fecha=fechaVista(date),hora=getHoraPanama(),createdAt=new Date().toISOString();
+ const meterRecord=dual?{...Object.fromEntries(dualMeters.flatMap(m=>[[m.previous100,readings[m.key].previous],[m.current100,readings[m.key].current],[m.hours100,readings[m.key].hours]])),hobbsMeasuredHours100:hobbsDelta,hobbsAccountingSource:leftDelta>=rightDelta?'left':'right'}:{};
  if(!rpa){
  const add=k=>{const raw=d[k];if(raw!==''&&raw!=null&&!Number.isFinite(Number(raw)))throw Error('Revisa las horas actuales de la aeronave.');const val=Math.round(Number(raw||0)*100)+delta;d[k]=fmt(val);};
  for(const field of ['horas_acum_50','horas_acum_100'])add(field);
  if(dual)applyDualComponentChange(d,leftDelta,rightDelta);else for(const field of ['ciclos_totales','ciclos_limite',...(isMultimotor(aircraft.reg)?['helice1_ciclos','helice2_ciclos']:[])])add(field);
  d.horas_totales=d.horas_acum_50;d.horas_limite=d.horas_acum_100;if(!dual)d.tac_anterior=fmt(current);else for(const meter of dualMeters){d[meter.stored]=fmt(readings[meter.key].current);d[meter.stored.replace('_anterior','_actual')]='';}d.horas_diarias='';d.fecha_diaria=fecha+' '+hora;d.ultimo_venc_hv=fmt(delta);d.ultimo_venc_fecha=fecha+' '+hora;d.ultimo_venc_registry_id=id;
  d.bitacora_horas ||= [];d.bitacora_tac ||= [];const tacId='registro-'+id;
- const meterRecord=dual?Object.fromEntries(dualMeters.flatMap(m=>[[m.previous100,readings[m.key].previous],[m.current100,readings[m.key].current],[m.hours100,readings[m.key].hours]])):{};
  d.bitacora_tac.push({id:tacId,registryId:id,hour_index:d.bitacora_horas.length,fecha,hora,anterior:dual?'':fmt(prior),actual:dual?'':fmt(current),hv:fmt(delta),...meterRecord,modificaciones:[]});
  d.bitacora_horas.push({registryId:id,tac_id:tacId,fecha,hora,hv:fmt(delta),acum:d.horas_acum_100,...meterRecord});
  for(const [kind]of vencimientoComponents(aircraft.reg))d[kind==='motor'?'fecha_motor':kind==='helices'?'fecha_helices':'fecha_'+kind]=fecha+' '+hora;
@@ -156,37 +156,62 @@ function prepareRegistration(base,f,id){
  const flight={id:uid(),registryId:id,observation,operationType,book,pilot:f.pilot.trim(),origin,destinations:route,fee:isSim(aircraft.reg)?'simulador':'vuelo',date,aircraft:aircraft.reg,equipmentKind:isSim(aircraft.reg)?'simulador':isRPA(aircraft.reg)?'rpa':'vuelo',hours100:hours,timeOnGround100:ground,rateCents:rate,costCents:cost,instructor:f.pilot.trim(),note:'Bitácora '+book+' · '+[origin,...route].join(' → ')+(charge?'':' · Registro de horas sin cargo')+(observation?' · Observación: '+observation:''),createdAt};
  if(course){course.flights ||= [];course.flights.push(flight);}else if(person.kind==='student'){target.registryFlights ||= [];target.registryFlights.push(flight);}else{target.flights ||= [];target.flights.push(flight);}
  const aircraftBeforeFields=['tac_anterior','horas_acum_50','horas_acum_100','ciclos_totales','ciclos_limite','helice1_ciclos','helice2_ciclos','fecha_diaria','fecha_motor','fecha_helices','fecha_helice1','fecha_helice2','ultimo_venc_hv','ultimo_venc_fecha',...dualMeters.flatMap(m=>[m.stored,m.stored.replace('_anterior','_actual')])];
- const entry={id,observation,operationType,aircraftBefore:rpa?null:Object.fromEntries(aircraftBeforeFields.filter(k=>before[k]!==undefined).map(k=>[k,before[k]])),aircraft:aircraft.reg,equipmentKind:isSim(aircraft.reg)?'simulador':isRPA(aircraft.reg)?'rpa':'vuelo',book,bookStatus:'flown',timeOnGround100:ground,date,pilot:f.pilot.trim(),copilot:String(f.copilot||'').trim(),personId:person.id,personKind:person.kind,personName:person.name,courseId:course?.id||'',origin,destinations:route,tacPrevious100:dual?null:prior,tacCurrent100:dual?null:current,aircraftHours100:delta,...(dual?Object.fromEntries(dualMeters.flatMap(m=>[[m.previous100,readings[m.key].previous],[m.current100,readings[m.key].current],[m.hours100,readings[m.key].hours]])):{}),hours100:hours,rateCents:rate,costCents:cost,charge,paxOut,paxBack,createdAt,modifications:[]};r.entries.push(entry);
+ const entry={id,observation,operationType,aircraftBefore:rpa?null:Object.fromEntries(aircraftBeforeFields.filter(k=>before[k]!==undefined).map(k=>[k,before[k]])),...(dual?{aircraftPreviousTacId:arr(before.bitacora_tac).at(-1)?.id||null}:{}),aircraft:aircraft.reg,equipmentKind:isSim(aircraft.reg)?'simulador':isRPA(aircraft.reg)?'rpa':'vuelo',book,bookStatus:'flown',timeOnGround100:ground,date,pilot:f.pilot.trim(),copilot:String(f.copilot||'').trim(),personId:person.id,personKind:person.kind,personName:person.name,courseId:course?.id||'',origin,destinations:route,tacPrevious100:dual?null:prior,tacCurrent100:dual?null:current,aircraftHours100:delta,...meterRecord,hours100:hours,rateCents:rate,costCents:cost,charge,paxOut,paxBack,createdAt,modifications:[]};r.entries.push(entry);
  r.destinations=[...new Set([...arr(r.destinations),origin,...route])];return {next,entry,newPerson,idx:rpa?-1:fleet.indexOf(aircraft)};
 }
 function adjustDualCorrection(d,tac,oldReadings,newReadings,reg){
- const oldMax=Math.max(oldReadings.left.hours,oldReadings.right.hours),newMax=Math.max(newReadings.left.hours,newReadings.right.hours),maintenanceChange=newMax-oldMax;
- if(maintenanceChange){d.audit_aircraft_reg=reg;adjustRecordedHours(d,tac,maintenanceChange/100,{adjustComponents:false});delete d.audit_aircraft_reg;}
+ const hi=arr(d.bitacora_horas).findIndex(h=>h.tac_id===tac.id||h.registryId&&h.registryId===tac.registryId),hour=arr(d.bitacora_horas)[hi],oldHours=number100(tac.hv);
+ if(!hour)throw Error('No se encontró el registro de horas vinculado. No se aplicó la modificación.');
+ if(oldHours===null||number100(hour.hv)!==oldHours)throw Error('El registro no tiene horas contabilizadas válidas y consistentes.');
+ const hobbsChanged=newReadings.hobbs.previous!==oldReadings.hobbs.previous||newReadings.hobbs.current!==oldReadings.hobbs.current;
+ // Match the dashboard: engine-only edits preserve historical accounted Hobbs.
+ newReadings.hobbs.measured=newReadings.hobbs.hours;
+ if(!hobbsChanged)newReadings.hobbs.hours=oldHours;
+ const newHours=newReadings.hobbs.hours,maintenanceChange=newHours-oldHours;tac.hour_index=hi;
+ if(maintenanceChange){d.audit_aircraft_reg=reg;adjustRecordedHours(d,tac,maintenanceChange/100,{components:false});delete d.audit_aircraft_reg;}
  applyDualComponentChange(d,newReadings.left.hours-oldReadings.left.hours,newReadings.right.hours-oldReadings.right.hours);
- const hi=Number.isInteger(tac.hour_index)?tac.hour_index:arr(d.bitacora_horas).findIndex(h=>h.tac_id===tac.id||h.registryId&&h.registryId===tac.registryId),hour=arr(d.bitacora_horas)[hi];
- for(const m of dualMeters){const stem=m.key==='left'?'tacLeft':m.key==='right'?'tacRight':'hobbs',value=newReadings[m.key];tac[m.previous100]=value.previous;tac[m.current100]=value.current;tac[m.hours100]=value.hours;if(hour){hour[m.previous100]=value.previous;hour[m.current100]=value.current;hour[m.hours100]=value.hours;}}
- tac.hv=fmt(newMax);return {maintenanceChange,oldMax,newMax};
+ for(const target of [tac,hour]){
+  for(const m of dualMeters){const value=newReadings[m.key];target[m.previous100]=value.previous;target[m.current100]=value.current;target[m.hours100]=value.hours;}
+  target.hv=fmt(newHours);target.hobbsMeasuredHours100=newReadings.hobbs.measured;target.hobbsAccountingSource=newReadings.left.hours>=newReadings.right.hours?'left':'right';
+ }
+ return {maintenanceChange,oldHours,newHours};
 }
 function prepareCorrection(base,id,f){
  const next=structuredClone(base),entry=registry(next).entries.find(e=>e.id===id);if(!entry)throw Error('No se encontró el registro.');if(!String(f.reason||'').trim())throw Error('Indica el motivo de la corrección.');
  const rpa=isVirtual(entry.aircraft),dual=!rpa&&isDualTAC(entry.aircraft)&&hasDualMeters(entry),hours=number100(f.hours),current=rpa||dual?null:number100(f.current);if(hours===null||hours<=0||(!rpa&&!dual&&(current===null||current<entry.tacPrevious100)))throw Error('Revisa el tiempo de vuelo y el tacómetro.');
  const idx=fleet.findIndex(a=>a.reg===entry.aircraft),key=aircraftKey(entry.aircraft),before=decodeAircraft(next.fleet[key]||{}),d=structuredClone(before),tac=arr(d.bitacora_tac).find(t=>t.registryId===id);if(!rpa&&!tac)throw Error('No se encontró el tacómetro vinculado.');
  const flight=personFlight(next,entry);if(flight.voidedAt)throw Error('La sesión vinculada fue anulada.');
- const prior={hours100:entry.hours100,tacCurrent100:entry.tacCurrent100,aircraftHours100:entry.aircraftHours100,costCents:entry.costCents,...(dual?Object.fromEntries(dualMeters.flatMap(m=>[[m.current100,entry[m.current100]],[m.hours100,entry[m.hours100]]])): {})};let delta=rpa?0:dual?0:current-entry.tacCurrent100;
+ const meterSnapshot=record=>({...Object.fromEntries(dualMeters.flatMap(m=>[[m.previous100,record[m.previous100]],[m.current100,record[m.current100]],[m.hours100,record[m.hours100]]])),hobbsMeasuredHours100:record.hobbsMeasuredHours100,hobbsAccountingSource:record.hobbsAccountingSource});
+ const prior={hours100:entry.hours100,tacCurrent100:entry.tacCurrent100,aircraftHours100:entry.aircraftHours100,costCents:entry.costCents,...(dual?meterSnapshot(entry):{})};let delta=rpa?0:dual?0:current-entry.tacCurrent100;
  if(dual){
   const oldReadings={},newReadings={};let changed=false;
-  for(const m of dualMeters){const previous=Number(entry[m.previous100]),oldCurrent=Number(entry[m.current100]),nextCurrent=number100(f[m.current]);if(!Number.isFinite(previous)||!Number.isFinite(oldCurrent)||nextCurrent===null||nextCurrent<previous)throw Error('Revisa las lecturas anterior y actual de '+m.label+'.');oldReadings[m.key]={previous,current:oldCurrent,hours:oldCurrent-previous};newReadings[m.key]={previous,current:nextCurrent,hours:nextCurrent-previous};if(nextCurrent!==oldCurrent)changed=true;}
-  if(changed){if(d.bitacora_tac.at(-1)!==tac||dualMeters.some(m=>number100(d[m.stored])!==Number(entry[m.current100])))throw Error('Hay lecturas posteriores. Solo se puede corregir el último registro; el tiempo de vuelo sí se puede modificar.');const applied=adjustDualCorrection(d,tac,oldReadings,newReadings,entry.aircraft);for(const m of dualMeters)d[m.stored]=fmt(newReadings[m.key].current);tac.modificaciones ||= [];tac.modificaciones.push({fecha:getFechaPanama(),hora:getHoraPanama(),razon:f.reason.trim(),antes:Object.fromEntries(dualMeters.map(m=>[m.current100,oldReadings[m.key].current])),despues:Object.fromEntries(dualMeters.map(m=>[m.current100,newReadings[m.key].current]))});for(const m of dualMeters){entry[m.current100]=newReadings[m.key].current;entry[m.hours100]=newReadings[m.key].hours;}entry.aircraftHours100=applied.newMax;const vencCount=arr(d.bitacora_vencimientos).length;appendVencimientoRecord(entry.aircraft,before,d);if(d.bitacora_vencimientos.length>vencCount)Object.assign(d.bitacora_vencimientos.at(-1),{registryId:id});if(d.ultimo_venc_registry_id===id)d.ultimo_venc_hv=tac.hv;next.undoFleet ||= {};const undo=next.undoFleet[key] ||= [];undo.push(before);if(undo.length>20)undo.shift();next.fleet[key]=d;}
- }else if(delta){if(d.bitacora_tac.at(-1)!==tac||number100(d.tac_anterior)!==entry.tacCurrent100)throw Error('Hay lecturas posteriores. Solo se puede corregir el TAC del último registro; el tiempo de vuelo sí se puede modificar.');d.audit_aircraft_reg=entry.aircraft;adjustRecordedHours(d,tac,delta/100);delete d.audit_aircraft_reg;tac.actual=fmt(current);tac.hv=fmt(current-entry.tacPrevious100);d.tac_anterior=fmt(current);tac.modificaciones ||= [];tac.modificaciones.push({fecha:getFechaPanama(),hora:getHoraPanama(),razon:f.reason.trim(),antes:{actual:fmt(entry.tacCurrent100)},despues:{actual:fmt(current)}});appendVencimientoRecord(entry.aircraft,before,d);const last=d.bitacora_vencimientos.at(-1);Object.assign(last,{registryId:id});if(d.ultimo_venc_registry_id===id)d.ultimo_venc_hv=tac.hv;next.undoFleet ||= {};const undo=next.undoFleet[key] ||= [];undo.push(before);if(undo.length>20)undo.shift();next.fleet[key]=d;}
- if(!dual)entry.tacCurrent100=current;entry.aircraftHours100=rpa?0:dual?Math.max(entry.tacLeftHours100||0,entry.tacRightHours100||0):current-entry.tacPrevious100;entry.hours100=hours;entry.costCents=Math.round(hours*entry.rateCents/100);if(!Number.isSafeInteger(entry.costCents))throw Error('El cargo excede el rango permitido.');flight.hours100=hours;flight.costCents=entry.costCents;entry.modifications ||= [];entry.modifications.push({at:new Date().toISOString(),reason:f.reason.trim(),before:prior,after:{hours100:hours,tacCurrent100:entry.tacCurrent100,...(dual?Object.fromEntries(dualMeters.flatMap(m=>[[m.current100,entry[m.current100]],[m.hours100,entry[m.hours100]]])):{}),costCents:entry.costCents}});return {next,entry,idx};
+  for(const m of dualMeters){const previous=Number(entry[m.previous100]),oldCurrent=Number(entry[m.current100]),nextCurrent=number100(f[m.current]);if(!Number.isFinite(previous)||!Number.isFinite(oldCurrent)||nextCurrent===null||nextCurrent<previous)throw Error('Revisa las lecturas anterior y actual de '+m.label+'.');oldReadings[m.key]={previous,current:oldCurrent,hours:Number(tac[m.hours100])};newReadings[m.key]={previous,current:nextCurrent,hours:nextCurrent-previous};if(nextCurrent!==oldCurrent)changed=true;}
+  if(!changed&&hours===entry.hours100)return {next:base,entry:registry(base).entries.find(e=>e.id===id),idx};
+  if(changed){
+   if(dualMeters.some(m=>newReadings[m.key].hours<=0))throw Error('Las lecturas actuales de ambos motores y Hobbs deben ser mayores a las anteriores.');
+   if(d.bitacora_tac.at(-1)!==tac||dualMeters.some(m=>number100(d[m.stored])!==Number(entry[m.current100])))throw Error('Hay lecturas posteriores. Solo se puede corregir el último registro; el tiempo de vuelo sí se puede modificar.');
+   if(!hasDualMeters(tac)||dualMeters.some(m=>Number(tac[m.previous100])!==oldReadings[m.key].previous||Number(tac[m.current100])!==oldReadings[m.key].current||oldReadings[m.key].hours<0))throw Error('Las lecturas vinculadas no coinciden. Revisa el registro antes de corregirlo.');
+   const beforeTac={hv:tac.hv,...meterSnapshot(tac)},applied=adjustDualCorrection(d,tac,oldReadings,newReadings,entry.aircraft);
+   for(const m of dualMeters){d[m.stored]=fmt(newReadings[m.key].current);d[m.stored.replace('_anterior','_actual')]='';entry[m.current100]=newReadings[m.key].current;entry[m.hours100]=newReadings[m.key].hours;}
+   entry.aircraftHours100=applied.newHours;entry.hobbsMeasuredHours100=tac.hobbsMeasuredHours100;entry.hobbsAccountingSource=tac.hobbsAccountingSource;
+   tac.modificaciones ||= [];tac.modificaciones.push({fecha:getFechaPanama(),hora:getHoraPanama(),razon:f.reason.trim(),antes:beforeTac,despues:{hv:tac.hv,...meterSnapshot(tac)}});
+   const vencCount=arr(d.bitacora_vencimientos).length;appendVencimientoRecord(entry.aircraft,before,d);if(d.bitacora_vencimientos.length>vencCount)Object.assign(d.bitacora_vencimientos.at(-1),{registryId:id});if(d.ultimo_venc_registry_id===id)d.ultimo_venc_hv=tac.hv;
+   next.undoFleet ||= {};const undo=next.undoFleet[key] ||= [];undo.push(before);if(undo.length>20)undo.shift();next.fleet[key]=d;
+  }
+ }else if(delta){if(d.bitacora_tac.at(-1)!==tac||number100(d.tac_anterior)!==entry.tacCurrent100)throw Error('Hay lecturas posteriores. Solo se puede corregir el TAC del último registro; el tiempo de vuelo sí se puede modificar.');d.audit_aircraft_reg=entry.aircraft;adjustRecordedHours(d,tac,delta/100);delete d.audit_aircraft_reg;tac.actual=fmt(current);tac.hv=fmt(current-entry.tacPrevious100);d.tac_anterior=fmt(current);tac.modificaciones ||= [];tac.modificaciones.push({fecha:getFechaPanama(),hora:getHoraPanama(),razon:f.reason.trim(),antes:{actual:fmt(entry.tacCurrent100)},despues:{actual:fmt(current)}});appendVencimientoRecord(entry.aircraft,before,d);const last=d.bitacora_vencimientos.at(-1);Object.assign(last,{registryId:id});if(d.ultimo_venc_registry_id===id)d.ultimo_venc_hv=tac.hv;next.undoFleet ||= {};const undo=next.undoFleet[key] ||= [];undo.push(before);if(undo.length>20)undo.shift();next.fleet[key]=d;
+ }else if(hours===entry.hours100)return {next:base,entry:registry(base).entries.find(e=>e.id===id),idx};
+ if(!dual){entry.tacCurrent100=current;entry.aircraftHours100=rpa?0:current-entry.tacPrevious100;}
+ entry.hours100=hours;entry.costCents=Math.round(hours*entry.rateCents/100);if(!Number.isSafeInteger(entry.costCents))throw Error('El cargo excede el rango permitido.');flight.hours100=hours;flight.costCents=entry.costCents;
+ entry.modifications ||= [];entry.modifications.push({at:new Date().toISOString(),reason:f.reason.trim(),before:prior,after:{hours100:hours,tacCurrent100:entry.tacCurrent100,aircraftHours100:entry.aircraftHours100,...(dual?meterSnapshot(entry):{}),costCents:entry.costCents}});return {next,entry,idx};
 }
 const deletionNeedsKey=(entry,now=Date.now())=>{const created=Date.parse(entry.createdAt);return !Number.isFinite(created)||created>now||now-created>=86400000;};
 function reverseAircraftRecord(reg,source,entry,baseline){
  const d=decodeAircraft(source),tac=arr(d.bitacora_tac).find(t=>t.registryId===entry.id);if(!tac)return d;
+ if(isDualTAC(reg)&&hasDualMeters(entry)&&!hasDualMeters(tac))throw Error('Faltan lecturas TAC o Hobbs vinculadas. No se eliminó el registro.');
  const hi=arr(d.bitacora_horas).findIndex(h=>h.registryId===entry.id||h.tac_id===tac.id);if(hi<0)throw Error('Falta la bitácora de horas vinculada. No se eliminó el registro.');
  const amount=Number(tac.hv);if(!Number.isFinite(amount)||amount<0)throw Error('Revisa las horas del registro antes de eliminarlo.');tac.hour_index=hi;
- const dual=isDualTAC(reg)&&hasDualMeters(tac);d.audit_aircraft_reg=reg;adjustRecordedHours(d,tac,-amount,{adjustComponents:!dual});delete d.audit_aircraft_reg;
- if(dual){const left=Number(tac.tacLeftHours100??entry.tacLeftHours100??0),right=Number(tac.tacRightHours100??entry.tacRightHours100??0);applyDualComponentChange(d,-left,-right);}
+ const dual=isDualTAC(reg)&&hasDualMeters(tac);d.audit_aircraft_reg=reg;adjustRecordedHours(d,tac,-amount,{components:!dual});delete d.audit_aircraft_reg;
+ if(dual){const left=Number(tac.tacLeftHours100),right=Number(tac.tacRightHours100);if(left<0||right<0)throw Error('Revisa las horas de los motores antes de eliminar el registro.');applyDualComponentChange(d,-left,-right);}
  for(const inspection of arr(d.bitacora_inspecciones))if(inspection.hour_offset>hi)inspection.hour_offset--;
  for(const reset of arr(d.bitacora_reinicios_inspeccion)){const offset=window.HPInspectionHistory.effectiveOffset(reset);if(offset!==null&&offset>hi)reset.effective_hour_offset=offset-1;}
  const wasLast=d.bitacora_tac.at(-1)===tac;
@@ -199,7 +224,7 @@ function reverseAircraftRecord(reg,source,entry,baseline){
   venc.push(record);
  }
  d.bitacora_vencimientos=venc;
- if(d.ultimo_venc_registry_id===entry.id){const latest=venc.at(-1),values=arr(latest?.componentes).map(c=>Number(c.ingresadas));const same=values.length&&values.every(n=>Number.isFinite(n)&&n===values[0]&&n>=0);d.ultimo_venc_hv=same?values[0].toFixed(2):'';d.ultimo_venc_fecha=latest?[latest.fecha,latest.hora].filter(Boolean).join(' '):baseline?.ultimo_venc_fecha||'';if(latest?.registryId)d.ultimo_venc_registry_id=latest.registryId;else delete d.ultimo_venc_registry_id;
+ if(d.ultimo_venc_registry_id===entry.id){const latest=venc.at(-1),latestTAC=d.bitacora_tac.at(-1),values=arr(latest?.componentes).map(c=>Number(c.ingresadas));const same=values.length&&values.every(n=>Number.isFinite(n)&&n===values[0]&&n>=0);d.ultimo_venc_hv=dual&&latestTAC&&number100(latestTAC.hv)!==null&&latest?.registryId===latestTAC.registryId?latestTAC.hv:same?values[0].toFixed(2):'';d.ultimo_venc_fecha=latest?[latest.fecha,latest.hora].filter(Boolean).join(' '):baseline?.ultimo_venc_fecha||'';if(latest?.registryId)d.ultimo_venc_registry_id=latest.registryId;else delete d.ultimo_venc_registry_id;
   if(!latest)d.ultimo_venc_hv=baseline?.ultimo_venc_hv||'';
  }
  if(wasLast){const last=d.bitacora_horas.at(-1);d.fecha_diaria=last?[last.fecha,last.hora].filter(Boolean).join(' '):baseline?.fecha_diaria||'';}
@@ -208,17 +233,56 @@ function reverseAircraftRecord(reg,source,entry,baseline){
  window.HPInspectionHistory.rebuild(d);d.horas_totales=d.horas_acum_50;d.horas_limite=d.horas_acum_100;
  return d;
 }
+function dualDeletionBaseline(entry,deletedEntries,baseline){
+ const deleted=arr(deletedEntries).filter(e=>e.aircraft===entry.aircraft&&hasDualMeters(e)),visited=new Set();let cursor=entry;
+ while(true){
+  if(visited.has(cursor.id))throw Error('El historial de bases TAC tiene un ciclo. No se eliminó el registro.');visited.add(cursor.id);
+  let matches;
+  if(Object.hasOwn(cursor,'aircraftPreviousTacId')){
+   if(!cursor.aircraftPreviousTacId)break;
+   matches=deleted.filter(e=>'registro-'+e.id===cursor.aircraftPreviousTacId);
+  }else{
+   // Legacy records have no explicit predecessor. Only an unambiguous chain
+   // of all three meters can restore the base; dates alone do not establish it.
+   const created=Date.parse(cursor.createdAt);
+   matches=deleted.filter(e=>e.id!==cursor.id&&dualMeters.every(m=>Number(e[m.current100])===Number(cursor[m.previous100]))).filter(e=>{
+    const parentCreated=Date.parse(e.createdAt),removed=Date.parse(e.deletedAt);
+    return !Number.isFinite(created)||((!Number.isFinite(parentCreated)||parentCreated<=created)&&(!Number.isFinite(removed)||removed>=created));
+   });
+  }
+  if(!matches.length)break;
+  if(matches.length!==1)throw Error('Hay varias bases TAC posibles. Revisa el historial antes de eliminar el registro.');
+  cursor=matches[0];
+ }
+ if(cursor===entry)return baseline;
+ if(!cursor.aircraftBefore)throw Error('Falta la base original de los tres medidores. No se eliminó el registro.');
+ return {...cursor.aircraftBefore};
+}
 function prepareDeletion(base,id,now=Date.now()){
  const next=structuredClone(base),r=registry(next),entry=r.entries.find(e=>e.id===id);if(!entry)throw Error('El registro ya no existe.');const idx=fleet.findIndex(a=>a.reg===entry.aircraft),key=aircraftKey(entry.aircraft);
  if(!isVirtual(entry.aircraft)){
   const current=decodeAircraft(next.fleet[key]),history=arr(next.undoFleet?.[key]);if(!arr(current.bitacora_tac).some(t=>t.registryId===id))throw Error('No se encontró el TAC vinculado. No se eliminó el registro.');
   const firstContaining=history.findIndex(h=>arr(h.bitacora_tac).some(t=>t.registryId===id));let baseline=entry.aircraftBefore||(firstContaining>0?history[firstContaining-1]:firstContaining===-1?history.at(-1):null);
-  const noOtherRegistryTAC=!arr(current.bitacora_tac).some(t=>t.registryId!==id);if(noOtherRegistryTAC&&isDualTAC(entry.aircraft)&&hasDualMeters(entry)){const earlierDualDeleted=arr(r.deletedEntries).filter(e=>e.aircraft===entry.aircraft&&hasDualMeters(e));if(earlierDualDeleted.length){const createdAt=e=>{const value=Date.parse(e.createdAt);return Number.isFinite(value)?value:Infinity;},earliest=[entry,...earlierDualDeleted].sort((a,b)=>createdAt(a)-createdAt(b))[0];if(earliest.aircraftBefore)baseline={...earliest.aircraftBefore};}}else{const earlierDeleted=arr(r.deletedEntries).filter(e=>e.aircraft===entry.aircraft&&Number.isFinite(e.tacPrevious100));if(noOtherRegistryTAC&&earlierDeleted.length){const earliest=[entry,...earlierDeleted].sort((a,b)=>a.tacPrevious100-b.tacPrevious100)[0];baseline={...(earliest.aircraftBefore||{}),tac_anterior:fmt(earliest.tacPrevious100)};}}
+  const noOtherTAC=!arr(current.bitacora_tac).some(t=>t.registryId!==id);
+  if(noOtherTAC&&isDualTAC(entry.aircraft)&&hasDualMeters(entry))baseline=dualDeletionBaseline(entry,r.deletedEntries,baseline);
+  else{const earlierDeleted=arr(r.deletedEntries).filter(e=>e.aircraft===entry.aircraft&&Number.isFinite(e.tacPrevious100));if(noOtherTAC&&earlierDeleted.length){const earliest=[entry,...earlierDeleted].sort((a,b)=>a.tacPrevious100-b.tacPrevious100)[0];baseline={...(earliest.aircraftBefore||{}),tac_anterior:fmt(earliest.tacPrevious100)};}}
   next.fleet[key]=reverseAircraftRecord(entry.aircraft,current,entry,baseline);
   next.undoFleet ||= {};next.undoFleet[key]=history.flatMap(h=>{try{return [reverseAircraftRecord(entry.aircraft,h,entry,baseline)];}catch{return [];}});
  }
  const person=findPerson(next,entry);if(person){if(entry.courseId){const course=[...arr(person.courses),...arr(person.deletedCourses)].find(c=>c.id===entry.courseId);if(course)course.flights=arr(course.flights).filter(f=>f.registryId!==id);}else {const field=entry.personKind==='student'?'registryFlights':'flights';person[field]=arr(person[field]).filter(f=>f.registryId!==id);}}
  r.entries=r.entries.filter(e=>e.id!==id);r.deletedEntries ||= [];r.deletedEntries.push({...entry,deletedAt:new Date(now).toISOString()});next.school.registry=r;return {next,entry,idx};
+}
+async function commitRegistryPreview(next,afterCommit,alreadyCommitted=false){
+ let committed=alreadyCommitted;
+ try{
+  if(!committed){const ok=await commitPreview(next,()=>{committed=true;});if(!ok&&!committed)return false;committed=true;}
+  await afterCommit?.();return true;
+ }catch(error){
+  if(!committed)throw error;
+  const message='Los cambios se guardaron, pero no se pudo actualizar la pantalla. Recarga la página. '+(error?.message||'');
+  try{const status=panel.querySelector('[data-registry-success]');if(status)status.textContent=message;window.showCloudError?.(Error(message));}catch{}
+  return true;
+ }
 }
 function deleteEntry(id){
  const entry=registry().entries.find(e=>e.id===id);if(!entry)return;const idx=fleet.findIndex(a=>a.reg===entry.aircraft);if(aircraftDirty.has(idx)){alert('Guarda los cambios pendientes de la aeronave antes de eliminar el registro.');return;}
@@ -226,7 +290,7 @@ function deleteEntry(id){
  window.School.modal('Eliminar registro',body,async f=>{if(pending)throw Error('Hay otro guardado en proceso.');pending=true;try{
   const current=registry().entries.find(e=>e.id===id);if(!current||JSON.stringify(current)!==JSON.stringify(entry))throw Error('El registro cambió. Cierra y vuelve a abrir la eliminación.');
   if(deletionNeedsKey(current)&&!await window.School.verifyDeletionKey(f.deletionKey||''))throw Error(needsKey?'Clave incorrecta. No se eliminó el registro.':'Ya se cumplieron 24 horas. Cierra y vuelve a abrir para ingresar la clave.');
-  if(aircraftDirty.has(idx))throw Error('Guarda primero los cambios pendientes de la aeronave.');const result=prepareDeletion(previewData,id);if(!await commitPreview(result.next))throw Error('No se pudo eliminar. El registro anterior se conserva.');refreshAircraft(result.idx);renderHistory();
+  if(aircraftDirty.has(idx))throw Error('Guarda primero los cambios pendientes de la aeronave.');const result=prepareDeletion(previewData,id);if(!await commitRegistryPreview(result.next,()=>{refreshAircraft(result.idx);renderHistory();}))throw Error('No se pudo eliminar. El registro anterior se conserva.');
  }finally{pending=false;}},dialog=>{const button=dialog.querySelector('[type="submit"]');button.textContent='Eliminar registro';button.classList.add('school-danger');});
 }
 
@@ -245,10 +309,10 @@ function personFields(){let person;try{person=resolvePerson(input('person').valu
  const charter=input('operationType').value==='charter',course=charter?null:assignedCourse(person,input('aircraft').value);
  panel.querySelector('[data-person-hint]').textContent=person?'Horas vinculadas al expediente de '+person.name+'.'+(person.kind==='student'?(course?' Cargo asociado a '+window.School.courseName(course.type)+'.':' El cargo se registrará en su estado de cuenta general.'):''):input('person').value.trim()?'Se creará automáticamente un expediente de '+(charter?'cliente':'estudiante')+' con este nombre al guardar.':'Selecciona un expediente existente o escribe un nombre nuevo.';
 }
-function formDualDeltas(){const readings={};let complete=true;for(const m of dualMeters){const previous=number100(input(m.previous).value),current=number100(input(m.current).value);if(previous===null||current===null||current<previous)complete=false;readings[m.key]={previous,current,hours:previous!==null&&current!==null?current-previous:null};}return {readings,complete};}
-function updateEstimate(){const reg=input('aircraft').value,rpa=isVirtual(reg),dual=!rpa&&isDualTAC(reg),a=number100(input('previous').value),b=number100(input('current').value),meters=dual?formDualDeltas():null,delta=dual?(meters.complete?Math.max(meters.readings.left.hours,meters.readings.right.hours):null):!rpa&&a!==null&&b!==null&&b>=a?b-a:null;panel.querySelector('[data-aircraft-hours]').textContent=delta===null?'—':flightHours(delta)+' h';const calculated=suggestedHours(reg,delta);if(!typedHours)input('hours').value=calculated===null?'':flightHours(calculated);const h=number100(input('hours').value),rate=number100(input('rate').value,999999999.99);panel.querySelector('[data-charge]').textContent=input('charge').checked&&h!==null&&rate!==null?'Cargo: '+window.School.money(Math.round(h*rate/100)):input('charge').checked?'Completa el tiempo y la tarifa por hora.':'Sin cargo económico';input('rate').required=input('charge').checked;input('rate').disabled=!input('charge').checked;
+function formDualDeltas(){const readings={};let complete=true;for(const m of dualMeters){const previous=number100(input(m.previous).value),current=number100(input(m.current).value);if(previous===null||current===null||current<=previous)complete=false;readings[m.key]={previous,current,hours:previous!==null&&current!==null?current-previous:null};}return {readings,complete};}
+function updateEstimate(){const reg=input('aircraft').value,rpa=isVirtual(reg),dual=!rpa&&isDualTAC(reg),a=number100(input('previous').value),b=number100(input('current').value),meters=dual?formDualDeltas():null,delta=dual?(meters.complete?meters.readings.hobbs.hours:null):!rpa&&a!==null&&b!==null&&b>=a?b-a:null;panel.querySelector('[data-aircraft-hours]').textContent=delta===null?'—':flightHours(delta)+' h';const calculated=suggestedHours(reg,delta);if(!typedHours)input('hours').value=calculated===null?'':flightHours(calculated);const h=number100(input('hours').value),rate=number100(input('rate').value,999999999.99);panel.querySelector('[data-charge]').textContent=input('charge').checked&&h!==null&&rate!==null?'Cargo: '+window.School.money(Math.round(h*rate/100)):input('charge').checked?'Completa el tiempo y la tarifa por hora.':'Sin cargo económico';input('rate').required=input('charge').checked;input('rate').disabled=!input('charge').checked;
  panel.querySelector('[data-time-hint]').textContent=isMono(reg)?'Tiempo sugerido = horas para la aeronave × 1.275. Puedes modificarlo. 1.50 h = 1 hora 30 minutos.':isSim(reg)?'Simulador: ingresa manualmente las horas de SIM. Tarifa inicial US$90 por hora, editable.':rpa?'RPA: ingresa manualmente las horas. Tarifa por hora vinculada al curso RPA (Drone), editable en Tarifas de cursos.':'Ingresa manualmente el tiempo de vuelo en horas decimales. 1.50 h = 1 hora 30 minutos.';
- if(isDualTAC(reg))panel.querySelector('[data-time-hint]').textContent='Registra TAC anterior y actual del motor izquierdo, motor derecho y Hobbs. Las horas para vencimientos usan el mayor delta de los dos motores.';
+ if(isDualTAC(reg))panel.querySelector('[data-time-hint]').textContent='Registra TAC anterior y actual de ambos motores y Hobbs. Las inspecciones usan la diferencia de Hobbs; cada motor y su hélice usan su propio TAC. El tiempo de vuelo y el cargo de la persona se registran por separado.';
 }
 function selectAircraft(){lastAircraft=input('aircraft').value;input('book').value=lastAircraft?nextBook(lastAircraft):'';const rpa=isVirtual(lastAircraft),dual=!rpa&&isDualTAC(lastAircraft),d=decodeAircraft(previewData.fleet[aircraftKey(lastAircraft)]||{}),has=d.tac_anterior!==''&&d.tac_anterior!=null;input('previous').value=has?d.tac_anterior:'';input('previous').readOnly=has;input('current').value='';for(const name of ['previous','current']){input(name).required=!rpa&&!dual;input(name).disabled=rpa||dual;input(name).closest('label').hidden=rpa||dual;}for(const m of dualMeters){const previous=input(m.previous),current=input(m.current),stored=d[m.stored];previous.value=stored??'';previous.readOnly=stored!==''&&stored!=null;current.value='';previous.required=dual;current.required=dual;previous.disabled=!dual;current.disabled=!dual;previous.closest('label').hidden=!dual;current.closest('label').hidden=!dual;}panel.querySelector('[data-aircraft-hours]').closest('.registro-hours').hidden=rpa;
  const rate=previewData.school?.rates?.[lastAircraft]?.cents??(isSim(lastAircraft)?9000:null);input('rate').value=rate!=null?fmt(rate):'';typedHours=false;input('hours').value='';personFields();updateEstimate();updateBookStatus();}
@@ -286,8 +350,9 @@ function render(){
  form.onsubmit=async e=>{e.preventDefault();if(pending)return;pending=true;const button=form.querySelector('[type="submit"]');button.disabled=true;form.inert=true;form.setAttribute('aria-busy','true');const error=panel.querySelector('[data-registry-error]');error.textContent='';try{
   const fields=Object.fromEntries(new FormData(form));fields.destinations=[...form.querySelectorAll('[name="destination"]')].map(x=>x.value);fields.charge=input('charge').checked;
   const idx=fleet.findIndex(a=>a.reg===fields.aircraft);if(aircraftDirty.has(idx))throw Error('Hay cambios pendientes en la aeronave. Guárdalos primero y vuelve a seleccionarla.');
-  const baseline=JSON.stringify(previewData),result=prepareRegistration(previewData,fields,draftId);if(!result.duplicate){if(!await confirmRegistration(result.entry))return;if(JSON.stringify(previewData)!==baseline||aircraftDirty.has(idx))throw Error('Los datos cambiaron mientras confirmabas. Revisa el registro y vuelve a guardarlo.');}if(!result.duplicate&&!await commitPreview(result.next))throw Error('No se pudo guardar. Los datos anteriores se conservan; revisa la conexión.');
-  await window.DraftRecovery?.clear('registro');dirty=false;draftId=uid();typedHours=false;if(!result.duplicate)refreshAircraft(result.idx);render();panel.querySelector('[data-registry-success]').textContent='Registro guardado correctamente.';
+  const baseline=JSON.stringify(previewData),result=prepareRegistration(previewData,fields,draftId);if(!result.duplicate){if(!await confirmRegistration(result.entry))return;if(JSON.stringify(previewData)!==baseline||aircraftDirty.has(idx))throw Error('Los datos cambiaron mientras confirmabas. Revisa el registro y vuelve a guardarlo.');}if(!await commitRegistryPreview(result.next,async()=>{
+   await window.DraftRecovery?.clear('registro');dirty=false;typedHours=false;if(!result.duplicate)refreshAircraft(result.idx);render();draftId=uid();panel.querySelector('[data-registry-success]').textContent='Registro guardado correctamente.';
+  },!!result.duplicate))throw Error('No se pudo guardar. Los datos anteriores se conservan; revisa la conexión.');
  }catch(e){error.textContent=e.message||'No se pudo guardar.';}finally{pending=false;form.inert=false;form.removeAttribute('aria-busy');if(button.isConnected)button.disabled=false;}};
  installRegistroDraft();
 }
@@ -305,7 +370,7 @@ function confirmRegistration(e){return new Promise(resolve=>{
 panel.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.hasAttribute('data-add-route')){panel.querySelector('[data-route]').insertAdjacentHTML('beforeend',routeField());renumberRoutes();dirty=true;}if(b.hasAttribute('data-remove-route')){if(window.confirm('¿Quitar este destino del formulario?')){b.closest('.registro-route').remove();renumberRoutes();dirty=true;}}if(b.hasAttribute('data-reset-registry')&&(!dirty||window.confirm('¿Descartar los datos sin guardar del formulario?'))){window.DraftRecovery?.clear('registro');dirty=false;typedHours=false;draftId=uid();render();}if(b.dataset.editRegistry)edit(b.dataset.editRegistry);if(b.dataset.deleteRegistry)deleteEntry(b.dataset.deleteRegistry);});
 function edit(id){const entry=registry().entries.find(e=>e.id===id);if(!entry)return;const idx=fleet.findIndex(a=>a.reg===entry.aircraft);if(aircraftDirty.has(idx)){alert('Guarda los cambios pendientes de la aeronave antes de corregir este registro.');return;}
  const dual=isDualTAC(entry.aircraft)&&hasDualMeters(entry),meterFields=dual?dualMeters.map(m=>field(m.current,m.label+' · TAC actual',fmt(entry[m.current100]),'type="number" min="0" max="99999.99" step="0.01" inputmode="decimal" required')).join(''):'';
- window.School.modal('Corregir registro · '+equipmentName(entry.aircraft),(isVirtual(entry.aircraft)?'':dual?meterFields:field('current','Tacómetro actual',fmt(entry.tacCurrent100),'type="number" min="0" max="99999.99" step="0.01" inputmode="decimal" required'))+field('hours','Tiempo de vuelo · horas decimales',flightHours(entry.hours100),'type="number" min="0.01" max="99999.99" step="0.01" inputmode="decimal" required')+'<p class="school-full school-muted">El tiempo modifica las horas y el cargo de la persona. En aeronaves con TAC, solo se permite corregir la última lectura.</p><label class="school-full">Motivo de la corrección<textarea name="reason" required maxlength="2000"></textarea></label>',async f=>{if(pending)throw Error('Hay otro guardado en proceso.');pending=true;try{const current=registry().entries.find(e=>e.id===id);if(JSON.stringify(current)!==JSON.stringify(entry))throw Error('El registro cambió. Cierra y vuelve a abrir la corrección.');const result=prepareCorrection(previewData,id,f);if(!await commitPreview(result.next))throw Error('No se pudo guardar la corrección.');refreshAircraft(result.idx);renderHistory();}finally{pending=false;}});
+ window.School.modal('Corregir registro · '+equipmentName(entry.aircraft),(isVirtual(entry.aircraft)?'':dual?meterFields:field('current','Tacómetro actual',fmt(entry.tacCurrent100),'type="number" min="0" max="99999.99" step="0.01" inputmode="decimal" required'))+field('hours','Tiempo de vuelo · horas decimales',flightHours(entry.hours100),'type="number" min="0.01" max="99999.99" step="0.01" inputmode="decimal" required')+'<p class="school-full school-muted">El tiempo modifica las horas y el cargo de la persona. En aeronaves con TAC, solo se permite corregir la última lectura.</p><label class="school-full">Motivo de la corrección<textarea name="reason" required maxlength="2000"></textarea></label>',async f=>{if(pending)throw Error('Hay otro guardado en proceso.');pending=true;try{const current=registry().entries.find(e=>e.id===id);if(JSON.stringify(current)!==JSON.stringify(entry))throw Error('El registro cambió. Cierra y vuelve a abrir la corrección.');const result=prepareCorrection(previewData,id,f);if(!await commitRegistryPreview(result.next,()=>{refreshAircraft(result.idx);renderHistory();},result.next===previewData))throw Error('No se pudo guardar la corrección.');}finally{pending=false;}});
 }
 
 function airportCode(value){

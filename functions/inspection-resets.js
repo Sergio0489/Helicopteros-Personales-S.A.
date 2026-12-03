@@ -7,6 +7,45 @@ function cents(value){return history.asCents(value);}
 function sameCents(left,right){if((left==null||left==='')&&(right==null||right===''))return true;const a=left==null||left===''?0:Number(left),b=right==null||right===''?0:Number(right);return Number.isFinite(a)&&a>=0&&Number.isFinite(b)&&b>=0?Math.round(a*100)===Math.round(b*100):isDeepStrictEqual(left,right);}
 function withoutAccum(row){const {acum,...rest}=row||{};return rest;}
 function withoutHourAndAccum(row){const {hv,acum,...rest}=row||{};return rest;}
+const dualStems=['tacLeft','tacRight','hobbs'];
+const dualFields=[...dualStems.flatMap(stem=>[stem+'Previous100',stem+'Current100',stem+'Hours100']),'hobbsMeasuredHours100','hobbsAccountingSource'];
+function withoutFields(row,fields){const copy={...row};for(const field of fields)delete copy[field];return copy;}
+function meterCents(value){if(value===null||value===undefined||value===''||typeof value==='boolean')return null;const n=Number(value);return Number.isSafeInteger(n)&&n>=0&&n<=9999999?n:null;}
+function flightCents(value){return /^\d+(?:\.\d{1,2})?$/.test(String(value??''))?meterCents(Math.round(Number(value)*100)):null;}
+function validDualHourCorrection(key,oldAircraft,aircraft,index,oldLogs,newLogs){
+ if(String(key).replace(/[^a-z0-9]/gi,'').toUpperCase()!=='HP880BL')return false;
+ const before=oldLogs[index],after=newLogs[index],allowed=['hv','acum','fecha',...dualFields];
+ if(!isDeepStrictEqual(withoutFields(before,allowed),withoutFields(after,allowed)))return false;
+ if(!before.tac_id&&!before.registryId)return false;
+ const oldTAC=rows(oldAircraft.bitacora_tac),newTAC=rows(aircraft.bitacora_tac);
+ if(oldTAC.length!==newTAC.length)return false;
+ const linked=tac=>(before.tac_id?tac.id===before.tac_id:true)&&(before.registryId?tac.registryId===before.registryId:true);
+ const matches=oldTAC.map((row,i)=>({row,i})).filter(({row})=>linked(row));
+ if(matches.length!==1)return false;
+ const ti=matches[0].i,previous=oldTAC[ti],current=newTAC[ti];
+ if(!current||!linked(current)||!isDeepStrictEqual(previous.id,current.id)||!isDeepStrictEqual(previous.registryId,current.registryId))return false;
+ if(oldTAC.some((row,i)=>i!==ti&&!isDeepStrictEqual(row,newTAC[i])))return false;
+ if(!isDeepStrictEqual(withoutFields(previous,['hv','fecha','hour_index','modificaciones',...dualFields]),withoutFields(current,['hv','fecha','hour_index','modificaciones',...dualFields])))return false;
+ if(previous.hour_index!==undefined&&previous.hour_index!==index||current.hour_index!==index)return false;
+ for(const [log,tac]of [[before,previous],[after,current]]){
+  if(log.fecha!==tac.fecha||log.hora!==tac.hora||flightCents(log.hv)===null||flightCents(log.hv)!==flightCents(tac.hv))return false;
+  if(dualFields.some(field=>!isDeepStrictEqual(log[field],tac[field])))return false;
+  for(const stem of dualStems){
+   const prior=meterCents(log[stem+'Previous100']),next=meterCents(log[stem+'Current100']),hours=meterCents(log[stem+'Hours100']);
+   if(prior===null||next===null||hours===null||next<prior||stem!=='hobbs'&&next-prior!==hours)return false;
+  }
+ }
+ const measured=after.hobbsCurrent100-after.hobbsPrevious100,accounted=flightCents(after.hv);
+ if(dualStems.some(stem=>Number(after[stem+'Current100'])<=Number(after[stem+'Previous100'])))return false;
+ if(Number(after.hobbsPrevious100)===Number(before.hobbsPrevious100)&&Number(after.hobbsCurrent100)===Number(before.hobbsCurrent100))return false;
+ if(accounted!==measured||meterCents(after.hobbsHours100)!==accounted||meterCents(after.hobbsMeasuredHours100)!==measured)return false;
+ if(after.hobbsAccountingSource!==(Number(after.tacLeftHours100)>=Number(after.tacRightHours100)?'left':'right'))return false;
+ for(const [stem,fields]of [['tacLeft',['ciclos_totales','helice1_ciclos']],['tacRight',['ciclos_limite','helice2_ciclos']]]){
+  const delta=Number(after[stem+'Hours100'])-Number(before[stem+'Hours100']);
+  for(const field of fields)if(cents(aircraft[field]??0)-cents(oldAircraft[field]??0)!==delta)return false;
+ }
+ return true;
+}
 function hasAnchor(aircraft,limit){
  const field='before'+limit;
  return list(aircraft.bitacora_inspecciones).some(record=>Number.isInteger(record.hour_offset)&&record[ field ]!==undefined&&record[field]!==null&&record[field]!=='')||list(aircraft.bitacora_reinicios_inspeccion).some(record=>Number(record.limitHours)===limit&&history.effectiveOffset(record)!==null&&record.before!==undefined&&record.before!==null&&record.before!=='');
@@ -27,7 +66,7 @@ function assertRebuiltHistory(expected,actual){
  for(const [field,alias]of [['horas_acum_50','horas_totales'],['horas_acum_100','horas_limite']])if(!sameCents(expected[field],actual[field])||!sameCents(expected[alias],actual[alias]))throw Error('Los acumulados de inspección deben coincidir con el historial recalculado.');
  if(String(expected.proxima_inspeccion??'')!==String(actual.proxima_inspeccion??''))throw Error('La próxima inspección debe conservarse al corregir las horas.');
 }
-function protectHistoricalHourChanges(oldAircraft,aircraft){
+function protectHistoricalHourChanges(oldAircraft,aircraft,key,role){
  const oldLogs=rows(oldAircraft.bitacora_horas),newLogs=rows(aircraft.bitacora_horas);let index=null,delta=0,deleteRow=false;
  if(oldLogs.length!==newLogs.length){
   if(newLogs.length>oldLogs.length){if(oldLogs.some((row,i)=>!isDeepStrictEqual(row,newLogs[i])))throw Error('Agregar horas no puede modificar filas históricas en el mismo guardado.');return;}
@@ -42,15 +81,23 @@ function protectHistoricalHourChanges(oldAircraft,aircraft){
   if(changed.length!==1)throw Error('Corrige una sola fila de horas por guardado.');
   index=changed[0];delta=Number(newLogs[index]?.hv??0)-Number(oldLogs[index]?.hv??0);
   if(!Number.isFinite(delta)||delta===0||delta+Number(oldLogs[index]?.hv??0)<0)throw Error('La corrección de horas no es válida.');
-  for(let i=0;i<oldLogs.length;i++)if(!isDeepStrictEqual(withoutHourAndAccum(oldLogs[i]),withoutHourAndAccum(newLogs[i])))throw Error('Una corrección de horas solo puede cambiar el valor de vuelo de la fila seleccionada.');
+  const dual=String(key).replace(/[^a-z0-9]/gi,'').toUpperCase()==='HP880BL'&&dualFields.some(field=>oldLogs[index]?.[field]!==undefined||newLogs[index]?.[field]!==undefined);
+  if(dual&&role!=='Director')throw Error('Solo el Director puede corregir las horas históricas de TAC dual.');
+  const verifiedDual=dual&&validDualHourCorrection(key,oldAircraft,aircraft,index,oldLogs,newLogs);
+  if(dual&&!verifiedDual)throw Error('La corrección de horas debe coincidir con las lecturas TAC duales vinculadas y verificadas.');
+  for(let i=0;i<oldLogs.length;i++)if(!isDeepStrictEqual(withoutHourAndAccum(oldLogs[i]),withoutHourAndAccum(newLogs[i]))&&(i!==index||!verifiedDual))throw Error('Una corrección de horas solo puede cambiar el valor de vuelo de la fila seleccionada o sus lecturas TAC duales vinculadas y verificadas.');
  }
  const expected=structuredClone(oldAircraft);expected.bitacora_horas=oldLogs.map(row=>({...row}));expected.bitacora_inspecciones=list(expected.bitacora_inspecciones).map(row=>({...row}));expected.bitacora_reinicios_inspeccion=list(expected.bitacora_reinicios_inspeccion).map(row=>({...row}));
  history.shiftInspectionSnapshots(expected,index,delta);shiftCounterAliases(expected,delta);
+ // Replay starts at the first inspection/reset anchor. Earlier cumulative rows
+ // must receive the same delta as the dashboard before that replay begins.
+ const nextReset=history.resetEvents(expected,100).map(event=>event.offset).filter(offset=>offset>index).reduce((at,offset)=>Math.min(at,offset),Infinity);
+ for(let i=index;i<expected.bitacora_horas.length&&i<nextReset;i++)expected.bitacora_horas[i].acum=(Number(expected.bitacora_horas[i].acum||0)+delta).toFixed(2);
  if(deleteRow){
   for(const inspection of expected.bitacora_inspecciones)if(inspection.hour_offset>index)inspection.hour_offset--;
   for(const reset of expected.bitacora_reinicios_inspeccion){const offset=history.effectiveOffset(reset);if(offset!==null&&offset>index)reset.effective_hour_offset=offset-1;}
   expected.bitacora_horas.splice(index,1);
- }else expected.bitacora_horas[index].hv=newLogs[index].hv;
+ }else expected.bitacora_horas[index]={...newLogs[index],acum:expected.bitacora_horas[index].acum};
  history.rebuild(expected);assertRebuiltHistory(expected,aircraft);
 }
 function protect(before={},after={},account={}){
@@ -61,7 +108,7 @@ function protect(before={},after={},account={}){
  }
  for(const [key,aircraft]of Object.entries(newFleet)){
   const oldAircraft=oldFleet[key]||{},oldEvents=list(oldAircraft.bitacora_reinicios_inspeccion),events=list(aircraft?.bitacora_reinicios_inspeccion);
-  protectHistoricalHourChanges(oldAircraft,aircraft);
+  protectHistoricalHourChanges(oldAircraft,aircraft,key,account.role);
   if(events.length>oldEvents.length&&account.role!=='Director')throw Error('Solo el Director puede registrar reinicios de inspección.');
   if(events.length<oldEvents.length)throw Error('El historial de reinicios de inspección es permanente y no se puede modificar ni eliminar.');
   const deletedIndex=history.findDeletedLogIndex(rows(oldAircraft.bitacora_horas),rows(aircraft.bitacora_horas));

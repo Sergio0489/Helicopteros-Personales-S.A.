@@ -9,36 +9,57 @@ const escape=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 
 async function recipients(publication,accounts,auth,directorUid){
  const found=new Set(),add=value=>{const valid=address(value);if(valid)found.add(valid);};
+ if(publication.draft===true){
+  if(!directorUid)return [];
+  try{const user=await auth.getUser(directorUid);if(user&&!user.disabled&&user.emailVerified)add(user.email);}catch{}
+  return [...found];
+ }
  if(publication.practice===true){
   let next=null;do{const page=await auth.listUsers(1000,next);next=page.pageToken||null;for(const user of page.users)if(!user.disabled&&user.emailVerified)add(user.email);}while(next);
   return [...found].sort();
  }
  for(const value of publication.pilotRecipients||[])add(value);
- const eligible=Object.entries(accounts||{}).filter(([uid,account])=>!account?.mergedInto&&(uid===directorUid||!!account?.assignedAt&&['Director','Gerente','Administrativo','Piloto','Contabilidad'].includes(account.role)));
+ for(const value of publication.mechanicRecipients||[])add(value);
+ const roleKey=value=>String(value||'').normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase('es').trim();
+ const defaultRoles=new Set(['director','gerente','administrativo','piloto','contabilidad','mecanico','mecanica','mechanic','mechanics']);
+ const allowedRoles=Array.isArray(publication.notificationRoles)?new Set(publication.notificationRoles.map(roleKey)):defaultRoles;
+ const eligible=Object.entries(accounts||{}).filter(([uid,account])=>!account?.mergedInto&&(uid===directorUid||!!account?.assignedAt&&allowedRoles.has(roleKey(account.role))));
  const userIds=new Set(eligible.map(([uid])=>uid));if(directorUid)userIds.add(directorUid);
  const users=await Promise.all([...userIds].map(async uid=>{try{return await auth.getUser(uid);}catch{return null;}}));
  for(const user of users)if(user&&!user.disabled&&user.emailVerified)add(user.email);
  return [...found].sort();
 }
-
 function message(publication,from,to){
  const date=String(publication.date||''),match=date.match(/^(\d{4})-(\d{2})-(\d{2})$/);
  if(!match)throw Error('Fecha de publicación no válida.');
- const dateLabel=match[3]+'/'+match[2]+'/'+match[1],title=(publication.practice?'SIMULACIÓN · Horario de práctica publicado · ':publication.action==='updated'?'Horario de vuelo actualizado · ':'Horario de vuelo publicado · ')+dateLabel;
- const flights=(publication.flights||[]).map(f=>({start:clean(f.start,5),end:clean(f.end,5),aircraft:clean(f.aircraft,40),model:clean(f.model,120),pilot:clean(f.pilot,160),student:clean(f.student,160),type:clean(f.type,80),route:clean(f.route,200),notes:clean(f.notes,500)}));
+ const dateLabel=match[3]+'/'+match[2]+'/'+match[1],draft=publication.draft===true,statusNotice=publication.notificationType==='aircraft-status',statusInfo=publication.aircraftStatus||{},statusLabel=statusInfo.status==='operativo'?'OPERATIVA':statusInfo.status==='grounded'?'GROUNDED':'MANTENIMIENTO',title=statusNotice?'ALERTA OPERATIVA · '+clean(statusInfo.aircraft,40)+' · '+statusLabel+' · '+dateLabel:(draft?'BORRADOR · Horario del día · ':publication.practice?'SIMULACIÓN · Horario de práctica publicado · ':publication.action==='updated'?'Horario de vuelo actualizado · ':'Horario de vuelo publicado · ')+dateLabel;
+ const flights=(publication.flights||[]).map(f=>({start:clean(f.start,5),end:clean(f.end,5),aircraft:clean(f.aircraft,40),aircraftStatus:clean(f.aircraftStatus,30),relocationFrom:clean(f.relocationFrom,40),model:clean(f.model,120),pilot:clean(f.pilot,160),student:clean(f.student,160),type:clean(f.type,80),route:clean(f.route,200),notes:clean(f.notes,500)}));
  const grouped=new Map();for(const f of flights){const key=f.aircraft||'Sin aeronave asignada';if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(f);}
  const displayTime=value=>{const m=String(value||'').match(/^(\d{2}):(\d{2})$/);if(!m)return 'Hora por definir';const hour=Number(m[1]),suffix=hour<12?'AM':'PM';return (hour%12||12)+':'+m[2]+' '+suffix;};
- const rows=[...grouped].flatMap(([aircraft,items])=>items.map(f=>`${aircraft}\n${displayTime(f.start)}${f.end?' → '+displayTime(f.end):''}\nPiloto: ${f.pilot||'Sin asignar'}${f.student?'\nEstudiante: '+f.student:''}`));
- const intro=title+'\n\n'+(publication.practice?'Ejercicio temporal de reunión. No es un horario oficial y no reserva vuelos.\n\n':'')+(rows.length?rows.join('\n\n'):'No hay vuelos programados para este día.')+'\n\nConsulta el horario en la app: '+APP_URL;
- const cards=flights.length?[...grouped].map(([aircraft,items])=>`<section style="margin:0 0 16px;border:1px solid #dce5ef;border-radius:10px;overflow:hidden"><header style="padding:14px 16px;background:#edf3f9;color:#172b4d"><strong style="display:block;font-size:17px">${escape(aircraft)}</strong>${items[0].model?`<small style="display:block;margin-top:3px;color:#52657a">${escape(items[0].model)}</small>`:''}<small style="float:right;margin-top:-20px">${items.length} vuelo${items.length===1?'':'s'}</small></header>${items.map(f=>`<article style="display:grid;grid-template-columns:120px minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:center;padding:12px 16px;border-top:1px solid #e4eaf1"><strong style="color:#163a64">${escape(displayTime(f.start))}${f.end?' → '+escape(displayTime(f.end)):''}</strong><span><small style="display:block;color:#66788a">Piloto</small>${escape(f.pilot||'Sin asignar')}</span>${f.student?`<span><small style="display:block;color:#66788a">Estudiante</small>${escape(f.student)}</span>`:''}</article>`).join('')}</section>`).join(''):'<p>No hay vuelos programados para este día.</p>';
+ const rows=[...grouped].map(([aircraft,items])=>aircraft+(items[0].aircraftStatus==='mantenimiento'?' · MANTENIMIENTO':items[0].aircraftStatus==='grounded'?' · GROUNDED':'')+' · '+items.length+' vuelo'+(items.length===1?'':'s')+'\n'+items.map(f=>displayTime(f.start)+(f.end?' → '+displayTime(f.end):'')+' · '+(f.type||'Vuelo')+' · Piloto: '+(f.pilot||'Sin asignar')+(f.student?' · Estudiante/Cliente: '+f.student:'')+(f.route?' · Ruta: '+f.route:'')+(f.relocationFrom?' · REUBICADO POR MANTENIMIENTO DESDE '+f.relocationFrom:'')).join('\n')).join('\n\n');
+ const warnings=(publication.draftWarnings||[]).map(value=>clean(value,300)).filter(Boolean),intro=title+'\n\n'+(statusNotice?'La aeronave '+clean(statusInfo.aircraft,40)+' '+(statusInfo.restoring?'restableció sus operaciones.':'cambió a '+statusLabel+'.')+'\n\n':publication.maintenanceChange?'Este horario se actualizó por el cambio operativo de una aeronave. Revisa las asignaciones resaltadas en rojo.\n\n':draft?'Este borrador se envía únicamente a Dirección para revisión. Publicación automática prevista a las 8:15 p. m., hora de Panamá.\n\n':publication.practice?'Ejercicio temporal de reunión. No es un horario oficial y no reserva vuelos.\n\n':'')+(warnings.length?'Advertencias del borrador:\n- '+warnings.join('\n- ')+'\n\n':'')+(rows||(statusNotice?'Consulta el horario actualizado en Apps HP.':'No hay vuelos programados para este día.'))+'\n\nConsulta el horario en la app: '+APP_URL;
+ const aircraftCards=[...grouped].map(([aircraft,items])=>{const condition=items[0].aircraftStatus,highlight=['mantenimiento','grounded'].includes(condition)||items.some(f=>f.relocationFrom),label=condition==='grounded'?'GROUNDED':'MANTENIMIENTO',color=highlight?'#b4232d':'#153b67';return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 14px;border:1px solid #dce5ef;border-radius:10px;background:#e7edf5;overflow:hidden"><tr><td colspan="2" style="padding:12px 14px;background:'+color+';color:#fff"><strong style="font-size:16px">'+escape(aircraft)+'</strong>'+(items[0].model?'<br><small>'+escape(items[0].model)+'</small>':'')+(highlight?'<br><strong>'+(condition==='mantenimiento'||condition==='grounded'?label:'REUBICACIÓN POR MANTENIMIENTO')+'</strong>':'')+'<span style="float:right">'+items.length+' vuelo'+(items.length===1?'':'s')+'</span></td></tr>'+items.map(f=>'<tr><td colspan="2" style="padding:10px 14px;border-top:1px solid #d5dfea"><strong style="color:'+color+'">'+escape(displayTime(f.start)+(f.end?' → '+displayTime(f.end):''))+'</strong><br><span style="font-size:12px;color:#52657a">'+escape(f.type||'Vuelo')+'</span><br><strong>Piloto:</strong> '+escape(f.pilot||'Sin asignar')+(f.student?'<br><strong>Estudiante / Cliente:</strong> '+escape(f.student):'')+(f.route?'<br><strong>Ruta:</strong> '+escape(f.route):'')+(f.relocationFrom?'<br><strong style="color:#b4232d">REUBICADO POR MANTENIMIENTO · DESDE '+escape(f.relocationFrom)+'</strong>':'')+'</td></tr>').join('')+'</table>';});
+ const columns=[];for(let i=0;i<aircraftCards.length;i+=3){const cells=aircraftCards.slice(i,i+3).map(card=>'<td class="hp-aircraft-cell" width="33.33%" valign="top" style="width:33.33%;padding:0 6px">'+card+'</td>');while(cells.length<3)cells.push('<td class="hp-aircraft-cell" width="33.33%" style="width:33.33%;padding:0 6px"></td>');columns.push('<tr class="hp-aircraft-row">'+cells.join('')+'</tr>');}
+ const cards=aircraftCards.length?'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%">'+columns.join('')+'</table>':statusNotice?'<p>El horario refleja este cambio operativo. Consulta la programación actual en Apps HP.</p>':'<p>No hay vuelos programados para este día.</p>';
  const domain=String(from).split('@')[1]||'localhost',deliveryKey=hash(publication.id+'|'+address(to)).slice(0,24);
- const banner=publication.practice?'<p style="padding:12px;background:#fff3cd;border:1px solid #edcf6e"><b>SIMULACIÓN DE REUNIÓN</b> · Temporal; no es oficial y no reserva vuelos.</p>':'';
- return {from:{name:'Helicópteros Personales'+(publication.practice?' · SIMULACIÓN':''),address:from},to,subject:title,messageId:`<hp-itinerary-${deliveryKey}@${domain}>`,text:intro,html:`<!doctype html><html lang="es"><body style="font-family:Arial,sans-serif;color:#172b4d;margin:0;padding:24px"><main style="max-width:960px;margin:auto">${banner}<h1 style="font-size:22px">${escape(title)}</h1><div style="color:#52657a;margin-bottom:16px">${escape(dateLabel)} · Hora de Panamá</div>${cards}<p><a href="${APP_URL}">Abrir horario en la app</a></p></main></body></html>`,disableFileAccess:true,disableUrlAccess:true};
+ const statusTone=statusInfo.status==='operativo'?{background:'#e8f5e9',border:'#2e7d32',color:'#1b5e20'}:statusInfo.status==='grounded'?{background:'#fff0f0',border:'#b4232d',color:'#8f1820'}:{background:'#fff8e1',border:'#f9a825',color:'#6d4c00'};
+ const banner=statusNotice?'<p style="padding:12px;background:'+statusTone.background+';border:1px solid '+statusTone.border+';color:'+statusTone.color+'"><b>ALERTA OPERATIVA · '+escape(clean(statusInfo.aircraft,40))+' · '+escape(statusLabel)+'</b>'+(statusInfo.restoring?' · La aeronave restableció sus operaciones.':' · Se está actualizando el horario publicado.')+'</p>':publication.maintenanceChange?'<p style="padding:12px;background:#fff0f0;border:1px solid #b4232d;color:#8f1820"><b>HORARIO ACTUALIZADO POR MANTENIMIENTO</b> · Las asignaciones afectadas aparecen resaltadas en rojo.</p>':draft?'<p style="padding:12px;background:#fff3cd;border:1px solid #edcf6e"><b>BORRADOR PARA DIRECCIÓN</b> · No es el horario oficial. La publicación automática está prevista para las 8:15 p. m., hora de Panamá.</p>':publication.practice?'<p style="padding:12px;background:#fff3cd;border:1px solid #edcf6e"><b>SIMULACIÓN DE REUNIÓN</b> · Temporal; no es oficial y no reserva vuelos.</p>':'';
+ const warningHtml=warnings.length?'<section style="padding:12px;margin:0 0 16px;background:#fff3cd;border:1px solid #edcf6e"><strong>Revisar antes de publicar:</strong><ul>'+warnings.map(value=>'<li>'+escape(value)+'</li>').join('')+'</ul></section>':'';
+ const canShare=!draft&&publication.practice!==true&&!statusNotice,whatsappShare=canShare?'<p style="margin:18px 0"><a href="'+escape('https://wa.me/?text='+encodeURIComponent(intro))+'" style="display:inline-block;padding:12px 18px;background:#128c7e;color:#fff;text-decoration:none;border-radius:7px;font-weight:bold">Compartir horario por WhatsApp</a></p>':'';
+ const html='<!doctype html><html lang="es"><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>@media(max-width:700px){.hp-aircraft-row{display:block!important}.hp-aircraft-cell{display:block!important;width:100%!important;max-width:100%!important;padding:0!important}}</style></head><body style="font-family:Arial,sans-serif;color:#172b4d;margin:0;padding:20px;background:#f3f6fa"><main style="max-width:1400px;margin:auto">'+banner+'<h1 style="font-size:22px;margin:0 0 8px">'+escape(title)+'</h1><div style="color:#52657a;margin-bottom:16px">'+escape(dateLabel)+' · Hora de Panamá</div>'+warningHtml+cards+whatsappShare+'<p><a href="'+APP_URL+'">Abrir horario en la app</a></p></main></body></html>';
+ return {from:{name:'Helicópteros Personales'+(publication.practice?' · SIMULACIÓN':''),address:from},to,subject:title,messageId:'<hp-itinerary-'+deliveryKey+'@'+domain+'>',text:intro,html,disableFileAccess:true,disableUrlAccess:true};
 }
-
+function deliverySummary(id,publication,recipients,receipts,updatedAt=new Date().toISOString()){
+ const targets=[...new Set((Array.isArray(recipients)?recipients:[]).map(address).filter(Boolean))],byRecipient=targets.map(to=>receipts?.[hash(to)]||null),count=status=>byRecipient.filter(row=>row?.status===status).length,codeCounts={};
+ const unaccountedCount=byRecipient.filter(row=>!['sent','review','failed','sending','retry'].includes(row?.status)).length;
+ for(const row of byRecipient)if(typeof row?.code==='string')codeCounts[row.code]=(codeCounts[row.code]||0)+1;
+ if(unaccountedCount)codeCounts['delivery-receipt-missing']=unaccountedCount;
+ return {id,date:publication?.date||'',kind:publication?.draft===true?'draft':'publication',recipientCount:targets.length,sentCount:count('sent'),reviewCount:count('review'),failedCount:count('failed'),pendingCount:count('sending')+count('retry'),unaccountedCount,codeCounts,updatedAt};
+}
 async function deliver({db,event,from,recipients:targets,send,report=()=>{},now=()=>Date.now()}){
  const publication=event.data?.val(),id=event.params?.publicationId;
- if(!publication||publication.id!==id||!(/^(publication-\d{4}-\d{2}-\d{2}|modified-\d{4}-\d{2}-\d{2}-[a-zA-Z0-9-]{12,100}|practice-\d{4}-\d{2}-\d{2}-[a-zA-Z0-9-]{12,100})$/.test(id))||!/^\d{4}-\d{2}-\d{2}$/.test(publication.date)||!Array.isArray(publication.flights)||publication.practice===true&&!id.startsWith('practice-'))throw Error('Evento de publicación del horario no válido.');
+ const validId=/^(publication-\d{4}-\d{2}-\d{2}|modified-\d{4}-\d{2}-\d{2}-[a-zA-Z0-9-]{12,100}|practice-\d{4}-\d{2}-\d{2}-[a-zA-Z0-9-]{12,100}|draft-\d{4}-\d{2}-\d{2}|aircraft-status-\d{4}-\d{2}-\d{2}-[a-zA-Z0-9-]{12,100})$/.test(id),isDraftId=String(id||'').startsWith('draft-'),isStatusId=String(id||'').startsWith('aircraft-status-');
+ if(!publication||publication.id!==id||!validId||!/\d{4}-\d{2}-\d{2}$/.test(publication.date)||!Array.isArray(publication.flights)&&!isStatusId||publication.practice===true&&!id.startsWith('practice-')||publication.draft===true&&!isDraftId||isDraftId&&publication.draft!==true||publication.notificationType==='aircraft-status'&&!isStatusId||isStatusId&&publication.notificationType!=='aircraft-status')throw Error('Evento de publicación del horario no válido.');
  const unique=[...new Set((targets||[]).map(address).filter(Boolean))],deliveryRoot='itineraryEmailDeliveries/'+id;
  if(!unique.length){report('recipients-empty',id);return;}
  let retry=false;
@@ -62,11 +83,16 @@ async function deliver({db,event,from,recipients:targets,send,report=()=>{},now=
   let outcome;
   try{
    const result=await send(message(publication,from,to));
-   if(!result?.accepted?.some(value=>address(typeof value==='string'?value:value?.address)===to))throw Object.assign(Error('SMTP no confirmó la recepción.'),{responseCode:result?.rejectedErrors?.[0]?.responseCode});
+   const accepted=Array.isArray(result?.accepted)&&result.accepted.some(value=>address(typeof value==='string'?value:value?.address)===to);
+   if(!accepted){
+    const errors=Array.isArray(result?.rejectedErrors)?result.rejectedErrors:[],first=errors[0]||{},responseCode=Number(first.responseCode)||undefined,command=String(first.command||result?.command||'').slice(0,32);
+    const diagnostics={acceptedCount:Array.isArray(result?.accepted)?result.accepted.length:0,rejectedCount:Array.isArray(result?.rejected)?result.rejected.length:0,rejectedErrorCount:errors.length,responseCode:responseCode||null,command:command||''};
+    throw Object.assign(Error('SMTP no confirmó la recepción.'),{responseCode,command,diagnostics});
+   }
    outcome={status:'sent',acceptedAt:now(),code:'smtp-accepted'};
   }catch(error){
    const classification=failure(error),canRetry=classification.retry&&state.attempts<8;
-   retry ||= canRetry;outcome={status:canRetry?'retry':classification.review?'review':'failed',code:canRetry?classification.code:classification.retry?'retry-limit':classification.code};report(outcome.code,id);
+   retry ||= canRetry;outcome={status:canRetry?'retry':classification.review?'review':'failed',code:canRetry?classification.code:classification.retry?'retry-limit':classification.code};report(outcome.code,id,error?.diagnostics||{responseCode:Number(error?.responseCode)||null,command:String(error?.command||'').slice(0,32)});
   }
   const finishedAt=now(),finalized=await ref.transaction(old=>{
    if(old===null)return {...state,...outcome,updatedAt:finishedAt};
@@ -79,4 +105,4 @@ async function deliver({db,event,from,recipients:targets,send,report=()=>{},now=
  if(retry)throw Error('Entrega del horario pendiente de reintento.');
 }
 
-module.exports={recipients,message,deliver};
+module.exports={recipients,message,deliver,deliverySummary};

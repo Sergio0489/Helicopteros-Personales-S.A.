@@ -41,7 +41,7 @@ function projectPage(data,account,policy,page){
   add('Información y estatus',fRows('serial year voltaje status estatus_nota'));
   add('Motores y hélices',fRows('motor_fabricante motor_modelo motor_serie motor_fabricante_izq motor_modelo_izq motor_serie_izq motor_fabricante_der motor_modelo_der motor_serie_der helice_fabricante helice_modelo helice_serie helice_fabricante_izq helice_modelo_izq helice_serie_izq helice_fabricante_der helice_modelo_der helice_serie_der'));
   add('Horas e inspecciones',fRows('tac_anterior tac_izq_anterior tac_izq_actual tac_der_anterior tac_der_actual hobbs_anterior hobbs_actual horas_acum_50 horas_acum_100 ciclos_totales ciclos_limite limite_motor limite_helice helice1_ciclos helice2_ciclos helice1_limite helice2_limite fecha_motor fecha_helices bitacora_horas bitacora_tac'));
-  add('Mantenimiento y taller',nestedFleet('mantenimiento','nombre fecha resuelto fecha_resuelto observaciones nota'));
+  add('Mantenimiento y taller',nestedFleet('mantenimiento','nombre description createdAt fecha resuelto fecha_resuelto observaciones nota resolucion'));
   add('Documentos y emergencia',nestedFleet('documentos','nombre vence fecha numero'));
   add('Pedidos',nestedFleet('bitacora_pedidos','fecha nombre descripcion estado proveedor observaciones'));
   add('Tarifas',Object.entries(school.rates||{}).map(([aircraft,r])=>({aircraft,...fields(r,'cents')})));

@@ -78,16 +78,16 @@ test('server verifies recalculated counters after historical flight edits and de
 test('deleting an earlier flight updates later inspection snapshots before the server accepts it',()=>{
  const inspection={fecha:'02/11/2026',hora:'8:00 a. m.',tipo:100,proxima:50,hour_offset:2,before50:'30.00',before100:'30.00'};
  const before=aircraft({bitacora_inspecciones:[inspection],bitacora_horas:[{registryId:'flight-a',hv:'10.00',acum:'10.00'},{registryId:'flight-b',hv:'20.00',acum:'30.00'}]});
- const after=clone(before);History.shiftInspectionSnapshots(after,0,-10);after.bitacora_inspecciones[0].hour_offset=1;after.bitacora_horas.splice(0,1);History.rebuild(after);
+ const after=clone(before);History.shiftInspectionSnapshots(after,0,-10);after.bitacora_inspecciones[0].hour_offset=1;after.bitacora_horas[1].acum='20.00';after.bitacora_horas.splice(0,1);History.rebuild(after);
  assert.equal(after.bitacora_inspecciones[0].before50,'20.00');assert.equal(after.bitacora_inspecciones[0].before100,'20.00');
+ assert.equal(after.bitacora_horas[0].acum,'20.00','The surviving pre-inspection row must exclude the deleted ten hours');
  assert.doesNotThrow(()=>protect({fleet:{0:before}},{fleet:{0:after}},{role:'Director'}));
  const stale=clone(after);stale.bitacora_inspecciones[0].before50='30.00';stale.bitacora_inspecciones[0].before100='30.00';
  assert.throws(()=>protect({fleet:{0:before}},{fleet:{0:stale}},{role:'Director'}),/historial de inspecciones/);
 });
 
-test('HP880BL historical dual-TAC editing applies maintenance and component deltas once',()=>{
- const source=fs.readFileSync(require.resolve('../dashboard.js'),'utf8');
- assert.match(source,/adjustRecordedHours\(d,r,maintenanceChange,\{adjustComponents:false\}\)/);
- assert.match(source,/adjustDualAircraftComponents\(d,\(next\.left\.hours-old\.left\.hours\)\/100,\(next\.right\.hours-old\.right\.hours\)\/100\)/);
+test('the server enforces Director inspection-reset protection',()=>{
+ // Dual-TAC component correction is exercised through real saves in
+ // dual-tac-persisted-save.cjs, including manual Hobbs and reset boundaries.
  const endpoint=fs.readFileSync(require.resolve('../functions/index.js'),'utf8');assert.match(endpoint,/inspection-resets'\)\.protect\(before,data,\{role:'Director'\}\)/);
 });

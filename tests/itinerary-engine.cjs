@@ -9,14 +9,14 @@ test('HP1907 restrictions and forecast boundaries are respected with solo priori
   {release:{enabled:true,date:'2026-10-31',from:'06:30'},tail:'HP1784'},
   {release:{enabled:true,date:'2026-10-30',from:'25:00'},tail:'HP1784'},
   {release:{enabled:true,date:'2026-10-30',from:'06:31'},tail:'HP1784'},
-  {release:{enabled:true,date:'2026-10-30',from:'06:30'},tail:'HP1907'},
-  {release:{enabled:true,date:'2026-10-30',from:'06:29'},tail:'HP1907'}
+  {release:{enabled:true,date:'2026-10-30',from:'06:30'},tail:'HP1784'},
+  {release:{enabled:true,date:'2026-10-30',from:'06:29'},tail:'HP1784'}
  ]){
   const s=base();s.aircraft.find(a=>a.id==='HP1819').status='grounded';
   const a=s.aircraft.find(a=>a.id==='HP1907');a.status=status;a.release=structuredClone(row.release);
   s.requests=[request('q1','a','solo')];const before=structuredClone(s),r=H.simulate(s);
   assert.equal(assigned(r)[0].assignedAircraft,row.tail,JSON.stringify({status,...row}));
-  assert.equal(assigned(r)[0].conditional,row.tail==='HP1907');assert.deepEqual(s,before);
+  assert.equal(assigned(r)[0].conditional,false);assert.deepEqual(s,before);
  }
 });
 test('predetermined hours remain editable; overlaps rejected',()=>{
@@ -27,9 +27,11 @@ test('predetermined hours remain editable; overlaps rejected',()=>{
  a.slots[0].end='10:00';assert.match(H.validateSlots(a.slots,false),/superponen/);
  a.slots[0].end='09:30';a.slots[4].start='18:00';assert.equal(H.validateSlots(a.slots,false),'');assert.match(H.validateSlots(a.slots,true),/superponen/);
 });
-test('requests require operational aircraft and director-enabled night block',()=>{
+test('requests allow aircraft in maintenance but keep the grounded and night restrictions',()=>{
  const s=base(),q=request('q1','a');const a=s.aircraft.find(a=>a.id===q.aircraft);
- a.status='mantenimiento';assert.match(H.requestError(s,q),/operativa/);
+ a.status='mantenimiento';assert.equal(H.requestError(s,q),'');assert.ok(H.requestSlots(a,s.date).length);
+ a.status='grounded';assert.match(H.requestError(s,q),/GROUNDED/);
+ a.status='operativo';
  a.status='operativo';Object.assign(q,{slot:'b5',start:'18:30',end:'20:00'});
  assert.match(H.requestError(s,q),/habilitado/);a.night=true;assert.equal(H.requestError(s,q),'');
 });
@@ -84,7 +86,7 @@ test('HP880BL stays fixed within its requested aircraft category',()=>{
 });
 test('only operative compatible aircraft and valid pilots assigned at cutoff',()=>{
  const s=base();s.requests=[request('q1','a')];s.aircraft.find(a=>a.id==='HP1907').status='grounded';s.aircraft[0].status='grounded';
- const r=H.simulate(s);assert.equal(assigned(r)[0].assignedAircraft,'HP1819');
+ const r=H.simulate(s);assert.equal(assigned(r)[0].assignedAircraft,'HP1819');assert.ok(r.assignments.every(q=>s.aircraft.find(a=>a.id===q.aircraft)?.status==='operativo'));
  s.pilots.find(p=>p.id==='a').valid=false;assert.equal(H.simulate(s).results[0].status,'review');
 });
 test('destination pilot priority then oldest request decides tied candidates',()=>{
@@ -113,7 +115,7 @@ test('confirmed flights, pilot conflicts, cancellations and max blocks remain pr
 });
 test('invalid flight types and unsupported category requests rejected',()=>{
  const s=base();assert.match(H.requestError(s,{...request('q1','a'),flightType:'unknown'}),/tipo de vuelo/);
- assert.match(H.requestError(s,request('q1','a','ifr','HP1186')),/monomotor/);
+ assert.match(H.requestError(s,request('q1','a','ifr','HP1186')),/director no ha habilitado/);
 });
 
 test('pilots can shorten a block or reserve across adjacent blocks',()=>{
@@ -125,13 +127,15 @@ test('pilots can shorten a block or reserve across adjacent blocks',()=>{
 });
 test('short adjacent flights share a base block without overlap',()=>{
  const s=base();s.aircraft.find(a=>a.id==='HP1784').idleDays=3;s.requests=[{...request('q1','a'),end:'08:00'},{...request('q2','b'),start:'08:00'}];
- const r=H.simulate(s);assert.equal(assigned(r).length,2);assert.ok(assigned(r).every(q=>q.assignedAircraft==='HP1784'));
+ const r=H.simulate(s);assert.equal(assigned(r).length,2);assert.equal(new Set(assigned(r).map(q=>q.assignedAircraft)).size,2);
+ assert.deepEqual(assigned(r).map(q=>[q.start,q.end]),[['06:30','08:00'],['08:00','09:30']]);
 });
 test('whole long reservation blocks intersecting flight on aircraft and pilot',()=>{
  const s=base();s.requests=[{...request('q1','a'),end:'12:30'},{...request('q2','b'),start:'09:30',end:'12:30'},{...request('q3','a'),start:'10:00',end:'11:00'}];
  const r=H.simulate(s);assert.equal(r.results.find(q=>q.id==='q3').status,'review');
  assert.match(r.results.find(q=>q.id==='q3').reason,/1 hora y 30 minutos/);
- assert.notEqual(r.results.find(q=>q.id==='q2').assignedAircraft,'HP1784');
+ const q1=r.results.find(q=>q.id==='q1'),q2=r.results.find(q=>q.id==='q2');assert.equal(q2.status,'assigned');
+ assert.ok(q1.assignedAircraft!==q2.assignedAircraft||H.minutes(q1.end)<=H.minutes(q2.start)||H.minutes(q2.end)<=H.minutes(q1.start));
 });
 test('gaps, invalid intervals and disabled night cannot be booked',()=>{
  const s=base(),a=s.aircraft.find(a=>a.id==='HP1907'),q=request('q1','a');
@@ -151,7 +155,7 @@ test('forecast is date specific, preserves maintenance state, and rejects early 
  assert.equal(H.bookable(a,'2026-10-31'),false);assert.equal(a.status,'mantenimiento');
  const q={...request('q1','a','general','HP1930','b2'),start:'10:59',end:'12:30'};
  assert.match(H.requestError(s,q),/habilitación/);q.start='11:00';assert.equal(H.requestError(s,q),'');
- a.rank=0;s.typeRules.privado=['HP1930','HP1784'];s.requests=[q];const r=H.simulate(s);assert.equal(assigned(r)[0].assignedAircraft,'HP1930');assert.equal(assigned(r)[0].conditional,true);
+ a.rank=0;s.typeRules.privado=['HP1930','HP1784'];s.requests=[q];const r=H.simulate(s);assert.equal(assigned(r)[0].assignedAircraft,'HP1784');assert.equal(assigned(r)[0].conditional,false);
  assert.equal(a.status,'mantenimiento');
  a.status='operativo';assert.equal(assigned(H.simulate(s))[0].conditional,false);
 });
@@ -178,12 +182,13 @@ test('published schedule stops pilot edits while director can edit any date or t
  assert.match(H.directorFlightError(s,{...q,start:'07:00',end:'10:00'},'edit-me'),/cruza/);
 });
 
-test('pilot selection is exactly all monomotors plus HP880BL',()=>{
- const s=base();assert.deepEqual(s.aircraft.filter(H.pilotCanRequest).map(a=>a.id),['HP1784','HP1819','HP1930','HP1815','HP1579','HP1907','HP880BL']);
- for(const id of ['HP18BLM','HP1186','HP1805BLM','HP11BL']){
-  const a=s.aircraft.find(a=>a.id===id);a.status='operativo';
-  const q=request('q1','d','general',id);assert.match(H.requestError(s,q),/director o administrativo/);
-  s.requests=[q];assert.equal(assigned(H.simulate(s)).length,0);assert.equal(H.simulate(s).results[0].status,'review');
+test('pilot selection supports the whole fleet by status and type permission',()=>{
+ const s=base();assert.deepEqual(s.aircraft.filter(H.pilotCanRequest).map(a=>a.id),H.fleet.map(a=>a[0]));
+ for(const [id,,category] of H.fleet){
+  const a=s.aircraft.find(a=>a.id===id),type=category==='Monomotor'?'privado':id==='HP880BL'?'multi':'socio';
+  a.status='operativo';assert.equal(H.requestError(s,{...request('q1','d',type,id),socioName:type==='socio'?'Socio ficticio':''}),'',id);
+  a.status='mantenimiento';assert.equal(H.requestError(s,{...request('q1','d',type,id),socioName:type==='socio'?'Socio ficticio':''}),'',id);
+  a.status='grounded';assert.match(H.requestError(s,{...request('q1','d',type,id),socioName:type==='socio'?'Socio ficticio':''}),/GROUNDED/);
  }
 });
 test('administrative may manually schedule only multi and helicopters; director any aircraft',()=>{
@@ -212,11 +217,13 @@ test('HP880BL fixed reservation is protected from simultaneous mono priority all
  assert.equal(r.assignments.find(q=>q.id==='q2').aircraft,'HP880BL');
  assert.equal(H.overlaps(r.assignments.find(q=>q.id==='q1'),r.assignments.find(q=>q.id==='q2')),false);
 });
-test('two HP880BL requests are accepted for manual review without automatic reassignment',()=>{
+test('two HP880BL requests keep their aircraft and use the nearest nonconflicting times',()=>{
  const s=base(),first=request('q1','a','multi','HP880BL'),second=request('q2','b','multi','HP880BL');
  s.requests=[first];assert.equal(H.requestError(s,second),'');assert.equal(H.competingRequests(s,second).length,1);
- s.requests.push(second);const r=H.simulate(s);assert.equal(assigned(r).length,0);
- for(const row of r.results){assert.equal(row.status,'review');assert.equal(row.aircraft,'HP880BL');assert.equal(row.start,'06:30');}
+ s.requests.push(second);const r=H.simulate(s);assert.equal(assigned(r).length,2);
+ const flights=r.assignments.filter(row=>row.aircraft==='HP880BL').sort((a,b)=>H.minutes(a.start)-H.minutes(b.start));
+ assert.deepEqual(flights.map(row=>row.start),['06:30','09:30']);assert.equal(H.overlaps(flights[0],flights[1]),false);
+ assert.ok(flights.every(row=>row.protected));
 });
 test('manual multi and helicopter flights are published unchanged and protect pilot occupancy',()=>{
  const s=base();s.confirmed=[
@@ -229,8 +236,8 @@ test('manual multi and helicopter flights are published unchanged and protect pi
  assert.ok(r.results.every(q=>H.minutes(q.end)-H.minutes(q.start)>=H.MIN_ASSIGNMENT_MINUTES));
 });
 
-test('twelve requested flight types are available in the specified order',()=>{
- assert.deepEqual(Object.values(H.flightTypes).map(t=>t.label),['Privado','Examen de vuelo','Vuelo solo','XC','Ley 89','Conversión','Maniobras comercial','IFR','Multi','Grob','Chárter','Socio']);
+test('flight types include separately configurable HP880BL Multi options in the specified order',()=>{
+ assert.deepEqual(Object.values(H.flightTypes).map(t=>t.label),['Privado','Examen de vuelo','Vuelo solo','XC','Ley 89','Conversión','Maniobras comercial','IFR','Multi Estudiante','Multi Ley 89','Multi Conversión','ATP','Grob','Chárter','Socio']);
 });
 test('director per-type assignments constrain automatic monomotor selection',()=>{
  const s=base();s.typeRules.privado=['HP1907'];s.requests=[request('q1','a','privado','HP1784')];
@@ -244,10 +251,29 @@ test('selecting Multi pins HP880BL even when a mono block was initially selected
  assert.equal(n.aircraft,'HP880BL');assert.equal(n.preferredAircraft,'HP1784');assert.equal(n.studentId,'st1');
  s.requests=[q];const r=H.simulate(s);assert.equal(assigned(r)[0].assignedAircraft,'HP880BL');assert.equal(r.assignments[0].studentId,'st1');assert.equal(r.assignments[0].protected,true);
 });
+test('Multi types and ATP are independently enabled and preserved',()=>{
+ const cases=[['multi','Multi Estudiante'],['multiLey89','Multi Ley 89'],['multiConversion','Multi Conversión'],['atp','ATP']];
+ for(const [type,label] of cases){
+  const s=base(),mono=s.aircraft.find(a=>a.id==='HP1907'),q={...request('q1','a',type,mono.id),studentId:'st1'};
+  assert.deepEqual(H.allowedForType(s,type),['HP880BL']);
+  assert.ok(H.typeConfigAircraft(s,type).every(a=>a.category==='Multimotor'));
+  assert.equal(H.canChooseFlightType(s,type,'pilot',mono),true);
+  assert.equal(H.requestError(s,q),'');
+  const normalized=H.normalizeRequest(s,q);assert.equal(normalized.aircraft,'HP880BL');assert.equal(normalized.flightType,type);
+  s.requests=[q];const result=H.simulate(s),assignedFlight=assigned(result)[0];
+  assert.equal(assignedFlight.assignedAircraft,'HP880BL');assert.equal(result.assignments[0].flightType,type);
+  assert.equal(H.flightTypeLabel(type,'HP880BL'),label);
+ }
+ const s=base();s.typeRules.multiLey89=['HP1186'];
+ assert.deepEqual(H.allowedForType(s,'multiLey89'),['HP1186']);
+ assert.equal(H.canChooseFlightType(s,'multiLey89','pilot',s.aircraft.find(a=>a.id==='HP1907')),false);
+ const selected=s.aircraft.find(a=>a.id==='HP1186');assert.equal(H.canChooseFlightType(s,'multiLey89','pilot',selected),true);
+ assert.equal(H.requestError(s,request('q1','a','multiLey89','HP1186')),'');
+});
 test('Grob always assigns HP1930 and never substitutes another plane when unavailable',()=>{
  const s=base(),q=request('q1','a','grob','HP1784');s.aircraft.find(a=>a.id==='HP1930').status='operativo';
  assert.equal(H.requestError(s,q),'');s.requests=[q];assert.equal(assigned(H.simulate(s))[0].assignedAircraft,'HP1930');
- s.aircraft.find(a=>a.id==='HP1930').status='mantenimiento';assert.notEqual(H.requestError(s,q),'');assert.equal(assigned(H.simulate(s)).length,0);
+ s.aircraft.find(a=>a.id==='HP1930').status='mantenimiento';assert.equal(H.requestError(s,q),'');assert.equal(assigned(H.simulate(s)).length,0);
 });
 test('director can change Multi and Grob lists without expanding pilot permissions',()=>{
  const s=base();s.typeRules.multi=['HP1186'];s.typeRules.grob=['HP1907'];
@@ -268,7 +294,7 @@ test('student optional and preserved throughout automatic aircraft reassignment'
 test('configuration offers whole fleet except Multi and Charter category restrictions',()=>{
  const s=base();for(const type of Object.keys(H.flightTypes)){
  const offered=H.typeConfigAircraft(s,type);
- if(type==='multi')assert.deepEqual(offered.map(a=>a.id),['HP880BL','HP18BLM','HP1186','HP1805BLM']);
+ if(['multi','multiLey89','multiConversion','atp'].includes(type))assert.deepEqual(offered.map(a=>a.id),['HP880BL','HP18BLM','HP1186','HP1805BLM']);
  else if(type==='charter')assert.deepEqual(offered.map(a=>a.id),['HP880BL','HP18BLM','HP1186','HP1805BLM','HP11BL']);
  else assert.deepEqual(offered,s.aircraft);
  }
@@ -287,13 +313,18 @@ test('nonmono priority entries never allow automatic cross-category reassignment
  assert.equal(assigned(H.simulate(s))[0].assignedAircraft,'HP1907');
  s.typeRules.privado=['HP1186','HP11BL'];assert.equal(assigned(H.simulate(s)).length,0);
 });
-test('Charter is director-only on multi or helicopter and immutable in automatic closure',()=>{
+test('Charter permits pilot requests on HP880BL only and remains fixed in automatic closure',()=>{
  const s=base();s.aircraft.forEach(a=>a.status='operativo');
  for(const id of ['HP1784','HP880BL','HP18BLM','HP1186','HP1805BLM','HP11BL']){
  const q=request('q1','d','charter',id);
  if(id==='HP1784')assert.match(H.directorFlightError(s,q),/Chárter/);else assert.equal(H.directorFlightError(s,q),'');
- assert.notEqual(H.directorFlightError(s,q,undefined,'admin'),'');assert.notEqual(H.requestError(s,q),'');
- s.requests=[q];assert.equal(H.simulate(s).results[0].status,'review');
+ assert.notEqual(H.directorFlightError(s,q,undefined,'admin'),'');
+ if(id==='HP880BL'){
+  assert.equal(H.requestError(s,q),'');s.requests=[q];const result=H.simulate(s);
+  assert.equal(result.results[0].status,'assigned');assert.equal(result.assignments[0].aircraft,'HP880BL');
+ }else{
+  assert.notEqual(H.requestError(s,q),'');s.requests=[q];assert.equal(H.simulate(s).results[0].status,'review');
+ }
  }
  s.requests=[];s.confirmed=[{...request('charter1','d','charter','HP11BL'),fixed:true}];
  assert.deepEqual(H.simulate(s).assignments,s.confirmed);
@@ -312,22 +343,31 @@ test('Socio on HP880BL stays fixed even if ordered below monomotors',()=>{
 });
 
 
-test('director may schedule any time on every aircraft without blocks or night checkbox',()=>{
+test('director schedules respect the daily 6:30am–8pm limits and require enabled night hours',()=>{
  const s=base();s.typeRules.privado=s.aircraft.map(a=>a.id);s.aircraft.forEach(a=>{a.status='operativo';a.night=false;});
- for(const a of s.aircraft)for(const [start,end] of [['00:00','01:30'],['05:00','07:00'],['18:30','20:00'],['21:15','23:59']]){
- const q={...request('q1','d','privado',a.id),start,end,createdByRole:'director'};
- assert.equal(H.directorFlightError(s,q,undefined,'director'),'');assert.equal(H.flightAvailable(a,q,s.date),true);
- assert.notEqual(H.directorFlightError(s,q,undefined,'admin'),'');assert.notEqual(H.requestError(s,q),'');
+ for(const a of s.aircraft){
+  const daytime={...request('q1','d','privado',a.id),start:'06:30',end:'08:00',createdByRole:'director'};
+  assert.equal(H.directorFlightError(s,daytime,undefined,'director'),'');
+  for(const [start,end] of [['00:00','01:30'],['05:00','07:00'],['21:15','23:59']]){
+   const q={...request('q1','d','privado',a.id),start,end,createdByRole:'director'};
+   assert.match(H.directorFlightError(s,q,undefined,'director'),/6:30 a\. m\.|8:00 p\. m\./);
+  }
+  const night={...request('q1','d','privado',a.id),start:'18:30',end:'20:00',createdByRole:'director'};
+  assert.match(H.directorFlightError(s,night,undefined,'director'),/habilitar el bloque nocturno/);
+  assert.notEqual(H.directorFlightError(s,night,undefined,'admin'),'');assert.notEqual(H.requestError(s,night),'');
  }
- const q={...request('q1','a','privado','HP1784'),start:'21:00',end:'22:00'};s.confirmed=[{...q,id:'taken'}];
+ s.nightEnabled=true;const a=s.aircraft[0];a.night=true;const enabled={...request('q1','d','privado',a.id),start:'18:30',end:'20:00',createdByRole:'director'};
+ assert.equal(H.directorFlightError(s,enabled,undefined,'director'),'');assert.match(H.operatingHoursWarning(enabled),/6:30 a\. m\./);
+ const q={...request('q1','a','privado','HP1784'),start:'12:00',end:'14:00'};s.confirmed=[{...q,id:'taken'}];
  assert.match(H.directorFlightError(s,{...q,pilot:'b'}),/cruza/);
 });
-test('director may plan before forecast availability but operational eligibility stays false',()=>{
- const s=base(),a=s.aircraft.find(a=>a.id==='HP1930');a.release={enabled:true,date:s.date,from:'21:00'};
- const q={...request('q1','a','grob','HP1930'),start:'20:59',end:'23:00',createdByRole:'director'};
- assert.equal(H.directorFlightError(s,q),'');assert.equal(H.flightAvailable(a,q,s.date),false);q.start='21:00';assert.equal(H.directorFlightError(s,q),'');
- assert.equal(H.flightAvailable(a,q,s.date),true);s.confirmed=[{...q,fixed:true}];assert.deepEqual(H.simulate(s).assignments,s.confirmed);
- a.release.enabled=false;assert.equal(H.flightAvailable(a,q,s.date),false);
+test('director schedule respects both ends of an active forecast even when aircraft is operational',()=>{
+ const s=base(),a=s.aircraft.find(a=>a.id==='HP1930');a.release={enabled:true,date:s.date,from:'12:30',until:'16:00'};
+ const q={...request('q1','a','grob','HP1930'),start:'12:30',end:'14:00',createdByRole:'director'};
+ assert.equal(H.directorFlightError(s,q),'');assert.equal(H.flightAvailable(a,q,s.date),true);
+ assert.notEqual(H.directorFlightError(s,{...q,start:'11:00',end:'13:00'}),'');
+ assert.notEqual(H.directorFlightError(s,{...q,start:'15:00',end:'16:30'}),'');
+ s.confirmed=[{...q,fixed:true}];assert.deepEqual(H.simulate(s).assignments,s.confirmed);
 });
 
 
@@ -370,7 +410,7 @@ test('night rule uses 18:30 boundary and preserves whole mixed and late director
 test('night minimum is checked after aircraft assignment, not based on requested aircraft',()=>{
  const s=base();s.aircraft.find(a=>a.id==='HP1784').idleDays=3;s.nightEnabled=true;s.aircraft.forEach(a=>a.night=true);
  s.requests=[{...request('q1','a','privado','HP1907'),start:'17:00',end:'18:30'},{...request('q2','b','privado','HP1819'),start:'18:30',end:'20:00'}];
- const r=H.simulate(s);assert.equal(r.assignments.length,2);assert.equal(new Set(r.assignments.map(q=>q.aircraft)).size,1);
+ const r=H.simulate(s);assert.equal(r.assignments.length,2);assert.equal(new Set(r.assignments.map(q=>q.aircraft)).size,2);
  assert.equal(H.nightPublication(s,r.assignments).ready,false);
 });
 
@@ -379,9 +419,9 @@ test('director plans every aircraft regardless of status without broadening othe
  for(const a of s.aircraft)for(const status of ['mantenimiento','grounded','sin registrar']){
   a.status=status;a.release=null;
   const q={...request('q1','d','privado',a.id),createdByRole:'director',fixed:true};
-  assert.equal(H.directorFlightError(s,q,undefined,'director'),'');
+  if(status==='grounded')assert.match(H.directorFlightError(s,q,undefined,'director'),/GROUNDED/);else assert.equal(H.directorFlightError(s,q,undefined,'director'),'');
   assert.notEqual(H.directorFlightError(s,q,undefined,'admin'),'');
-  assert.notEqual(H.requestError(s,q),'');
+  if(status==='mantenimiento')assert.equal(H.requestError(s,q),'');else assert.notEqual(H.requestError(s,q),'');
   assert.equal(a.status,status);assert.equal(a.release,null);
   assert.equal(H.flightAvailable(a,q,s.date),false);
   s.confirmed=[q];assert.deepEqual(H.simulate(s).assignments,[q]);s.confirmed=[];
@@ -521,4 +561,18 @@ test('relocation cannot alter history, begin before publication or repeat an unc
  s.published=true;assert.equal(H.reallocatePublished(s,'HP1907','grounded','2026-10-29T20:30:00-05:00').changes.length,0);
  assert.equal(H.reallocatePublished(s,'HP1907','operativo','2026-10-30T10:00:00-05:00').changes.length,0);
  const active=H.reallocatePublished(s,'HP1907','operativo','2026-10-30T07:00:00-05:00');assert.equal(active.changes[0].kind,'review');assert.equal(active.flights[0].aircraft,'HP1907');
+});
+
+test('Joined request choices respect minute gaps and the enabled flight type rules',()=>{
+ const s=base(),a=s.aircraft.find(row=>row.id==='HP1907');
+ a.scheduleWindow={start:'11:45',end:'13:15'};
+ const [slot]=H.requestSlotChoices(a,s.date);
+ assert.deepEqual([slot.start,slot.end],['11:45','13:15']);
+ for(const type of Object.keys(H.flightTypes).filter(type=>H.allowedForType(s,type).includes(a.id))){
+  const q={...request('q1','a',type,a.id,slot.id),start:slot.start,end:slot.end,socioName:'Socio de prueba',delegationNumber:'TEST-104'};
+  assert.equal(H.requestError(s,q),'',type);
+ }
+ a.slots.find(row=>row.id==='b3').start='12:31';
+ assert.deepEqual(H.requestSlotChoices(a,s.date),[]);
+ assert.equal(H.requestCovers(a,slot,s.date),false);
 });

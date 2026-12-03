@@ -13,5 +13,16 @@ test('Director and role frames load the repaired itinerary engine through the sa
  assert.notEqual(dashboard[1],'20261119-mobile-flight-log-2','Refresh the Director dashboard bundle');
  assert.notEqual(engine[1],'20261116-priority-2','Do not retain the corrupted engine cache key');
  assert.notEqual(native[1],'20261112-maintenance-duration-1','Do not retain the older role bundle cache key');
- assert.equal(dashboard[1],'20261121-inspection-reset-1','Director dashboard must refresh inspection reset logic');
+ assert.notEqual(ui[1],'20261125-mobile-route-picker-1','The prior mobile itinerary must refresh its dossier form');
+ assert.equal(html.match(/href="itinerary-mobile-fixes\.css\?v=([^"\s]+)"/)?.[1],ui[1],'Keep mobile styles and itinerary script on the same release');
+ assert.equal(dashboard[1],'20261202-registro-dual-compat-1','Director and role cache keys must match the mobile-style release');
+ assert.equal(cloud.match(/registroScript\.src='registro\.js\?v=([^']+)'/)?.[1],native[1],'Director and role views must load the same corrected Registro release');
+ assert.equal(cloudTag[1],native[1],'Refresh the Director loader together with Registro and role assets');
+ const mobile=html.match(/href="itinerary-mobile-fixes\.css\?v=([^"\s]+)"/);
+ assert(mobile,'The mobile itinerary stylesheet must be available to both views');
+ assert.equal(mobile[1],ui[1],'Director stylesheet and itinerary UI must refresh together');
+ assert.equal(mobile[1],native[1],'RoleMainView must request the same fresh stylesheet version');
+ assert(loader.includes("'itinerary.css','itinerary-mobile-fixes.css'"),'RoleMainView must fetch the mobile itinerary stylesheet');
+ assert(loader.includes('itineraryUI,itineraryCSS,itineraryMobileCSS,chart'),'RoleMainView must bind the mobile stylesheet to its bundle');
+ assert(loader.includes("schoolCSS+'\\n'+itineraryCSS+'\\n'+itineraryMobileCSS"),'RoleMainView must append mobile overrides after the base itinerary stylesheet');
 });

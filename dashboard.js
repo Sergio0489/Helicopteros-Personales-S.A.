@@ -88,10 +88,10 @@ function decodeAircraft(value){
 function updateUndoButtons(){
   fleet.forEach((ac,idx)=>{const b=document.getElementById('undo-btn-'+idx);if(b)b.disabled=!aircraftDirty.has(idx)&&!(previewData.undoFleet[aircraftKey(ac.reg)]||[]).length;});
 }
-async function commitPreview(next){
+async function commitPreview(next,onCommitted){
  try{window.HPCompany?.validateChanges(previewData,arguments[0]);window.HPSchoolInformation?.validateChanges(previewData,arguments[0]);PilotValidity.validateChanges(previewData,arguments[0]);window.HPSchoolCertificates?.validateChanges(previewData,arguments[0]);}catch(e){alert(e.message);return false;}
 
- try{await window.cloudWrite(next);const flightsChanged=JSON.stringify(previewData.itinerarios)!==JSON.stringify(next.itinerarios),pilotsChanged=JSON.stringify(previewData.pilotos||[])!==JSON.stringify(next.pilotos||[]);previewData=structuredClone(next);if(pilotsChanged){pilotosData.splice(0,pilotosData.length,...structuredClone(next.pilotos||[]));renderPilotos();window.PilotDossiers?.refresh();window.Registro?.refresh();}if(flightsChanged&&window.DASHBOARD_READY){flightsData=structuredClone(next.itinerarios||[]);renderDailySchedule();}return true;}
+ try{await window.cloudWrite(next);const flightsChanged=JSON.stringify(previewData.itinerarios)!==JSON.stringify(next.itinerarios),pilotsChanged=JSON.stringify(previewData.pilotos||[])!==JSON.stringify(next.pilotos||[]);previewData=structuredClone(next);onCommitted?.();if(pilotsChanged){pilotosData.splice(0,pilotosData.length,...structuredClone(next.pilotos||[]));renderPilotos();window.PilotDossiers?.refresh();window.Registro?.refresh();}if(flightsChanged&&window.DASHBOARD_READY){flightsData=structuredClone(next.itinerarios||[]);renderDailySchedule();}return true;}
  catch(e){if(window.ROLE_VIEW){pilotosData.splice(0,pilotosData.length,...structuredClone(previewData.pilotos||[]));flightsData=structuredClone(previewData.itinerarios||[]);renderPilotos();renderCalendar();if(calSelectedDate)renderDayFlights(calSelectedDate);}window.showCloudError(e);return false;}
 }
 async function saveData(reg,data,options={}){
@@ -102,7 +102,7 @@ async function saveData(reg,data,options={}){
     if(options.clearUndo){next.undoFleet||={};delete next.undoFleet[key];}else{next.undoFleet||={};const history=next.undoFleet[key] ||= [];history.push(before);if(history.length>20)history.shift();}
     next.fleet[key]=after;
   }
-  const ok=await commitPreview(next);
+  const ok=await commitPreview(next,options.onCommitted);
   if(ok){
     data.bitacora_vencimientos=structuredClone(after.bitacora_vencimientos||[]);
     const idx=fleet.findIndex(ac=>ac.reg===reg);
@@ -430,16 +430,16 @@ function buildPanel(ac, data, idx) {
       <div class="card">
         <div class="card-title">✈ Inspección de 50 / 100 horas</div>
 
-        ${isDualTAC(ac.reg)?`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-bottom:12px">${DUAL_TAC_METERS.map(m=>`<div><div class="field-label" style="margin-bottom:5px">${m.label}</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px"><label class="field-label">TAC anterior<input type="number" class="field-input" id="tac-${m.key}-anterior-${idx}" aria-label="${m.label} anterior" min="0" max="99999.99" step="0.01" inputmode="decimal" placeholder="00000.00" value="${data[m.previous]??''}" style="width:100%;margin-top:4px" oninput="updateTAC(${idx})"></label><label class="field-label">TAC actual<input type="number" class="field-input" id="tac-${m.key}-actual-${idx}" aria-label="${m.label} actual" min="0" max="99999.99" step="0.01" inputmode="decimal" placeholder="00000.00" value="${data[m.current]??''}" style="width:100%;margin-top:4px" oninput="updateTAC(${idx})"></label></div></div>`).join('')}</div>`:`<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
+        ${isDualTAC(ac.reg)?`<div class="dual-tac-meter-grid">${DUAL_TAC_METERS.map(m=>`<div class="dual-tac-meter"><div class="field-label dual-tac-meter-title">${m.label}</div><div class="dual-tac-readings"><label class="field-label dual-tac-reading"><span>TAC anterior</span><input type="number" class="field-input" id="tac-${m.key}-anterior-${idx}" aria-label="${m.label} anterior" min="0" max="99999.99" step="0.01" inputmode="decimal" placeholder="00000.00" value="${data[m.previous]??''}" oninput="updateTAC(${idx},'${m.key==='hobbs'?'hobbs-previous':'engine'}')"></label><label class="field-label dual-tac-reading"><span>${m.key==='hobbs'?'TAC actual · automático · editable':'TAC actual'}</span><input type="number" class="field-input" id="tac-${m.key}-actual-${idx}" aria-label="${m.label} actual${m.key==='hobbs'?' calculado automáticamente y editable':''}" ${m.key==='hobbs'?'title="El Hobbs automático puede editarse manualmente."':''} min="0" max="99999.99" step="0.01" inputmode="decimal" placeholder="00000.00" value="${data[m.current]??''}" oninput="updateTAC(${idx},'${m.key==='hobbs'?'hobbs':'engine'}')"></label></div></div>`).join('')}</div>`:`<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
           <label class="field-label">TAC anterior<input type="number" class="field-input" id="tac-anterior-${idx}" aria-label="TAC anterior" min="0" max="99999.99" step="0.01" inputmode="decimal" placeholder="00000.00" value="${data.tac_anterior||''}" style="width:100%;margin-top:6px" oninput="updateTAC(${idx})"></label>
           <label class="field-label">TAC actual<input type="number" class="field-input" id="tac-actual-${idx}" aria-label="TAC actual" min="0" max="99999.99" step="0.01" inputmode="decimal" placeholder="00000.00" style="width:100%;margin-top:6px" oninput="updateTAC(${idx})"></label>
         </div>`}
-        <div id="tac-msg-${idx}" aria-live="polite" style="font-size:11px;color:var(--muted);margin-bottom:10px">Ingresa ambos TAC para calcular las horas.</div>
+        <div id="tac-msg-${idx}" aria-live="polite" style="font-size:11px;color:var(--muted);margin-bottom:10px">${isDualTAC(ac.reg)?'Hobbs actual = Hobbs anterior + mayor diferencia de motor. HV = Hobbs actual − Hobbs anterior. Ambos se pueden editar.':'Ingresa ambos TAC para calcular las horas.'}</div>
         <div class="inspection-controls"><button type="button" class="record-btn" onclick="openRecordEditor('inspection',${idx},-1,50)">✓ Resuelto · 50 horas</button><button type="button" class="record-btn" onclick="openRecordEditor('inspection',${idx},-1,100)">✓ Resuelto · 100 horas</button></div>
         <div class="field-row" style="margin-bottom:4px">
           <span class="field-label">Horas del día</span>
           <div style="display:flex;align-items:center;gap:6px">
-            <input type="number" class="field-input" id="horas_diarias-${idx}" value="${data.horas_diarias||''}" placeholder="0.00" min="0" step="0.01" inputmode="decimal" style="width:80px">
+            <input type="number" class="field-input" id="horas_diarias-${idx}" value="${data.horas_diarias||''}" placeholder="0.00" min="0" step="0.01" inputmode="decimal" style="width:80px" oninput="${isDualTAC(ac.reg)?`updateTAC(${idx},'horas_diarias')`:''}">
             <span class="field-unit">HV</span>
           </div>
         </div>
@@ -488,7 +488,7 @@ function buildPanel(ac, data, idx) {
         <div class="field-row" style="margin-bottom:4px">
           <span class="field-label">Horas del día</span>
           <div style="display:flex;align-items:center;gap:6px">
-            <input type="number" class="field-input" id="horas-venc-dia-${idx}" placeholder="0.00" min="0" step="0.01" inputmode="decimal" style="width:80px">
+            <input type="number" class="field-input" id="horas-venc-dia-${idx}" placeholder="0.00" min="0" step="0.01" inputmode="decimal" style="width:80px" oninput="${isDualTAC(ac.reg)?`updateTAC(${idx},'horas-venc-dia')`:''}">
             <span class="field-unit">HV</span>
           </div>
         </div>
@@ -549,7 +549,7 @@ function buildPanel(ac, data, idx) {
         <div class="card-title">🔧 Pendientes de Taller</div>
         <div style="display:grid;grid-template-columns:1fr 150px 60px auto auto;gap:8px;border-bottom:1px solid var(--dim);padding-bottom:6px;margin-bottom:4px">
           <span style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--muted)">TAREA</span>
-          <span style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--muted)">FECHA DE INICIO</span>
+          <span style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--muted)">FECHA DE CREACIÓN</span>
           <span style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--muted)">DÍAS</span>
           <span></span>
           <span></span>
@@ -859,7 +859,7 @@ function renderMaintList(idx, items) {
     mainRow.style = `display:grid;grid-template-columns:1fr 150px 60px auto auto${director ? ' auto' : ''};gap:8px;align-items:center;margin-bottom:6px`;
     mainRow.innerHTML = `
       <input type="text" class="maint-input" placeholder="Tarea de mantenimiento" value="${m.nombre||''}" onchange="updateMaint(${idx},${mi},'nombre',this.value)">
-      <input type="date" class="maint-input" aria-label="Fecha de inicio de la tarea" title="Fecha de inicio" value="${isoFecha(m.fecha)||''}" onchange="updateMaint(${idx},${mi},'fecha',this.value);renderMaintList(${idx},state[${idx}].mantenimiento)">
+      <input type="date" class="maint-input" aria-label="Fecha de creación del pendiente" title="Fecha de creación" value="${isoFecha(m.fecha)||''}" onchange="updateMaint(${idx},${mi},'fecha',this.value);renderMaintList(${idx},state[${idx}].mantenimiento)">
       <span style="font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--accent);font-weight:700;text-align:center">${dias !== null ? dias + 'd' : '—'}</span>
       <button onclick="togglePiezas(${idx},${mi})" style="font-family:'IBM Plex Mono',monospace;font-size:8px;background:transparent;border:1px solid var(--border);border-radius:8px;padding:2px 7px;cursor:pointer;color:var(--muted)">🔩 Piezas</button>
       <button onclick="resolverTarea(${idx},${mi})" style="font-family:'IBM Plex Mono',monospace;font-size:8px;background:rgba(0,119,68,0.1);border:1px solid var(--ok);border-radius:8px;padding:2px 7px;cursor:pointer;color:var(--ok)">✓ Resuelto</button>
@@ -978,17 +978,49 @@ async function recibirPieza(idx, mi, pi) {
   renderBitacoraPedidos(idx);
 }
 
+function setLogbookViewport(container,entries=Array.from(container?.children||[]),leadingHeight=0) {
+  if(!container)return;
+  container.classList.add('logbook-scroll');
+  if(!container.getClientRects().length){container.style.maxHeight='';container.style.overflowY='';container.dataset.logbookPending='true';return;}
+  delete container.dataset.logbookPending;
+  if(entries.length<=4){container.style.maxHeight='';container.style.overflowY='';return;}
+  const heightOf=entry=>Array.isArray(entry)?entry.reduce((sum,row)=>sum+row.getBoundingClientRect().height,0):entry.getBoundingClientRect().height;
+  const height=leadingHeight+entries.slice(0,4).reduce((sum,entry)=>sum+heightOf(entry),0);
+  container.style.maxHeight=Math.ceil(height+4)+'px';container.style.overflowY='auto';
+}
+function setTableLogbookViewport(container) {
+  if(!container)return;const table=container.querySelector('.aircraft-log-table'),body=table?.tBodies?.[0];if(!table||!body){container.classList.add('logbook-scroll');container.style.maxHeight='';container.style.overflowY='';return;}
+  const rows=[...body.rows],entries=[];
+  for(let i=0;i<rows.length;i++){if(rows[i].classList.contains('log-audit-row'))continue;const group=[rows[i]];if(rows[i+1]?.classList.contains('log-audit-row'))group.push(rows[++i]);entries.push(group);}
+  setLogbookViewport(container,entries,table.tHead?.getBoundingClientRect().height||0);
+}
+function refreshAircraftLogbookViewports(idx) {
+  const panel=document.getElementById('panel-'+idx);if(!panel)return;
+  panel.querySelectorAll('.logbook-scroll').forEach(container=>{
+    if(container.classList.contains('venc-log-component')){const children=[...container.children];setLogbookViewport(container,children.slice(2),(children[0]?.getBoundingClientRect().height||0)+(children[1]?.getBoundingClientRect().height||0));}
+    else if(container.querySelector('.aircraft-log-table'))setTableLogbookViewport(container);
+    else if(!container.classList.contains('inspection-reset-entries')||container.closest('details')?.open)setLogbookViewport(container);
+  });
+  panel.querySelectorAll('.venc-log-component:not(.logbook-scroll)').forEach(container=>{const children=[...container.children];setLogbookViewport(container,children.slice(2),(children[0]?.getBoundingClientRect().height||0)+(children[1]?.getBoundingClientRect().height||0));});
+}
+function newestLogEntries(rows,dateKeys=['fecha']) {
+  return (rows||[]).map((r,index)=>({r,index})).sort((a,b)=>{
+    const dateOf=row=>dateKeys.map(key=>dayNumber(row[key])).find(Number.isFinite)??-Infinity;
+    return dateOf(b.r)-dateOf(a.r)||b.index-a.index;
+  });
+}
 function renderBitacoraPedidos(idx) {
   const container = document.getElementById('bitacora-pedidos-' + idx);
   if (!container) return;
   const items = state[idx].bitacora_pedidos || [];
   if (!items.length) {
     container.innerHTML = '<div style="font-family:IBM Plex Mono,monospace;font-size:9px;color:var(--muted);text-align:center;padding:8px 0">Sin registros</div>';
+    setLogbookViewport(container);
     return;
   }
   const director = isDirectorView();
-  container.innerHTML = [...items].reverse().map((r, ri) => {
-    const origIdx = items.length - 1 - ri;
+  const ordered=newestLogEntries(items,['fecha_recibida','fecha_pedido']).map(({r,index:origIdx})=>({r,origIdx}));
+  container.innerHTML = ordered.map(({r,origIdx}) => {
     const isLast = origIdx === items.length - 1;
     return `<div style="display:grid;grid-template-columns:1fr 1fr 1fr 80px 80px 60px ${isLast?'30px':'30px'};gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)">
       <span style="font-family:'IBM Plex Sans',sans-serif;font-size:11px;font-weight:700;color:var(--text)">${r.pieza}</span>
@@ -1000,6 +1032,7 @@ function renderBitacoraPedidos(idx) {
       ${isLast ? `<button onclick="eliminarBitacoraPedido(${idx},${origIdx})" style="background:transparent;border:none;color:var(--danger);cursor:pointer;font-size:12px;padding:0">✕</button>` : '<span></span>'}
     </div>`;
   }).join('');
+  setLogbookViewport(container);
 }
 
 function eliminarBitacoraPedido(idx, ri) {
@@ -1075,12 +1108,28 @@ function renderSeguimiento(idx) {
     </div>`).join('');
 }
 
+function requestMaintenanceResolution(reg, taskName) {
+  return new Promise(resolve => {
+    const dialog=document.createElement('dialog');dialog.className='record-dialog';
+    dialog.innerHTML='<form><h3>Resolver pendiente de taller · '+escapeRecord(reg)+'</h3><p><strong>Reporte:</strong> '+escapeRecord(taskName)+'</p><label class="full-field">Trabajo realizado · obligatorio<textarea name="resolution" maxlength="2000" rows="5" required placeholder="Describe el trabajo realizado para resolver el pendiente"></textarea></label><div class="record-error" role="alert"></div><div class="record-actions"><button type="button" class="record-btn" data-cancel>Cancelar</button><button type="submit" class="save-btn">Guardar y resolver</button></div></form>';
+    const form=dialog.querySelector('form'),input=form.elements.resolution;let settled=false;
+    const finish=value=>{if(settled)return;settled=true;resolve(value);};
+    dialog.querySelector('[data-cancel]').onclick=()=>dialog.close();
+    input.oninput=()=>input.setCustomValidity('');
+    form.onsubmit=event=>{event.preventDefault();const resolution=input.value.trim();if(!resolution){input.setCustomValidity('Describe el trabajo realizado.');input.reportValidity();return;}finish(resolution);dialog.close();};
+    dialog.addEventListener('close',()=>{finish('');dialog.remove();});
+    document.body.append(dialog);dialog.showModal();input.focus();
+  });
+}
+
 async function resolverTarea(idx, mi) {
+  const task=state[idx]?.mantenimiento?.[mi];if(!task||task.resuelto)return false;
+  const reg=fleet[idx].reg,resolution=await requestMaintenanceResolution(reg,task.nombre);if(!resolution)return false;
   const before=structuredClone(state[idx]);
-  const reg=fleet[idx].reg;
-  const today = panamaISO();
-  state[idx].mantenimiento[mi].resuelto = true;
-  state[idx].mantenimiento[mi].fecha_resuelto = today;
+  const today=panamaISO();
+  state[idx].mantenimiento[mi].resuelto=true;
+  state[idx].mantenimiento[mi].fecha_resuelto=today;
+  state[idx].mantenimiento[mi].resolucion=resolution;
   const draftKey='aircraft:'+reg;
   let saved=false;
   try{
@@ -1111,12 +1160,15 @@ function renderBitacora(idx, items) {
   const resueltos = (items || []).filter(m => m.resuelto && m.nombre);
   if (!resueltos.length) {
     container.innerHTML = `<div style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--muted);text-align:center;padding:8px 0">Sin registros</div>`;
+    setLogbookViewport(container);
     return;
   }
   // Need original indices for delete
-  const allItems = items || [];
-  container.innerHTML = allItems.map((m, origIdx) => {
-    if (!m.resuelto || !m.nombre) return '';
+  const allItems = items || [],ordered=allItems.map((m,origIdx)=>({m,origIdx})).filter(({m})=>m.resuelto&&m.nombre).sort((a,b)=>{
+    const dateOf=m=>[m.fecha_resuelto,m.fecha].map(dayNumber).find(Number.isFinite)??-Infinity;
+    return dateOf(b.m)-dateOf(a.m)||b.origIdx-a.origIdx;
+  });
+  container.innerHTML = ordered.map(({m,origIdx}) => {
     const piezas = Array.isArray(m.piezas) ? m.piezas.filter(p => p.nombre) : [];
     const diasTotal = m.fecha && m.fecha_resuelto ? (() => {
       const n=diasEntreFechas(m.fecha,m.fecha_resuelto);
@@ -1134,19 +1186,22 @@ function renderBitacora(idx, items) {
       <span style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--ok);font-weight:700">✓ ${fechaVista(m.fecha_resuelto)||'—'}</span>`;
     return `<div style="padding:8px 12px;border-bottom:1px solid var(--border);background:rgba(0,119,68,0.03)">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:4px">
-        <span style="font-family:'IBM Plex Sans',sans-serif;font-size:11px;font-weight:700;color:var(--text)">${m.nombre}</span>
+        <span style="font-family:'IBM Plex Sans',sans-serif;font-size:11px;font-weight:700;color:var(--text)"><strong>Reporte:</strong> ${escapeRecord(m.nombre)}</span>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           ${dates}
           <span style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--muted)">Duración: ${diasTotal}</span>
           <button onclick="eliminarBitacora(${idx},${origIdx})" style="background:transparent;border:none;color:var(--danger);cursor:pointer;font-size:14px;padding:0 4px" title="Eliminar registro">✕</button>
         </div>
       </div>
+      ${m.description && m.description !== m.nombre ? `<div style="font-family:'IBM Plex Sans',sans-serif;font-size:10px;color:var(--muted);margin:4px 0"><strong>Detalle reportado:</strong> ${escapeRecord(m.description)}</div>` : ''}
+      <div style="font-family:'IBM Plex Sans',sans-serif;font-size:10px;color:var(--text);margin:4px 0"><strong>Trabajo realizado:</strong> ${escapeRecord(m.resolucion||'Sin detalle registrado')}</div>
       ${piezas.length ? `<div style="font-family:'IBM Plex Mono',monospace;font-size:8px;color:var(--muted);margin-top:2px">
         Piezas: ${piezas.map(p => `<span style="margin-right:8px">${p.nombre} (${p.estado||'disponible'})</span>`).join('')}
       </div>` : ''}
     </div>`;
   }).join('');
   if (!container.innerHTML.trim()) container.innerHTML = '<div style="font-family:IBM Plex Mono,monospace;font-size:9px;color:var(--muted);text-align:center;padding:8px 0">Sin registros</div>';
+  setLogbookViewport(container);
 }
 
 async function updateMaintenanceLogDate(idx, mi, key, value) {
@@ -1246,7 +1301,8 @@ function updateDoc(idx, di, key, val) {
 }
 
 function addMaintRow(idx) {
-  state[idx].mantenimiento.push({ nombre: '', fecha: panamaISO(), resuelto: false, piezas: [] });
+  const createdAt=new Date().toISOString(),id=globalThis.crypto?.randomUUID?.()||'maintenance-'+Date.now()+'-'+Math.random().toString(16).slice(2);
+  state[idx].mantenimiento.push({ id, createdAt, nombre: '', fecha: panamaISO(), resuelto: false, piezas: [] });
   renderMaintList(idx, state[idx].mantenimiento);
 }
 function addDocRow(idx) {
@@ -1276,13 +1332,14 @@ function renderBitacoraHoras(idx, items) {
   if (!registros.length) {
     container.classList.remove('flight-log-list-dual');
     container.innerHTML = '<div style="font-family:IBM Plex Mono,monospace;font-size:9px;color:var(--muted);text-align:center;padding:8px 0">Sin registros</div>';
+    setLogbookViewport(container);
     return;
   }
   if (isDualTAC(fleet[idx].reg)) {
     const meterValue=v=>v!==''&&v!=null&&Number.isFinite(Number(v))?(Number(v)/100).toFixed(2):'—';
     container.classList.add('flight-log-list-dual');
-    container.innerHTML=[...registros].reverse().map((r,ri)=>{
-      const origIdx=registros.length-1-ri,isLast=origIdx===registros.length-1;
+    container.innerHTML=newestLogEntries(registros).map(({r,index:origIdx})=>{
+      const isLast=origIdx===registros.length-1;
       const meters=hasDualTACLog(r)?DUAL_TAC_METERS.map(m=>{
         const stem=m.key==='left'?'tacLeft':m.key==='right'?'tacRight':'hobbs';
         if(m.key==='hobbs'){const measured=r.hobbsMeasuredHours100??r.hobbsHours100,accounted=r.hobbsMeasuredHours100!==undefined?r.hobbsHours100:Math.round(Number(r.hv||0)*100),source=r.hobbsAccountingSource==='left'?'motor izquierdo':r.hobbsAccountingSource==='right'?'motor derecho':Number(r.tacLeftHours100)>=Number(r.tacRightHours100)?'motor izquierdo':'motor derecho';return '<div class="flight-log-meter"><strong class="flight-log-meter-name">Hobbs</strong><div><small class="flight-log-reading-label">Anterior</small><b class="flight-log-reading-value">'+meterValue(r.hobbsPrevious100)+'</b></div><div><small class="flight-log-reading-label">Actual</small><b class="flight-log-reading-value">'+meterValue(r.hobbsCurrent100)+'</b></div><div><small class="flight-log-reading-label">Hobbs medido</small><b class="flight-log-reading-value">'+meterValue(measured)+' h</b></div><div><small class="flight-log-reading-label">Contable · TAC '+source+'</small><b class="flight-log-reading-value">'+meterValue(accounted)+' h</b></div></div>';}
@@ -1290,6 +1347,7 @@ function renderBitacoraHoras(idx, items) {
       }).join(''):'<div class="flight-log-legacy">Registro histórico con TAC único</div>';
       return '<article class="flight-log-entry-dual'+(isLast?' flight-log-entry-latest':'')+'"><div class="flight-log-summary">'+[['Fecha',r.fecha||'—'],['Hora',r.hora||'—'],['HV día',parseFloat(r.hv||0).toFixed(2)+' h'],['Acumulado',parseFloat(r.acum||0).toFixed(2)+' h']].map(([label,value])=>'<div><small class="flight-log-summary-label">'+label+'</small><b class="flight-log-summary-value">'+escapeRecord(value)+'</b></div>').join('')+'</div><div class="flight-log-meters">'+meters+'</div>'+(isLast?'<div class="flight-log-delete"><button type="button" onclick="eliminarHoraBitacora('+idx+','+origIdx+')" aria-label="Eliminar último registro del '+escapeRecord(r.fecha||'')+'" title="Eliminar último registro">Eliminar último registro</button></div>':'')+'</article>';
     }).join('');
+    setLogbookViewport(container);
     return;
   }
   container.classList.remove('flight-log-list-dual');
@@ -1301,8 +1359,7 @@ function renderBitacoraHoras(idx, items) {
     const p=r[stem+'Previous100'],c=r[stem+'Current100'],h=r[stem+'Hours100'];
     return '<span style="display:inline-block;margin-right:8px">'+m.label+': '+meterValue(p)+' → '+meterValue(c)+' ('+meterValue(h)+' h)</span>';
   }).join(''):'Registro histórico con TAC único':'—';
-  container.innerHTML = [...registros].reverse().map((r, ri) => {
-    const origIdx = registros.length - 1 - ri;
+  container.innerHTML = newestLogEntries(registros).map(({r,index:origIdx}) => {
     const isLast = origIdx === lastIdx;
     return `<div style="display:grid;grid-template-columns:1fr 1fr 65px 65px 1.6fr;gap:6px;align-items:center;padding:5px 0;border-bottom:1px solid var(--border)${isLast?';background:rgba(0,102,204,0.04)':''}">
       <span style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--text)">${r.fecha||'—'}</span>
@@ -1312,6 +1369,7 @@ function renderBitacoraHoras(idx, items) {
       <span style="font-size:8px;line-height:1.6;color:var(--muted)">${meterDetails(r)}${isLast ? `<button onclick="eliminarHoraBitacora(${idx},${origIdx})" style="background:transparent;border:none;color:var(--danger);cursor:pointer;font-size:12px;padding:0" title="Eliminar último registro">✕</button>` : ''}</span>
     </div>`;
   }).join('');
+  setLogbookViewport(container);
 }
 
 // Allow correcting the date of any bitacora_horas entry (e.g. when hours were
@@ -1461,25 +1519,92 @@ function tacDifference(previous,current){
   return (b-a)/100;
 }
 function dualTACInputValues(idx){
- const readings={};let any=false,complete=true;
+ const readings={};let any=false,complete=true;const saved=typeof state==='undefined'?{}:(state[idx]||{}),changed=(value,prior)=>!Object.is(tacCents(value),tacCents(prior));
  for(const meter of DUAL_TAC_METERS){
   const previous=document.getElementById('tac-'+meter.key+'-anterior-'+idx),current=document.getElementById('tac-'+meter.key+'-actual-'+idx);
   if(!previous||!current)continue;
-  const delta=tacDifference(previous.value,current.value);if(current.value!=='')any=true;
-  current.setCustomValidity(current.value!==''&&Number.isNaN(delta)?meter.label+': el TAC actual debe ser igual o mayor al anterior, con máximo 5 dígitos y 2 decimales.':'');
+  previous.setCustomValidity('');
+  let delta=tacDifference(previous.value,current.value);if(Number.isFinite(delta)&&delta<=0)delta=NaN;
+  // Los TAC anteriores guardados son la base de la próxima lectura, no una lectura incompleta nueva.
+  if(changed(previous.value,saved[meter.previous])||changed(current.value,saved[meter.current]))any=true;
+  current.setCustomValidity(current.value!==''&&Number.isNaN(delta)?meter.label+': el TAC actual debe ser mayor al anterior, con máximo 5 dígitos y 2 decimales.':'');
   if(current.value===''||previous.value===''||!Number.isFinite(delta))complete=false;
-  readings[meter.key]={previous:previous.value,current:current.value,delta};
+  readings[meter.key]={previous:previous.value,current:current.value,delta,label:meter.label,manualOverride:current.dataset.manualOverride==='true'};
  }
  return {readings,any,complete};
 }
-function updateTAC(idx){
+function updateTAC(idx,source=''){
  const reg=fleet[idx]?.reg,msg=document.getElementById('tac-msg-'+idx);
  if(isDualTAC(reg)){
-  const values=dualTACInputValues(idx),left=values.readings.left?.delta,right=values.readings.right?.delta,hobbs=values.readings.hobbs?.delta,winner=left>=right?'left':'right';
-  const delta=values.complete?Math.max(left,right):null;
-  for(const id of ['horas_diarias-','horas-venc-dia-']){const el=document.getElementById(id+idx);if(!el)continue;if(values.any&&!el.readOnly)el.dataset.manualHours=el.value;el.value=values.any&&Number.isFinite(delta)?delta.toFixed(2):'';el.readOnly=true;}
-  msg.textContent=values.any?(values.complete?'TAC izquierdo: '+left.toFixed(2)+' h · TAC derecho: '+right.toFixed(2)+' h · Hobbs medido: '+hobbs.toFixed(2)+' h · Hobbs contable e inspecciones: '+delta.toFixed(2)+' h (TAC '+(winner==='left'?'motor izquierdo':'motor derecho')+').':'Completa TAC anterior y actual de los dos motores y Hobbs.'):'Ingresa anterior y actual de los dos motores y Hobbs para calcular las horas.';
-  msg.style.color=values.any&&!values.complete?'var(--danger)':'var(--muted)';return;
+  let values=dualTACInputValues(idx);
+  const leftInput=values.readings.left,rightInput=values.readings.right;
+  const motorInputs=[leftInput,rightInput],motorsEntered=motorInputs.every(r=>r&&r.previous!==''&&r.current!==''),motorsComplete=motorInputs.every(r=>r&&r.previous!==''&&r.current!==''&&Number.isFinite(r.delta)&&r.delta>0);
+  const invalidMotors=motorInputs.filter(r=>r&&r.previous!==''&&r.current!==''&&!Number.isFinite(r.delta));
+  const winner=motorsComplete?(leftInput.delta>=rightInput.delta?leftInput:rightInput):null;
+  const engineDelta=motorsComplete?Math.max(leftInput.delta,rightInput.delta):null;
+  const hobbsPrevious=document.getElementById('tac-hobbs-anterior-'+idx),hobbsCurrent=document.getElementById('tac-hobbs-actual-'+idx);
+  const hourInputs=['horas_diarias-','horas-venc-dia-'].map(id=>document.getElementById(id+idx)).filter(Boolean);
+  let manualInputError='';
+  const clearHourErrors=()=>hourInputs.forEach(el=>{el.setCustomValidity('');delete el.dataset.manualError;});
+  if(source==='engine'||source==='hobbs-previous'){
+   if(hobbsCurrent){delete hobbsCurrent.dataset.manualOverride;delete hobbsCurrent.dataset.autoError;}
+   clearHourErrors();
+  }
+  if(source==='hobbs'){
+   clearHourErrors();
+   if(hobbsCurrent?.value==='')delete hobbsCurrent.dataset.manualOverride;
+   else if(hobbsCurrent)hobbsCurrent.dataset.manualOverride='true';
+  }
+  if(source==='horas_diarias'||source==='horas-venc-dia'){
+   clearHourErrors();
+   const edited=document.getElementById(source+'-'+idx),hoursCents=tacCents(edited?.value||''),base=tacCents(hobbsPrevious?.value||'');
+   if(edited?.value===''){
+    if(hobbsCurrent)delete hobbsCurrent.dataset.manualOverride;
+   }else if(edited){
+    if(!Number.isFinite(hoursCents)||hoursCents<=0)manualInputError='HV del día debe ser mayor que cero y tener máximo 5 dígitos y 2 decimales.';
+    else if(!Number.isFinite(base))manualInputError='Ingresa un TAC anterior válido de Hobbs antes de editar las horas del día.';
+    else if(base+hoursCents>9999999)manualInputError='El Hobbs calculado supera el máximo de 99,999.99.';
+    if(manualInputError){edited.setCustomValidity(manualInputError);edited.dataset.manualError=manualInputError;}
+    else{
+     edited.setCustomValidity('');delete edited.dataset.manualError;
+     if(hobbsCurrent){hobbsCurrent.value=((base+hoursCents)/100).toFixed(2);hobbsCurrent.dataset.manualOverride='true';delete hobbsCurrent.dataset.autoError;}
+     hourInputs.forEach(el=>{el.value=(hoursCents/100).toFixed(2);el.setCustomValidity('');delete el.dataset.manualError;});
+    }
+   }
+  }
+  const hobbsBase=tacCents(hobbsPrevious?.value||'');
+  let hobbsDelta=null,autoError='';
+  if(hobbsCurrent){
+   hobbsCurrent.readOnly=false;
+   if(hobbsCurrent.dataset.manualOverride==='true'){
+    const actual=tacCents(hobbsCurrent.value);
+    if(!Number.isFinite(hobbsBase))hobbsCurrent.setCustomValidity('Ingresa un TAC anterior válido de Hobbs.');
+    else if(!Number.isFinite(actual)||actual<=hobbsBase)hobbsCurrent.setCustomValidity('El TAC actual de Hobbs debe ser mayor al anterior.');
+    else{hobbsCurrent.setCustomValidity('');hobbsDelta=(actual-hobbsBase)/100;}
+   }else if(motorsComplete&&Number.isFinite(engineDelta)&&Number.isFinite(hobbsBase)){
+    const hoursCents=Math.round(engineDelta*100),hobbsCurrentCents=hobbsBase+hoursCents;
+    hobbsCurrent.dataset.autoCalculated='true';
+    if(hobbsCurrentCents>9999999){hobbsCurrent.value='';autoError='El Hobbs calculado supera el máximo de 99,999.99. Revisa el TAC anterior.';hobbsCurrent.dataset.autoError=autoError;}
+    else{hobbsCurrent.value=(hobbsCurrentCents/100).toFixed(2);hobbsCurrent.setCustomValidity('');hobbsDelta=(tacCents(hobbsCurrent.value)-hobbsBase)/100;delete hobbsCurrent.dataset.autoError;}
+   }else if(hobbsCurrent.dataset.autoCalculated==='true'){
+    hobbsCurrent.value='';delete hobbsCurrent.dataset.autoCalculated;delete hobbsCurrent.dataset.autoError;hobbsCurrent.setCustomValidity('');
+   }
+  }
+  values=dualTACInputValues(idx);
+  const persistedHourError=hourInputs.map(el=>el.dataset.manualError||'').find(Boolean)||'';
+  if(!manualInputError&&!persistedHourError)hourInputs.forEach(el=>{el.value=Number.isFinite(hobbsDelta)?hobbsDelta.toFixed(2):'';el.readOnly=false;});
+  autoError=autoError||document.getElementById('tac-hobbs-actual-'+idx)?.dataset.autoError||'';
+  const motorWarnings=invalidMotors.map(r=>{const previous=tacCents(r.previous),current=tacCents(r.current);return Number.isFinite(previous)&&Number.isFinite(current)&&current<=previous?r.label+': el TAC actual ('+r.current+') debe ser mayor al anterior ('+r.previous+').':r.label+': ingresa lecturas válidas; el TAC actual debe ser mayor al anterior.';});
+  const hobbsError=hobbsCurrent?.validationMessage||'',hourError=manualInputError||persistedHourError;
+  if(hourError)msg.textContent=hourError;
+  else if(autoError)msg.textContent=autoError;
+  else if(motorWarnings.length)msg.textContent=motorWarnings.join(' ')+' No se calculan Hobbs ni HV hasta corregirlo.';
+  else if(!motorsEntered)msg.textContent=values.any?'Completa TAC anterior y actual de los dos motores para calcular Hobbs y las horas del día.':'Ingresa TAC anterior y actual de los dos motores para calcular Hobbs y las horas del día.';
+  else if(motorsComplete&&!Number.isFinite(hobbsBase))msg.textContent='El TAC anterior de Hobbs debe ser válido para calcular su lectura actual.';
+  else if(hobbsError)msg.textContent=hobbsError;
+  else if(values.complete)msg.textContent=hobbsCurrent?.dataset.manualOverride==='true'?'Ajuste manual aplicado: HV del día = Hobbs actual ('+hobbsCurrent.value+') − Hobbs anterior ('+hobbsPrevious.value+') = '+hobbsDelta.toFixed(2)+' h.':'Diferencia izquierda: '+values.readings.left.delta.toFixed(2)+' h · diferencia derecha: '+values.readings.right.delta.toFixed(2)+' h · Hobbs anterior '+hobbsPrevious.value+' + '+engineDelta.toFixed(2)+' h = '+hobbsCurrent.value+' · HV del día: '+hobbsCurrent.value+' − '+hobbsPrevious.value+' = '+hobbsDelta.toFixed(2)+' h ('+winner.label+').';
+  else msg.textContent='Revisa los TAC para calcular correctamente Hobbs y las horas del día.';
+  msg.style.color=hourError||autoError||motorWarnings.length||hobbsError||!values.complete?'var(--danger)':'var(--muted)';return;
  }
   const previous=document.getElementById('tac-anterior-'+idx),current=document.getElementById('tac-actual-'+idx);
   const delta=tacDifference(previous.value,current.value);
@@ -1513,7 +1638,8 @@ function inspectionTACRows(records){
 function renderInspectionResetHistory(idx){
  const el=document.getElementById('inspection-reset-log-'+idx);if(!el)return;
  const records=Array.isArray(state[idx].bitacora_reinicios_inspeccion)?state[idx].bitacora_reinicios_inspeccion:[];
- el.innerHTML=records.length?'<details><summary>Reinicios registrados ('+records.length+')</summary>'+records.slice().reverse().map(r=>'<div class="record-audit"><b>'+escapeRecord(r.fecha||fechaVista(r.createdAt))+' · '+escapeRecord(r.hora||'')+' · '+escapeRecord(r.limitHours)+' horas</b><div>'+escapeRecord(r.before)+' → '+escapeRecord(r.after)+' HV</div><div>Motivo: '+escapeRecord(r.reason)+'</div></div>').join('')+'</details>':'';
+ el.innerHTML=records.length?'<details><summary>Reinicios registrados ('+records.length+')</summary><div class="inspection-reset-entries">'+newestLogEntries(records,['fecha','createdAt']).map(({r})=>'<div class="record-audit"><b>'+escapeRecord(r.fecha||fechaVista(r.createdAt))+' · '+escapeRecord(r.hora||'')+' · '+escapeRecord(r.limitHours)+' horas</b><div>'+escapeRecord(r.before)+' → '+escapeRecord(r.after)+' HV</div><div>Motivo: '+escapeRecord(r.reason)+'</div></div>').join('')+'</div></details>':'';
+ const details=el.querySelector('details');if(details)details.ontoggle=()=>{if(details.open)setLogbookViewport(el.querySelector('.inspection-reset-entries'));};
 }
 function renderTACLogs(idx){
  const d=state[idx],tac=document.getElementById('tac-log-'+idx),insp=document.getElementById('inspection-log-'+idx);renderInspectionResetHistory(idx);
@@ -1524,13 +1650,14 @@ function renderTACLogs(idx){
  const dual=isDualTAC(fleet[idx].reg),audit=(r,span=4)=>(r.modificaciones||[]).length?'<tr class="log-audit-row"><td colspan="'+span+'">'+renderAudit(r.modificaciones)+'</td></tr>':'';
  const table=(headers,rows)=>'<table class="aircraft-log-table"><thead><tr>'+headers.map(h=>'<th scope="col">'+h+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table>';
  if(tac)tac.innerHTML=(d.bitacora_tac||[]).length?dual?table(['Fecha','TAC motor izquierdo · anterior → actual · horas','TAC motor derecho · anterior → actual · horas','Hobbs · lecturas · medido / contable'],
-   d.bitacora_tac.map((r,i)=>{const val=v=>v!==''&&v!=null&&Number.isFinite(Number(v))?(Number(v)/100).toFixed(2):'—';const meter=(stem)=>val(r[stem+'Previous100'])+' → '+val(r[stem+'Current100'])+' · '+val(r[stem+'Hours100'])+' h';const measured=r.hobbsMeasuredHours100??r.hobbsHours100,accounted=r.hobbsMeasuredHours100!==undefined?r.hobbsHours100:Number(r.hv||0)*100,source=r.hobbsAccountingSource==='left'?'motor izquierdo':r.hobbsAccountingSource==='right'?'motor derecho':Number(r.tacLeftHours100)>=Number(r.tacRightHours100)?'motor izquierdo':'motor derecho',hobbs=val(r.hobbsPrevious100)+' → '+val(r.hobbsCurrent100)+' · medido '+val(measured)+' h · contable '+val(accounted)+' h (TAC '+source+')';return '<tr>'+dateCell('tac',r,i)+(hasDualTACLog(r)?'<td>'+meter('tacLeft')+'</td><td>'+meter('tacRight')+'</td><td>'+hobbs+'</td>':'<td colspan="3">Registro histórico con TAC único: '+escapeRecord(number(r.anterior))+' → '+escapeRecord(number(r.actual))+' · '+escapeRecord(number(r.hv))+' h</td>')+'</tr>'+audit(r,4);}).reverse().join('')
+   newestLogEntries(d.bitacora_tac).map(({r,index:i})=>{const val=v=>v!==''&&v!=null&&Number.isFinite(Number(v))?(Number(v)/100).toFixed(2):'—';const meter=(stem)=>val(r[stem+'Previous100'])+' → '+val(r[stem+'Current100'])+' · '+val(r[stem+'Hours100'])+' h';const measured=r.hobbsMeasuredHours100??r.hobbsHours100,accounted=r.hobbsMeasuredHours100!==undefined?r.hobbsHours100:Number(r.hv||0)*100,source=r.hobbsAccountingSource==='left'?'motor izquierdo':r.hobbsAccountingSource==='right'?'motor derecho':Number(r.tacLeftHours100)>=Number(r.tacRightHours100)?'motor izquierdo':'motor derecho',hobbs=val(r.hobbsPrevious100)+' → '+val(r.hobbsCurrent100)+' · medido '+val(measured)+' h · contable '+val(accounted)+' h (TAC '+source+')';return '<tr class="log-record-row">'+dateCell('tac',r,i)+(hasDualTACLog(r)?'<td>'+meter('tacLeft')+'</td><td>'+meter('tacRight')+'</td><td>'+hobbs+'</td>':'<td colspan="3">Registro histórico con TAC único: '+escapeRecord(number(r.anterior))+' → '+escapeRecord(number(r.actual))+' · '+escapeRecord(number(r.hv))+' h</td>')+'</tr>'+audit(r,4);}).join('')
  ):table(['Fecha','TAC Anterior','TAC Actual','Horas'],
-   d.bitacora_tac.map((r,i)=>'<tr>'+dateCell('tac',r,i)+'<td>'+escapeRecord(number(r.anterior))+'</td><td>'+escapeRecord(number(r.actual))+'</td><td>'+escapeRecord(number(r.hv))+'</td></tr>'+audit(r)).reverse().join('')
+   newestLogEntries(d.bitacora_tac).map(({r,index:i})=>'<tr class="log-record-row">'+dateCell('tac',r,i)+'<td>'+escapeRecord(number(r.anterior))+'</td><td>'+escapeRecord(number(r.actual))+'</td><td>'+escapeRecord(number(r.hv))+'</td></tr>'+audit(r)).join('')
  ):'<div class="record-empty">Sin tacómetros registrados</div>';
  if(insp)insp.innerHTML=(d.bitacora_inspecciones||[]).length?table(['Fecha','TAC Insp. Anterior','TAC Actual','Horas'],
-   inspectionTACRows(d.bitacora_inspecciones).map(({r,index,previous,hours})=>'<tr>'+dateCell('inspection',r,index)+'<td title="'+(previous===null?'No hay un TAC de inspección anterior registrado':'TAC de la inspección anterior')+'">'+(previous===null?'Pendiente':escapeRecord(previous))+'</td><td>'+escapeRecord(number(r.tac))+'</td><td title="'+(hours!==null&&Number(hours)<0?'Revisar: el TAC actual es menor al anterior':'Diferencia entre los dos TAC')+'">'+(hours===null?'—':escapeRecord(hours))+'</td></tr>'+audit(r)).join('')
+   inspectionTACRows(d.bitacora_inspecciones).map(({r,index,previous,hours})=>'<tr class="log-record-row">'+dateCell('inspection',r,index)+'<td title="'+(previous===null?'No hay un TAC de inspección anterior registrado':'TAC de la inspección anterior')+'">'+(previous===null?'Pendiente':escapeRecord(previous))+'</td><td>'+escapeRecord(number(r.tac))+'</td><td title="'+(hours!==null&&Number(hours)<0?'Revisar: el TAC actual es menor al anterior':'Diferencia entre los dos TAC')+'">'+(hours===null?'—':escapeRecord(hours))+'</td></tr>'+audit(r)).join('')
  ):'<div class="record-empty">Sin inspecciones registradas</div>';
+ setTableLogbookViewport(tac);setTableLogbookViewport(insp);
 }
 async function openRecordEditor(kind,idx,ri=-1,tipo=50){
  if(kind==='tac'&&state[idx].bitacora_tac?.[ri]?.registryId){window.Registro.edit(state[idx].bitacora_tac[ri].registryId);return;}
@@ -1543,7 +1670,7 @@ async function openRecordEditor(kind,idx,ri=-1,tipo=50){
  document.body.appendChild(dialog);dialog.querySelector('[data-cancel]').onclick=()=>dialog.close();dialog.addEventListener('close',()=>dialog.remove());
  dialog.querySelector('form').onsubmit=async event=>{event.preventDefault();const f=Object.fromEntries(new FormData(event.target));const error=await applyRecordChange(kind,idx,ri,f);if(error){dialog.querySelector('.record-error').textContent=error;return;}dialog.close();};dialog.showModal();
 }
-function adjustRecordedHours(d,r,delta,{adjustComponents=true}={}){
+function adjustRecordedHours(d,r,delta,{components=true}={}){
  if(!delta)return;
  let hi=Number.isInteger(r.hour_index)?r.hour_index:(d.bitacora_horas||[]).findIndex(h=>h.tac_id===r.id || h.fecha===r.fecha&&h.hora===r.hora&&Number(h.hv)===Number(r.hv));
  if(hi<0)throw Error('No se encontró el registro de horas vinculado. No se aplicó la modificación.');
@@ -1552,7 +1679,7 @@ function adjustRecordedHours(d,r,delta,{adjustComponents=true}={}){
  const add=key=>{const n=Number(d[key]||0)+delta;if(n<0)throw Error('La corrección produciría horas negativas. Revisa las lecturas.');d[key]=n.toFixed(2);};
  if(last50===null||hi>=last50)add('horas_acum_50');
  if(last100===null||hi>=last100)add('horas_acum_100');
- if(adjustComponents){
+ if(components){
   for(const key of ['ciclos_totales','ciclos_limite'])add(key);
   if(isMultimotor(fleetRecordReg(d)))for(const key of ['helice1_ciclos','helice2_ciclos'])add(key);
  }
@@ -1563,7 +1690,7 @@ function adjustRecordedHours(d,r,delta,{adjustComponents=true}={}){
  recomputeInspectionAccumulators(d);
 }
 function adjustDualAircraftComponents(d,leftChange,rightChange){
- for(const [key,change]of [['ciclos_totales',leftChange],['helice1_ciclos',leftChange],['ciclos_limite',rightChange],['helice2_ciclos',rightChange]]){const value=Number(d[key]||0)+change;if(value<0)throw Error('La corrección produciría horas negativas. Revisa las lecturas.');d[key]=value.toFixed(2);}
+ for(const [key,change]of [['ciclos_totales',leftChange],['helice1_ciclos',leftChange],['ciclos_limite',rightChange],['helice2_ciclos',rightChange]]){if(!change)continue;const value=Number(d[key]||0)+change;if(value<0)throw Error('La corrección produciría horas negativas. Revisa las lecturas.');d[key]=value.toFixed(2);}
 }
 function fleetRecordReg(d){return d.audit_aircraft_reg||'';}
 async function applyRecordChange(kind,idx,ri,f){
@@ -1571,18 +1698,43 @@ async function applyRecordChange(kind,idx,ri,f){
  if(!Number.isFinite(dayNumber(f.fecha)))return 'Ingresa una fecha válida DD/MM/AAAA.';
  if(ri>=0&&!String(f.razon||'').trim())return 'El motivo de la modificación es obligatorio.';
  const original=structuredClone(state[idx]),d=structuredClone(state[idx]);d.audit_aircraft_reg=fleet[idx].reg;
+ let committed=false;
  try{
  if(kind==='tac'){
    const r=d.bitacora_tac[ri];
    if(isDualTAC(fleet[idx].reg)&&hasDualTACLog(r)){
-     const old={},next={};for(const m of DUAL_TAC_METERS){const stem=m.key==='left'?'tacLeft':m.key==='right'?'tacRight':'hobbs',previous=tacCents(f[m.key+'Anterior']),current=tacCents(f[m.key+'Actual']);if(!Number.isFinite(tacDifference(f[m.key+'Anterior'],f[m.key+'Actual'])))return 'Revisa TAC anterior y actual de '+m.label+'.';old[m.key]={previous:Number(r[stem+'Previous100']),current:Number(r[stem+'Current100']),hours:Number(r[stem+'Hours100']),measured:m.key==='hobbs'?Number(r.hobbsMeasuredHours100??r.hobbsHours100):Number(r[stem+'Hours100'])};next[m.key]={previous,current,hours:current-previous};}
-     const oldMax=Math.max(old.left.hours,old.right.hours),newMax=Math.max(next.left.hours,next.right.hours),winner=next.left.hours>=next.right.hours?'left':'right';next.hobbs.hours=newMax;next.hobbs.measured=next.hobbs.current-next.hobbs.previous;const maintenanceChange=(newMax-oldMax)/100,before={fecha:r.fecha,hv:r.hv,...Object.fromEntries(DUAL_TAC_METERS.flatMap(m=>{const stem=m.key==='left'?'tacLeft':m.key==='right'?'tacRight':'hobbs';return [[stem+'Previous100',r[stem+'Previous100']],[stem+'Current100',r[stem+'Current100']],[stem+'Hours100',r[stem+'Hours100']]];})),hobbsMeasuredHours100:r.hobbsMeasuredHours100,hobbsAccountingSource:r.hobbsAccountingSource};
-     if(maintenanceChange)adjustRecordedHours(d,r,maintenanceChange,{adjustComponents:false});
+     const old={},next={};
+     for(const m of DUAL_TAC_METERS){
+       const stem=m.key==='left'?'tacLeft':m.key==='right'?'tacRight':'hobbs',previous=tacCents(f[m.key+'Anterior']),current=tacCents(f[m.key+'Actual']),hours=tacDifference(f[m.key+'Anterior'],f[m.key+'Actual']);
+       if(!Number.isFinite(hours)||hours<=0)return 'Revisa TAC anterior y actual de '+m.label+'.';
+       old[m.key]={previous:Number(r[stem+'Previous100']),current:Number(r[stem+'Current100']),hours:Number(r[stem+'Hours100'])};
+       next[m.key]={previous,current,hours:current-previous};
+     }
+     const readingsChanged=DUAL_TAC_METERS.some(m=>next[m.key].previous!==old[m.key].previous||next[m.key].current!==old[m.key].current);
+     if(!readingsChanged&&f.fecha===r.fecha)return '';
+     const hi=Number.isInteger(r.hour_index)?r.hour_index:(d.bitacora_horas||[]).findIndex(h=>h.tac_id===r.id||h.registryId&&h.registryId===r.registryId),linked=d.bitacora_horas?.[hi];
+     if(!linked)return 'No se encontró el registro de horas vinculado. No se aplicó la modificación.';
+     const oldHours=tacCents(r.hv),hobbsChanged=next.hobbs.previous!==old.hobbs.previous||next.hobbs.current!==old.hobbs.current;
+     if(!Number.isFinite(oldHours))return 'El registro no tiene horas contabilizadas válidas.';
+     // Preserve historical accounting on date/engine-only edits; a Hobbs edit applies only its difference.
+     next.hobbs.measured=next.hobbs.hours;
+     if(!hobbsChanged)next.hobbs.hours=oldHours;
+     const winner=next.left.hours>=next.right.hours?'left':'right',maintenanceChange=(next.hobbs.hours-oldHours)/100;
+     const before={fecha:r.fecha,hv:r.hv,...Object.fromEntries(DUAL_TAC_METERS.flatMap(m=>{const stem=m.key==='left'?'tacLeft':m.key==='right'?'tacRight':'hobbs';return [[stem+'Previous100',r[stem+'Previous100']],[stem+'Current100',r[stem+'Current100']],[stem+'Hours100',r[stem+'Hours100']]];})),hobbsMeasuredHours100:r.hobbsMeasuredHours100,hobbsAccountingSource:r.hobbsAccountingSource};
+     if(maintenanceChange)adjustRecordedHours(d,r,maintenanceChange,{components:false});
      adjustDualAircraftComponents(d,(next.left.hours-old.left.hours)/100,(next.right.hours-old.right.hours)/100);
-     const hi=Number.isInteger(r.hour_index)?r.hour_index:(d.bitacora_horas||[]).findIndex(h=>h.tac_id===r.id||h.registryId&&h.registryId===r.registryId),linked=d.bitacora_horas[hi];if(linked)linked.fecha=f.fecha;
-     Object.assign(r,{fecha:f.fecha,hv:(newMax/100).toFixed(2),hobbsAccountingSource:winner});for(const m of DUAL_TAC_METERS){const stem=m.key==='left'?'tacLeft':m.key==='right'?'tacRight':'hobbs',reading=next[m.key];r[stem+'Previous100']=reading.previous;r[stem+'Current100']=reading.current;r[stem+'Hours100']=m.key==='hobbs'?newMax:reading.hours;if(m.key==='hobbs')r.hobbsMeasuredHours100=reading.measured;if(linked){linked[stem+'Previous100']=reading.previous;linked[stem+'Current100']=reading.current;linked[stem+'Hours100']=m.key==='hobbs'?newMax:reading.hours;if(m.key==='hobbs'){linked.hobbsMeasuredHours100=reading.measured;linked.hobbsAccountingSource=winner;}}if(ri===d.bitacora_tac.length-1){const meter=DUAL_TAC_METERS.find(x=>x.key===m.key);d[meter.previous]=(reading.current/100).toFixed(2);d[meter.current]='';}}
+     linked.fecha=f.fecha;linked.hv=(next.hobbs.hours/100).toFixed(2);
+     Object.assign(r,{fecha:f.fecha,hv:linked.hv,hobbsAccountingSource:winner});
+     for(const m of DUAL_TAC_METERS){
+       const stem=m.key==='left'?'tacLeft':m.key==='right'?'tacRight':'hobbs',reading=next[m.key];
+       for(const target of [r,linked]){
+         target[stem+'Previous100']=reading.previous;target[stem+'Current100']=reading.current;target[stem+'Hours100']=reading.hours;
+         if(m.key==='hobbs'){target.hobbsMeasuredHours100=reading.measured;target.hobbsAccountingSource=winner;}
+       }
+       if(ri===d.bitacora_tac.length-1){d[m.previous]=(reading.current/100).toFixed(2);d[m.current]='';}
+     }
      r.modificaciones ||= [];r.modificaciones.push({fecha:getFechaPanama(),hora:getHoraPanama(),razon:f.razon.trim(),antes:before,despues:{fecha:r.fecha,hv:r.hv,...Object.fromEntries(DUAL_TAC_METERS.map(m=>[m.key+'Actual',r[(m.key==='left'?'tacLeft':m.key==='right'?'tacRight':'hobbs')+'Current100']]))}});
-     if(ri===d.bitacora_tac.length-1&&d.ultimo_venc_registry_id)d.ultimo_venc_hv=r.hv;
+     if(ri===d.bitacora_tac.length-1)d.ultimo_venc_hv=r.hv;
    }else{
      const hv=tacDifference(f.anterior,f.actual);if(!Number.isFinite(hv))return 'Revisa los TAC: máximo 5 dígitos, 2 decimales y diferencia no negativa.';
      const before={fecha:r.fecha,anterior:r.anterior,actual:r.actual,hv:r.hv};adjustRecordedHours(d,r,hv-Number(r.hv));
@@ -1606,17 +1758,32 @@ async function applyRecordChange(kind,idx,ri,f){
    d.horas_totales=d.horas_acum_50;d.horas_limite=d.horas_acum_100;
  }
  delete d.audit_aircraft_reg;
- if(!await saveData(fleet[idx].reg,d))return 'No se pudo guardar. El registro anterior se conserva.';
+ if(!await saveData(fleet[idx].reg,d,{onCommitted:()=>{committed=true;}})){
+   if(!committed)return 'No se pudo guardar. El registro anterior se conserva.';
+   Object.assign(d,decodeAircraft(previewData.fleet[aircraftKey(fleet[idx].reg)]));
+ }
  state[idx]=d;aircraftDirty.delete(idx);refreshPanel(idx);updateTAC(idx);updateSummary();buildResumen();updateUndoButtons();return '';
- }catch(e){state[idx]=original;return e.message;}
+ }catch(e){
+   if(!committed){state[idx]=original;return e.message;}
+   state[idx]=decodeAircraft(previewData.fleet[aircraftKey(fleet[idx].reg)]);aircraftDirty.delete(idx);
+   try{refreshPanel(idx);updateTAC(idx);updateSummary();buildResumen();updateUndoButtons();}catch{}
+   showCloudError(Error('El registro se guardó, pero no se pudo actualizar la pantalla: '+e.message));return '';
+ }
 }
 async function savePanelInternal(idx){
-  const dual=isDualTAC(fleet[idx].reg),dualInputs=dual?dualTACInputValues(idx):null;
+  const dual=isDualTAC(fleet[idx].reg);
+  // Detect user changes before recalculation can overwrite a persisted manual Hobbs reading.
+  if(dual&&dualTACInputValues(idx).any)updateTAC(idx);
+  const hobbsAutoError=dual?document.getElementById('tac-hobbs-actual-'+idx)?.dataset.autoError:'';
+  if(hobbsAutoError){alert(hobbsAutoError);return false;}
+  const dualInputs=dual?dualTACInputValues(idx):null;
   let delta=null,meterLog=null,priorRaw='',currentRaw='';
   if(dual){
-    if(!dualInputs.any&&((Number(document.getElementById('horas_diarias-'+idx)?.value)||0)>0||(Number(document.getElementById('horas-venc-dia-'+idx)?.value)||0)>0)){alert('Para registrar horas en esta aeronave, ingresa TAC anterior y actual de los dos motores y Hobbs.');return false;}
-    if(dualInputs.any&&!dualInputs.complete){const missing=DUAL_TAC_METERS.map(m=>({m,p:document.getElementById('tac-'+m.key+'-anterior-'+idx),c:document.getElementById('tac-'+m.key+'-actual-'+idx)})).find(x=>!x.p.value||!x.c.value);if(missing){if(!missing.p.value)missing.p.setCustomValidity('Ingresa el TAC anterior de '+missing.m.label+'.');else missing.c.setCustomValidity('Ingresa el TAC actual de '+missing.m.label+'.');(missing.p.value?missing.c:missing.p).reportValidity();}else document.querySelector('#panel-'+idx+' input:invalid')?.reportValidity();return false;}
-    if(dualInputs.any){const winner=dualInputs.readings.left.delta>=dualInputs.readings.right.delta?'left':'right';delta=Math.max(dualInputs.readings.left.delta,dualInputs.readings.right.delta);meterLog={};for(const meter of DUAL_TAC_METERS){const reading=dualInputs.readings[meter.key],stem=meter.key==='left'?'tacLeft':meter.key==='right'?'tacRight':'hobbs';meterLog[stem+'Previous100']=tacCents(reading.previous);meterLog[stem+'Current100']=tacCents(reading.current);meterLog[stem+'Hours100']=meter.key==='hobbs'?Math.round(delta*100):Math.round(reading.delta*100);if(meter.key==='hobbs')meterLog.hobbsMeasuredHours100=Math.round(reading.delta*100);}meterLog.hobbsAccountingSource=winner;}
+    const manualHoursError=['horas_diarias-','horas-venc-dia-'].map(id=>document.getElementById(id+idx)).find(el=>el?.dataset.manualError);
+    if(manualHoursError){manualHoursError.reportValidity();return false;}
+    if(dualInputs.any&&!dualInputs.complete){const missing=DUAL_TAC_METERS.map(m=>({m,p:document.getElementById('tac-'+m.key+'-anterior-'+idx),c:document.getElementById('tac-'+m.key+'-actual-'+idx)})).find(x=>!x.p.value||!x.c.value);if(missing){const needsPrevious=!missing.p.value||missing.m.key==='hobbs',field=needsPrevious?missing.p:missing.c;field.setCustomValidity(needsPrevious?'Ingresa un TAC anterior válido de '+missing.m.label+'.':'Ingresa el TAC actual de '+missing.m.label+'.');field.reportValidity();}else document.querySelector('#panel-'+idx+' input:invalid')?.reportValidity();return false;}
+    if(dualInputs.any){const winner=dualInputs.readings.left.delta>=dualInputs.readings.right.delta?'left':'right';delta=dualInputs.readings.hobbs.delta;meterLog={};for(const meter of DUAL_TAC_METERS){const reading=dualInputs.readings[meter.key],stem=meter.key==='left'?'tacLeft':meter.key==='right'?'tacRight':'hobbs';meterLog[stem+'Previous100']=tacCents(reading.previous);meterLog[stem+'Current100']=tacCents(reading.current);meterLog[stem+'Hours100']=meter.key==='hobbs'?Math.round(delta*100):Math.round(reading.delta*100);if(meter.key==='hobbs')meterLog.hobbsMeasuredHours100=Math.round(reading.delta*100);}meterLog.hobbsAccountingSource=winner;}
+    else for(const id of ['horas_diarias-','horas-venc-dia-']){const el=document.getElementById(id+idx);if(el)el.value='';}
   }else{
     const previous=document.getElementById('tac-anterior-'+idx),current=document.getElementById('tac-actual-'+idx);
     priorRaw=previous?.value||'';currentRaw=current?.value||'';
@@ -1640,22 +1807,27 @@ async function savePanelInternal(idx){
     d.tac_anterior=(tacCents(currentRaw)/100).toFixed(2);
     if(delta===0){d.bitacora_horas ||= [];d.bitacora_horas.push({fecha,hora,hv:'0.00',tac_id:d.active_tac_id,acum:d.horas_acum_100||'0.00'});}
   }
-  const ok=await savePanelLegacy(idx);
+  let ok=false,committed=false;
+  try{ok=await savePanelLegacy(idx,{onCommitted:()=>{committed=true;}});}
+  catch(error){showCloudError(error);}
+  // A display error after confirmation must not roll back an already saved flight.
+  if(committed&&!ok){state[idx]=decodeAircraft(previewData.fleet[aircraftKey(fleet[idx].reg)]);ok=true;const savedMessage=document.getElementById('save-msg-'+idx);if(savedMessage)savedMessage.textContent='✓ Guardado';}
   if(!ok){
     state[idx]=before;const old=document.getElementById('panel-'+idx),replacement=buildPanel(fleet[idx],state[idx],idx);replacement.className=old.className;old.replaceWith(replacement);refreshPanel(idx);
-    if(dual){for(const meter of DUAL_TAC_METERS){document.getElementById('tac-'+meter.key+'-anterior-'+idx).value=dualInputs.readings[meter.key].previous;document.getElementById('tac-'+meter.key+'-actual-'+idx).value=dualInputs.readings[meter.key].current;}}
+    if(dual){for(const meter of DUAL_TAC_METERS){document.getElementById('tac-'+meter.key+'-anterior-'+idx).value=dualInputs.readings[meter.key].previous;document.getElementById('tac-'+meter.key+'-actual-'+idx).value=dualInputs.readings[meter.key].current;}if(dualInputs.readings.hobbs.manualOverride)document.getElementById('tac-hobbs-actual-'+idx).dataset.manualOverride='true';}
     else {document.getElementById('tac-anterior-'+idx).value=priorRaw;document.getElementById('tac-actual-'+idx).value=currentRaw;}
     document.getElementById('horas_diarias-'+idx).value=manualHours;document.getElementById('horas-venc-dia-'+idx).value=vencHours;
     updateTAC(idx);aircraftDirty.add(idx);updateUndoButtons();return false;
   }
   if(!dual){const previous=document.getElementById('tac-anterior-'+idx),current=document.getElementById('tac-actual-'+idx);if(previous)previous.value=d.tac_anterior||'';if(current)current.value='';}
+  else for(const meter of DUAL_TAC_METERS){const current=document.getElementById('tac-'+meter.key+'-actual-'+idx);if(current){delete current.dataset.manualOverride;delete current.dataset.autoCalculated;delete current.dataset.autoError;current.setCustomValidity('');}}
   for(const id of ['horas_diarias-','horas-venc-dia-']){const el=document.getElementById(id+idx);el.value='';el.readOnly=false;delete el.dataset.manualHours;}
-  const msg=document.getElementById('tac-msg-'+idx);if(msg)msg.textContent=dual&&meterLog?'Lecturas registradas. Hobbs contable e inspecciones usan '+delta.toFixed(2)+' h del TAC con mayor diferencia. Ingresa las siguientes lecturas actuales.':delta!==null?'TAC registrado. Ingresa la siguiente lectura actual.':'Ingresa ambos TAC para calcular las horas.';
+  const msg=document.getElementById('tac-msg-'+idx);if(msg)msg.textContent=dual&&meterLog?'Lecturas registradas. Hobbs e inspecciones: '+delta.toFixed(2)+' h. Motores y hélices: diferencia TAC de cada lado. Ingresa las siguientes lecturas actuales.':delta!==null?'TAC registrado. Ingresa la siguiente lectura actual.':'Ingresa ambos TAC para calcular las horas.';
   renderVencimientoLog(idx);
   renderTACLogs(idx);return true;
 }
 
-async function savePanelLegacy(idx) {
+async function savePanelLegacy(idx,options={}) {
   const invalid=document.querySelector('#panel-'+idx+' input:invalid');if(invalid){invalid.reportValidity();return false;}
 
   const d = state[idx];
@@ -1801,7 +1973,7 @@ async function savePanelLegacy(idx) {
 
   const cleanData = structuredClone(d);
 
-  const ok = await saveData(ac.reg, cleanData);
+  const ok = await saveData(ac.reg, cleanData,options);
   if(ok) aircraftDirty.delete(idx);
   updateUndoButtons();
   updateSummary();
@@ -1889,6 +2061,7 @@ fleet.forEach((ac, idx) => {
     document.querySelectorAll('.aircraft-panel').forEach(p => p.classList.remove('active'));
     tab.classList.add('active');
     document.getElementById('panel-' + idx).classList.add('active');
+    refreshAircraftLogbookViewports(idx);
   });
   sidebarEl.appendChild(tab);
 
@@ -3040,6 +3213,11 @@ updateClock(); setInterval(updateClock, 1000);
 function refreshPanel(idx) {
   const d = state[idx];
   const prev=document.getElementById('tac-anterior-'+idx);if(prev)prev.value=d.tac_anterior||'';
+  if(isDualTAC(fleet[idx].reg))for(const meter of DUAL_TAC_METERS){
+    const previous=document.getElementById('tac-'+meter.key+'-anterior-'+idx),current=document.getElementById('tac-'+meter.key+'-actual-'+idx);
+    if(previous){previous.value=d[meter.previous]??'';previous.setCustomValidity('');}
+    if(current){current.value=d[meter.current]??'';current.setCustomValidity('');delete current.dataset.manualOverride;delete current.dataset.autoCalculated;delete current.dataset.autoError;}
+  }
   renderVencimientoLog(idx);
   renderTACLogs(idx);
   const g = id => document.getElementById(id + idx);
@@ -3370,12 +3548,13 @@ function renderVencimientoLog(idx) {
   const number=v=>v===null||v===undefined?'—':Number(v).toFixed(2);
   el.innerHTML='<div class="venc-log-groups">'+['Motor','Hélice'].map(group=>
     '<section class="venc-log-group">'+current.filter(c=>c.group===group).map(c=>{
-      const entries=[...records].reverse().map(r=>({r,c:(r.componentes||[]).find(x=>x.key===c.key)})).filter(x=>x.c);
+      const entries=newestLogEntries(records).map(({r})=>({r,c:(r.componentes||[]).find(x=>x.key===c.key)})).filter(x=>x.c);
       return '<div class="venc-log-component"><div class="venc-log-label">'+c.label+'</div>'+
         '<div class="venc-log-row venc-log-head"><span>FECHA</span><span>HORA</span><span>HORAS INGRESADAS</span><span>HORAS TOTALES</span><span>HORAS REMANENTES</span></div>'+
         (entries.length?entries.map(({r,c},i)=>'<div class="venc-log-row'+(i===0?' venc-log-latest':'')+'"><span>'+escapeRecord(fechaVista(r.fecha))+'</span><span class="venc-log-time">'+escapeRecord(r.hora||'—')+'</span><span class="venc-log-hours">'+number(c.ingresadas)+'</span><span>'+number(c.total)+'</span><span>'+number(c.remanentes)+'</span></div>').join(''):'<div class="venc-log-empty">Sin registros</div>')+'</div>';
     }).join('')+'</section>'
   ).join('')+'</div>';
+  el.querySelectorAll('.venc-log-component').forEach(component=>{const children=[...component.children],headerHeight=(children[0]?.getBoundingClientRect().height||0)+(children[1]?.getBoundingClientRect().height||0);setLogbookViewport(component,children.slice(2),headerHeight);});
 }
 
 function dailyScheduleDate(now=new Date()) {
