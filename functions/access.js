@@ -11,12 +11,6 @@ function policyFor(data,account){
  if(!account?.assignedAt||!ROLES.includes(account.role))return {};
  const rolePolicy=data.school?.accessConfiguration?.roles?.[account.role]||{};
  const policy=normalize(rolePolicy);
- if(!Object.hasOwn(rolePolicy,'inventario')){
-  const visible=!account.prospectAccess&&['Gerente','Administrativo','Mecánico','Contabilidad'].includes(account.role),editable=['Gerente','Administrativo','Mecánico'].includes(account.role);
-  const costs=['Gerente','Administrativo','Contabilidad'].includes(account.role),box=(view,edit=false)=>({view,edit});
-  const areas={'Catálogo de productos':visible,'Entradas por lote':visible,'Asignaciones a aeronaves':visible,'Informe por aeronave':visible,'Costos y contabilidad':costs,'Importar historial':false};
-  policy.inventario=normalize({inventario:{actions:{view:visible,create:editable,edit:editable},areas,boxes:{catalog:box(visible,editable&&account.role!=='Mecánico'),lots:box(visible,editable&&account.role!=='Mecánico'),issues:box(visible,editable),reports:box(visible),costs:box(costs,editable&&account.role!=='Mecánico'),migration:box(false)}}}).inventario;
- }
  if(!rolePolicy.honorarios&&['Director','Gerente','Piloto','Contabilidad'].includes(account.role)){const page=policy.honorarios;page.actions.view=true;page.areas['Honorarios de pilotos']=true;page.boxes.report={view:true,edit:false};}
  if(account.role==='Mecánico'){
   const page=policy.aeronaves;page.actions.view=true;page.actions.edit=true;

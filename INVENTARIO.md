@@ -5,6 +5,7 @@
 Inventario se integra como una página del Apps HP y guarda sus datos dentro del respaldo operativo existente en Firebase, mediante `accountRegistration`.
 
 - El catálogo conserva los productos y referencias del archivo anterior.
+- Los demás cargos no reciben acceso automático a Inventario ni a sus costos. El Director habilita cada página y los costos desde Roles y permisos.
 - Cada ingreso se registra como un lote con fecha, proveedor y referencia. Cada artículo del lote tiene cantidad y precio unitario; sus subtotales forman el total del lote.
 - Cada entrega registra fecha y hora del servidor, aeronave, artículo, cantidad, lote, persona que entrega y persona que recibe. La existencia se descuenta de ese lote.
 - El costo asignado se calcula desde el precio del lote. Los precios históricos se mantienen en USD 0.00.
