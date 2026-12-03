@@ -29,12 +29,13 @@
  #panel-inventario .inventory-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
  #panel-inventario .inventory-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
  #panel-inventario .inventory-form label{display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:650;color:#33465e}
- #panel-inventario .inventory-form label.wide{grid-column:1/-1}
+ #panel-inventario .inventory-form>.wide{grid-column:1/-1;min-width:0}
  #panel-inventario .inventory-form input,#panel-inventario .inventory-form select,#panel-inventario .inventory-filters input,#panel-inventario .inventory-filters select,#panel-inventario [data-count-item]{width:100%;min-width:80px;padding:9px;border:1px solid #cfd8e4;border-radius:8px;background:#fff;color:#1c2d43}
  #panel-inventario .inventory-form button,.inventory-primary{background:#173556;color:#fff;border:0;border-radius:8px;padding:10px 14px;font-weight:700;cursor:pointer}
  #panel-inventario .inventory-note{color:var(--inv-muted);font-size:12px;line-height:1.5;margin:8px 0}
  #panel-inventario .inventory-table-wrap{overflow:auto}
  #panel-inventario table{width:100%;border-collapse:collapse;min-width:650px}
+ @media(min-width:521px){#panel-inventario [data-receipt-lines] .inventory-table-wrap{width:100%;max-width:100%;overflow-x:auto}#panel-inventario [data-receipt-lines] table{min-width:1120px}}
  #panel-inventario th,#panel-inventario td{padding:10px 9px;border-bottom:1px solid #e8edf3;text-align:left;vertical-align:top;font-size:12px}
  #panel-inventario th{font-size:10px;text-transform:uppercase;color:var(--inv-muted);letter-spacing:.05em}
  #panel-inventario .inventory-batch-row td{background:#f2f6fb;color:#173556;font-weight:700}
@@ -43,6 +44,7 @@
  #panel-inventario .inventory-filters{display:grid;grid-template-columns:repeat(3,minmax(140px,1fr));gap:10px;margin-bottom:14px}
  #panel-inventario .inventory-empty{padding:18px;color:var(--inv-muted);text-align:center}
  #panel-inventario .inventory-receipt-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+ #panel-inventario .inventory-receipt-actions>[data-permission-page]{min-width:0;overflow-wrap:anywhere}
  #panel-inventario .inventory-status{min-height:20px;color:#52657d;font-size:12px;margin-top:8px}
  #panel-inventario .inventory-legacy{border-left:4px solid #d5a82e;padding:8px 12px;background:#fff9e9;color:#644f16;font-size:12px;line-height:1.5;margin:12px 0}
  #panel-inventario .inventory-catalog-filter{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end;margin:12px 0}
