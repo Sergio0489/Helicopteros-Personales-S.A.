@@ -2,7 +2,7 @@
 
 const list=value=>Array.isArray(value)?value:[];
 const copy=value=>JSON.parse(JSON.stringify(value));
-const empty=()=>({version:1,items:[],lots:[],movements:[],countSessions:[]});
+const empty=()=>({version:1,items:[],lots:[],movements:[],countSessions:[],reorderRequests:[],reorderEvents:[]});
 const finite=value=>typeof value==='number'&&Number.isFinite(value);
 const positive=value=>finite(value)&&value>0;
 const text=(value,max=240)=>typeof value==='string'&&value.trim().length>0&&value.trim().length<=max;
@@ -15,8 +15,11 @@ function normalizeInventory(value){
  if(!value||typeof value!=='object'||Array.isArray(value)||value.version!==1||!Array.isArray(value.items)||!Array.isArray(value.lots)||!Array.isArray(value.movements))throw Error('La estructura del inventario no es válida.');
  if(value.countSessions==null)value.countSessions=[];
  if(!Array.isArray(value.countSessions))throw Error('El historial de conteos no es válido.');
+ if(value.reorderRequests==null)value.reorderRequests=[];
+ if(value.reorderEvents==null)value.reorderEvents=[];
+ if(!Array.isArray(value.reorderRequests)||!Array.isArray(value.reorderEvents))throw Error('El historial de reposiciones no es válido.');
  if(value.items.length>3000||value.lots.length>20000||value.movements.length>50000)throw Error('El inventario supera el límite de registros.');
- if(value.countSessions.length>20000)throw Error('El historial de conteos supera el límite de registros.');
+ if(value.countSessions.length>20000||value.reorderRequests.length>20000||value.reorderEvents.length>50000)throw Error('El historial de inventario supera el límite de registros.');
  return value;
 }
 function assertUniqueIds(rows,label){const ids=new Set();for(const row of rows){if(!row||typeof row!=='object'||!id(row.id)||ids.has(row.id))throw Error('Hay identificadores repetidos o no válidos en '+label+'.');ids.add(row.id);}return ids;}
@@ -29,18 +32,22 @@ function canonicalAircraft(value,data){
 }
 function protect(beforeData,afterData,account,now=new Date().toISOString()){
  const before=normalizeInventory(beforeData?.inventory),after=normalizeInventory(afterData?.inventory);
- const oldItems=assertUniqueIds(before.items,'productos'),oldLots=assertUniqueIds(before.lots,'lotes'),oldMovements=assertUniqueIds(before.movements,'movimientos'),oldCountSessions=assertUniqueIds(before.countSessions,'conteos');
- assertUniqueIds(after.items,'productos');assertUniqueIds(after.lots,'lotes');assertUniqueIds(after.movements,'movimientos');assertUniqueIds(after.countSessions,'conteos');
+ const oldItems=assertUniqueIds(before.items,'productos'),oldLots=assertUniqueIds(before.lots,'lotes'),oldMovements=assertUniqueIds(before.movements,'movimientos'),oldCountSessions=assertUniqueIds(before.countSessions,'conteos'),oldReorderRequests=assertUniqueIds(before.reorderRequests,'solicitudes de reposición'),oldReorderEvents=assertUniqueIds(before.reorderEvents,'eventos de reposición');
+ assertUniqueIds(after.items,'productos');assertUniqueIds(after.lots,'lotes');assertUniqueIds(after.movements,'movimientos');assertUniqueIds(after.countSessions,'conteos');assertUniqueIds(after.reorderRequests,'solicitudes de reposición');assertUniqueIds(after.reorderEvents,'eventos de reposición');
  const director=account?.role==='Director',name=recordName(account);
  const oldItemIds=new Set(before.items.map(row=>row.id)),oldLotById=new Map(before.lots.map(row=>[row.id,row])),oldMovementById=new Map(before.movements.map(row=>[row.id,row]));
  if(before.items.some(row=>!after.items.some(next=>next.id===row.id)))throw Error('No se pueden eliminar productos del historial de inventario.');
  if(before.lots.some(row=>!after.lots.some(next=>next.id===row.id)))throw Error('No se pueden eliminar lotes registrados.');
  if(before.movements.some(row=>!after.movements.some(next=>next.id===row.id)))throw Error('No se pueden eliminar movimientos de inventario.');
+ if(before.reorderRequests.some(row=>!after.reorderRequests.some(next=>next.id===row.id)))throw Error('No se pueden eliminar solicitudes de reposición.');
+ if(before.reorderEvents.some(row=>!after.reorderEvents.some(next=>next.id===row.id)))throw Error('No se pueden eliminar eventos de reposición.');
  const existingReferences=new Set([...before.lots.map(row=>row.itemId),...before.movements.map(row=>row.itemId)].filter(Boolean));
  for(const old of before.items){const next=after.items.find(row=>row.id===old.id);if(next.code!==old.code&&existingReferences.has(old.id))throw Error('El código de un producto con movimientos no se puede cambiar.');if(next.unit!==old.unit&&existingReferences.has(old.id))throw Error('La unidad de un producto con lotes o movimientos no se puede cambiar.');if(!director&&['legacy','sourceSheet','sourceRow','sourceSheets','sourceRows','sourceDescriptions','legacySources','needsReconciliation','reportedLegacyBalance','stockCountedAt','stockCountedByName','stockCountedByUid'].some(field=>JSON.stringify(old[field])!==JSON.stringify(next[field])))throw Error('Los datos de conciliación del archivo histórico no se pueden modificar.');}
  for(const old of before.lots){const next=after.lots.find(row=>row.id===old.id);if(JSON.stringify(old)!==JSON.stringify(next))throw Error('Los datos de un lote guardado son inmutables. Registra un lote nuevo para corregir la información.');}
  for(const old of before.movements){const next=after.movements.find(row=>row.id===old.id);if(JSON.stringify(old)!==JSON.stringify(next))throw Error('Los movimientos guardados son inmutables.');}
  for(const old of before.countSessions){const next=after.countSessions.find(row=>row.id===old.id);if(JSON.stringify(old)!==JSON.stringify(next))throw Error('Los conteos físicos guardados son inmutables.');}
+ for(const old of before.reorderRequests){const next=after.reorderRequests.find(row=>row.id===old.id);if(JSON.stringify(old)!==JSON.stringify(next))throw Error('Las solicitudes de reposición guardadas son inmutables.');}
+ for(const old of before.reorderEvents){const next=after.reorderEvents.find(row=>row.id===old.id);if(JSON.stringify(old)!==JSON.stringify(next))throw Error('Los eventos de reposición guardados son inmutables.');}
  const importing=!!after.legacyImport&&!before.legacyImport;
  if(before.legacyImport&&JSON.stringify(before.legacyImport)!==JSON.stringify(after.legacyImport))throw Error('El registro de importación histórica es inmutable.');
  if(importing){
@@ -59,6 +66,21 @@ function protect(beforeData,afterData,account,now=new Date().toISOString()){
   item.createdAt=now;item.createdByUid=account?.uid||'';item.createdByName=name;
  }
  const itemById=new Map(after.items.map(row=>[row.id,row]));
+ const newReorderRequests=after.reorderRequests.filter(row=>!oldReorderRequests.has(row.id));
+ const requestById=new Map(after.reorderRequests.map(row=>[row.id,row]));
+ for(const request of newReorderRequests){
+  if(!itemById.has(request.itemId)||!positive(request.quantity)||!text(request.reason||'Reposición por mínimo',180))throw Error('La solicitud de reposición necesita producto y cantidad válidos.');
+  request.reason=String(request.reason||'Reposición por mínimo').trim().slice(0,180);request.createdAt=now;request.createdByUid=account?.uid||'';request.createdByName=name;
+ }
+ const newReorderEvents=after.reorderEvents.filter(row=>!oldReorderEvents.has(row.id)),eventsByRequest=new Map();
+ for(const event of after.reorderEvents){if(!eventsByRequest.has(event.requestId))eventsByRequest.set(event.requestId,[]);eventsByRequest.get(event.requestId).push(event);}
+ for(const event of newReorderEvents){
+  const request=requestById.get(event.requestId),item=request&&itemById.get(request.itemId),history=eventsByRequest.get(event.requestId)||[],prior=history.slice(0,history.indexOf(event)),previous=prior.at(-1)?.type||'requested',received=after.lots.filter(lot=>lot.purchaseRequestId===event.requestId).reduce((sum,lot)=>sum+Number(lot.quantity||0),0);
+  if(!request||!item||!['ordered','cancelled'].includes(event.type)||!text(event.supplier||'Pendiente',180)||event.reference!=null&&event.reference!==''&&!text(event.reference,120))throw Error('El evento de reposición no es válido.');
+  if(event.type==='ordered'&&(previous!=='requested'||received>1e-9))throw Error('Solo se puede marcar como pedido una solicitud pendiente.');
+  if(event.type==='cancelled'&&(!['requested','ordered'].includes(previous)||received>1e-9))throw Error('No se puede cancelar una solicitud que ya tiene recepción.');
+  event.supplier=String(event.supplier||'Pendiente').trim().slice(0,180);event.reference=String(event.reference||'').trim().slice(0,120);event.occurredAt=now;event.recordedByUid=account?.uid||'';event.recordedByName=name;
+ }
  const newCountSessions=after.countSessions.filter(row=>!oldCountSessions.has(row.id)),countSessionById=new Map();
  if(newCountSessions.length>1)throw Error('Guarda un solo conteo físico por operación.');
  for(const session of newCountSessions){
@@ -91,13 +113,25 @@ function protect(beforeData,afterData,account,now=new Date().toISOString()){
    continue;
   }
   const expectedLineTotal=Number.isFinite(lot.quantity)&&Number.isSafeInteger(lot.unitPriceCents)?Math.round(lot.quantity*lot.unitPriceCents):NaN;
-  if(source!=='receipt'||!itemById.has(lot.itemId)||!day(lot.receivedAt)||!text(lot.supplier,180)||!positive(lot.quantity)||!Number.isSafeInteger(lot.unitPriceCents)||lot.unitPriceCents<0||!Number.isSafeInteger(expectedLineTotal)||!Number.isSafeInteger(lot.totalCostCents)||lot.totalCostCents!==expectedLineTotal||!id(lot.batchId)||!Number.isSafeInteger(lot.batchTotalCents)||lot.batchTotalCents<0||before.lots.some(row=>row.batchId===lot.batchId)||lot.lotNumber!=null&&lot.lotNumber!==''&&!text(lot.lotNumber,80))throw Error('Cada artículo del lote necesita cantidad, precio unitario y un subtotal válido.');
+  const item=itemById.get(lot.itemId),condition=lot.condition||null;
+  if(source!=='receipt'||!item||!day(lot.receivedAt)||!text(lot.supplier,180)||!positive(lot.quantity)||!Number.isSafeInteger(lot.unitPriceCents)||lot.unitPriceCents<0||!Number.isSafeInteger(expectedLineTotal)||!Number.isSafeInteger(lot.totalCostCents)||lot.totalCostCents!==expectedLineTotal||!id(lot.batchId)||!Number.isSafeInteger(lot.batchTotalCents)||lot.batchTotalCents<0||before.lots.some(row=>row.batchId===lot.batchId)||lot.lotNumber!=null&&lot.lotNumber!==''&&!text(lot.lotNumber,80)||lot.manufacturerLot!=null&&lot.manufacturerLot!==''&&!text(lot.manufacturerLot,120)||condition!=null&&!['serviceable','unserviceable','quarantine'].includes(condition)||lot.expiresAt!=null&&lot.expiresAt!==''&&!day(lot.expiresAt)||lot.certificateReference!=null&&lot.certificateReference!==''&&!text(lot.certificateReference,180))throw Error('Cada artículo del lote necesita cantidad, precio unitario y un subtotal válido.');
+  if(item.traceabilityMode==='batch'&&(!text(lot.manufacturerLot,120)||!['serviceable','unserviceable','quarantine'].includes(condition)))throw Error('Este producto requiere número de lote del fabricante y condición de recepción.');
+  if(lot.purchaseRequestId!=null&&(!id(lot.purchaseRequestId)||!requestById.has(lot.purchaseRequestId)))throw Error('La recepción debe corresponder a una solicitud existente.');
   lot.source='receipt';lot.lotNumber=String(lot.lotNumber||('LOTE-'+lot.batchId.slice(0,8).toUpperCase())).slice(0,80);lot.totalCostCents=expectedLineTotal;lot.unitCostCents=lot.totalCostCents/lot.quantity;lot.receivedByUid=account?.uid||'';lot.receivedByName=name;lot.createdAt=now;lot.createdByUid=account?.uid||'';lot.createdByName=name;
   const batch=receiptBatches.get(lot.batchId)||{batchTotalCents:lot.batchTotalCents,receivedAt:lot.receivedAt,supplier:lot.supplier,lotNumber:lot.lotNumber,lineTotalCents:0};
   if(batch.batchTotalCents!==lot.batchTotalCents||batch.receivedAt!==lot.receivedAt||batch.supplier!==lot.supplier||batch.lotNumber!==lot.lotNumber)throw Error('Los artículos del lote deben compartir fecha, proveedor, referencia y total.');
   batch.lineTotalCents+=lot.totalCostCents;receiptBatches.set(lot.batchId,batch);
  }
  for(const batch of receiptBatches.values())if(!Number.isSafeInteger(batch.lineTotalCents)||batch.lineTotalCents!==batch.batchTotalCents)throw Error('El total del lote no coincide con la suma de sus artículos.');
+ for(const request of after.reorderRequests){
+  const requestedLots=after.lots.filter(lot=>lot.purchaseRequestId===request.id),received=requestedLots.reduce((sum,lot)=>sum+Number(lot.quantity||0),0),ordered=eventsByRequest.get(request.id)?.some(event=>event.type==='ordered'),cancelled=eventsByRequest.get(request.id)?.at(-1)?.type==='cancelled';
+  if(requestedLots.some(lot=>lot.itemId!==request.itemId||lot.source!=='receipt')||received>request.quantity+1e-9)throw Error('Las recepciones superan la cantidad solicitada o no corresponden al producto.');
+  if(received>1e-9&&!ordered||received>1e-9&&cancelled)throw Error('Primero registra el pedido antes de recibir la reposición.');
+ }
+ for(const item of after.items){
+  const open=after.reorderRequests.filter(request=>request.itemId===item.id&&!newReorderEvents.some(event=>event.requestId===request.id&&event.type==='cancelled')&&eventsByRequest.get(request.id)?.at(-1)?.type!=='cancelled').filter(request=>after.lots.filter(lot=>lot.purchaseRequestId===request.id).reduce((sum,lot)=>sum+Number(lot.quantity||0),0)<request.quantity-1e-9);
+  if(open.length>1&&open.some(request=>newReorderRequests.some(created=>created.id===request.id)))throw Error('Ya existe una solicitud de reposición abierta para este producto.');
+ }
  const newMovements=after.movements.filter(row=>!oldMovements.has(row.id));
  const processedMovements=new Set(before.movements.map(row=>row.id));
  const validAircraft=new Set(Object.keys(afterData?.fleet||{}).map(reg=>key(reg.replace(/_/g,'-'))));
@@ -118,10 +152,11 @@ function protect(beforeData,afterData,account,now=new Date().toISOString()){
    if(movement.aircraft){const normalized=canonicalAircraft(movement.aircraft,afterData);movement.aircraft=normalized;}
    continue;
   }
-  if(movement.type!=='issue'||!itemById.has(movement.itemId)||!id(movement.lotId)||!positive(movement.quantity)||!text(movement.deliveredBy,120)||!text(movement.receivedBy,120))throw Error('La entrega necesita producto, lote, cantidad, quién entrega y quién recibe.');
+  if(movement.type!=='issue'||!itemById.has(movement.itemId)||!id(movement.lotId)||!positive(movement.quantity)||!text(movement.deliveredBy,120)||!text(movement.receivedBy,120)||movement.maintenanceReference!=null&&movement.maintenanceReference!==''&&!text(movement.maintenanceReference,180))throw Error('La entrega necesita producto, lote, cantidad, quién entrega y quién recibe.');
   const item=itemById.get(movement.itemId),missingCode=/^SIN-CODIGO-/i.test(String(item.code||''));if(item.active===false||item.needsReconciliation===true||missingCode)throw Error('Ese producto está desactivado o pendiente de conciliación y no se puede entregar. Registra su conteo actual primero.');
   const lot=after.lots.find(row=>row.id===movement.lotId);
   if(!lot||lot.itemId!==movement.itemId)throw Error('El lote seleccionado no corresponde al producto.');
+  if(['unserviceable','quarantine'].includes(lot.condition))throw Error('El lote está en condición no utilizable y no se puede entregar.');
   const aircraft=canonicalAircraft(movement.aircraft,afterData);if(!aircraft||!validAircraft.has(key(aircraft)))throw Error('Selecciona una aeronave registrada en el Apps HP.');movement.aircraft=aircraft;
   const remaining=available(lot.id,after.lots,after.movements.filter(row=>row.id!==movement.id));
   if(movement.quantity>remaining+1e-9)throw Error('El lote no tiene suficiente existencia. Actualiza el inventario e intenta de nuevo.');
@@ -144,6 +179,7 @@ function protect(beforeData,afterData,account,now=new Date().toISOString()){
  }
  const catalogCodes=new Set();for(const item of after.items){
   if(!text(item.code,100)||!text(item.description,240)||item.unit!=null&&!text(item.unit,40))throw Error('El catálogo tiene un producto incompleto.');
+  if(item.minimumStock!=null&&(!finite(item.minimumStock)||item.minimumStock<0)||item.traceabilityMode!=null&&!['none','batch'].includes(item.traceabilityMode))throw Error('El mínimo o la trazabilidad del producto no son válidos.');
   const normalizedCode=key(item.code);if(!normalizedCode||catalogCodes.has(normalizedCode))throw Error('El catálogo tiene códigos de producto repetidos o no válidos.');catalogCodes.add(normalizedCode);
   const stock=after.lots.filter(lot=>lot.itemId===item.id).reduce((sum,lot)=>sum+available(lot.id,after.lots,after.movements),0);
   if(item.active===false&&stock>1e-9)throw Error('No puedes desactivar un producto que mantiene existencia.');

@@ -18,6 +18,7 @@ function boxFor(path,root){
  if(top==='inventory'){
   if(key==='legacyImport')return ['inventario','migration'];
   if(path.some(part=>/ByUid$/.test(String(part))))return ['inventario','migration'];
+  if(key==='reorderRequests'||key==='reorderEvents')return ['inventario','lots'];
   if(key==='lots'&&path.some(part=>['totalCostCents','unitCostCents','unitPriceCents','batchTotalCents'].includes(String(part))))return ['inventario','costs'];
   if(key==='movements'&&path.some(part=>['costCents','unitCostCentsSnapshot'].includes(String(part))))return ['inventario','costs'];
   if(key==='items')return ['inventario','catalog'];

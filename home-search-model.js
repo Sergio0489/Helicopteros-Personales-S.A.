@@ -1,9 +1,9 @@
 'use strict';
 (function(root){
  const boxes=typeof module!=='undefined'?require('./functions/boxes'):root.HPBoxes;
- const catalog={inicio:['Inicio','⌂','Tu espacio de trabajo'],horario:['Horario del día','◷','Consulta los vuelos y sus aeronaves'],pendientes:['Pendientes','⚑','Revisa los vencimientos y tareas'],aeronaves:['Aeronaves','✈','Consulta la flota y sus bitácoras'],pilotos:['Pilotos','♟','Expedientes, licencias y vigencias'],bitacora:['Registro de bitácora','▤','Registra y consulta los vuelos'],pagos:['Registro de pago','$','Abonos y recibos'],itinerario:['Itinerarios','▦','Calendario y programación de vuelos'],estudiantes:['Estudiantes / Clientes','◎','Expedientes, cursos y estados de cuenta'],escuela:['Escuela','⌂','Información y certificados'],charter:['HP CHÁRTER','✈','Información de la empresa'],estadisticas:['Estadísticas','▥','Reportes y actividad'],saldos:['Alerta de saldos','!','Seguimiento de saldos'],usuarios:['Usuarios','♟','Usuarios, cargos y permisos'],historial:['Historial de Cambios','↺','Consulta quién modificó la información'],interesados:['Interesados y consultas','◎','Contactos y consultas de Charters y Escuela']};
- const orders={Director:['pendientes','horario','estadisticas','usuarios','historial','aeronaves'],Gerente:['pendientes','horario','estadisticas','saldos','itinerario','aeronaves'],Administrativo:['bitacora','pagos','estudiantes','itinerario','horario','pendientes'],Piloto:['horario','itinerario','bitacora','pilotos','aeronaves','pendientes'],Estudiante:['estudiantes','horario','itinerario','pagos','escuela'],Mecánico:['pendientes','aeronaves','horario'],Contabilidad:['pagos','saldos','estudiantes','estadisticas','bitacora']};
- const sidebarOrder=['charter','escuela','horario','itinerario','pendientes','saldos','pilotos','estudiantes','bitacora','pagos','estadisticas','usuarios','interesados','historial','aeronaves'];
+ const catalog={inicio:['Inicio','⌂','Tu espacio de trabajo'],horario:['Horario del día','◷','Consulta los vuelos y sus aeronaves'],pendientes:['Pendientes','⚑','Revisa los vencimientos y tareas'],aeronaves:['Aeronaves','✈','Consulta la flota y sus bitácoras'],pilotos:['Pilotos','♟','Expedientes, licencias y vigencias'],bitacora:['Registro de bitácora','▤','Registra y consulta los vuelos'],pagos:['Registro de pago','$','Abonos y recibos'],itinerario:['Itinerarios','▦','Calendario y programación de vuelos'],estudiantes:['Estudiantes / Clientes','◎','Expedientes, cursos y estados de cuenta'],escuela:['Escuela','⌂','Información y certificados'],charter:['HP CHÁRTER','✈','Información de la empresa'],estadisticas:['Estadísticas','▥','Reportes y actividad'],saldos:['Alerta de saldos','!','Seguimiento de saldos'],inventario:['Inventario','📦','Productos, lotes, alertas y entregas'],usuarios:['Usuarios','♟','Usuarios, cargos y permisos'],historial:['Historial de Cambios','↺','Consulta quién modificó la información'],interesados:['Interesados y consultas','◎','Contactos y consultas de Charters y Escuela']};
+ const orders={Director:['pendientes','horario','estadisticas','usuarios','historial','aeronaves','inventario'],Gerente:['pendientes','horario','estadisticas','saldos','itinerario','aeronaves','inventario'],Administrativo:['bitacora','pagos','estudiantes','itinerario','horario','inventario','pendientes'],Piloto:['horario','itinerario','bitacora','pilotos','aeronaves','pendientes'],Estudiante:['estudiantes','horario','itinerario','pagos','escuela'],Mecánico:['pendientes','aeronaves','horario','inventario'],Contabilidad:['pagos','saldos','estudiantes','estadisticas','bitacora','inventario']};
+ const sidebarOrder=['charter','escuela','horario','itinerario','pendientes','saldos','pilotos','estudiantes','bitacora','pagos','inventario','estadisticas','usuarios','interesados','historial','aeronaves'];
  const norm=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
  const list=v=>Array.isArray(v)?v:[];
  const date=v=>/^\d{4}-\d{2}-\d{2}/.test(v||'')?v.slice(0,10).split('-').reverse().join('/'):String(v||'');
@@ -31,6 +31,19 @@
   if(flightPage)for(const [i,f]of list(data.itinerarios).entries()){
    if(flightPage==='horario'&&!director&&!boxes.aircraftAllowed(policy,f.aeronave))continue;
    const crew=flightPage==='itinerario'||has('horario','crew');add('flight',flightPage,f.id||'index:'+i,f.aeronave||'Vuelo',[date(f.fecha),f.horaInicio||f.hora,f.horaFin,f.origen,f.destino].filter(Boolean).join(' · '),crew?[f.piloto,f.estudiante,f.cliente].join(' '):'',{date:f.fecha,index:i});
+  }
+  const inventory=data.inventory||{},items=list(inventory.items),lots=list(inventory.lots),movements=list(inventory.movements),itemById=new Map(items.map(item=>[item.id,item])),lotById=new Map(lots.map(lot=>[lot.id,lot]));
+  if(has('inventario','catalog'))for(const item of items){
+   add('inventory','inventario','product:'+item.id,item.code||item.description,item.description||'Producto de inventario',[item.unit,item.minimumStock==null?'':`mínimo ${item.minimumStock}`].join(' '),{section:'catalog',itemId:item.id,code:item.code});
+  }
+  if(has('inventario','lots'))for(const lot of lots){
+   const item=itemById.get(lot.itemId),dateValue=date(lot.receivedAt||'');
+   add('inventory','inventario','lot:'+lot.id,`${item?.code||'Producto'} · ${lot.lotNumber||'Lote'}`,[item?.description,dateValue,lot.supplier,lot.manufacturerLot,lot.condition,lot.certificateReference].filter(Boolean).join(' · '),lot.source||'',{section:'lots',lotId:lot.id,itemId:lot.itemId});
+  }
+  if(has('inventario','issues'))for(const movement of movements){
+   if(!['issue','legacy-issue'].includes(movement.type))continue;
+   const item=itemById.get(movement.itemId),lot=lotById.get(movement.lotId),dateValue=date(movement.issuedAt||movement.occurredAt||'');
+   add('inventory','inventario','movement:'+movement.id,`${item?.code||movement.code||'Entrega'} · ${movement.aircraft||movement.rawAircraft||'Sin aeronave'}`,[item?.description,dateValue,movement.maintenanceReference,movement.deliveredBy,movement.receivedBy,has('inventario','lots')?lot?.lotNumber:'',has('inventario','lots')?lot?.supplier:''].filter(Boolean).join(' · '),movement.type,{section:'issues',movementId:movement.id,itemId:movement.itemId,aircraft:movement.aircraft||movement.rawAircraft||'',date:movement.issuedAt||movement.occurredAt||''});
   }
   return output;
  }
