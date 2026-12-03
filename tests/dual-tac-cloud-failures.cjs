@@ -7,10 +7,12 @@ const vm = require('node:vm');
 
 const sourceRoot = process.env.DASHBOARD_SOURCE_ROOT || path.resolve(__dirname, '..');
 const source = fs.readFileSync(path.join(sourceRoot, 'cloud.js'), 'utf8');
+const helperStart = source.indexOf('function restoreCloudUiAfterWrite(){');
+const helperEnd = source.indexOf('function showCloudError(', helperStart);
 const start = source.indexOf('async function cloudRequest(');
 const end = source.indexOf('window.cloudResetInspectionBar=', start);
-assert.ok(start >= 0 && end > start, 'load the real request, legacy and audited writers');
-const writerSource = source.slice(start, end);
+assert.ok(helperStart >= 0 && helperEnd > helperStart && start >= 0 && end > start, 'load the real UI restore helper, request and cloud writers');
+const writerSource = source.slice(helperStart, helperEnd) + '\n' + source.slice(start, end);
 const clone = value => structuredClone(value);
 
 // Entirely fictional snapshots. Panel arithmetic is exercised in dual-tac-persisted-save.cjs.

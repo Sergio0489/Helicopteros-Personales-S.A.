@@ -216,6 +216,8 @@ async function fixture(browser){
 
   {
    const changed='Vibración en el rotor de cola y ruido nuevo en cabina',f=await fixture(browser);await f.open();await f.send();await f.waitForRequests(1);
+   // The parent posts the prepared report before calling the API, but the iframe handles that message asynchronously.
+   await f.frame.waitForFunction(()=>document.querySelector('dialog textarea')?.readOnly===true);
    const accepted=await f.api.call(f.requests[0]);await f.expire(0);
    assert.equal(await f.frame.locator('dialog textarea').evaluate(element=>element.readOnly),true);
    await f.frame.locator('dialog [data-report-modify]').click();
