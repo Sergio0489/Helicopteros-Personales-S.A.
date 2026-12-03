@@ -12,7 +12,7 @@ function policyFor(data,account){
  const rolePolicy=data.school?.accessConfiguration?.roles?.[account.role]||{};
  const policy=normalize(rolePolicy);
  if(!Object.hasOwn(rolePolicy,'inventario')){
-  const visible=['Gerente','Administrativo','Mecánico','Contabilidad'].includes(account.role),editable=['Gerente','Administrativo','Mecánico'].includes(account.role);
+  const visible=!account.prospectAccess&&['Gerente','Administrativo','Mecánico','Contabilidad'].includes(account.role),editable=['Gerente','Administrativo','Mecánico'].includes(account.role);
   const costs=['Gerente','Administrativo','Contabilidad'].includes(account.role),box=(view,edit=false)=>({view,edit});
   const areas={'Catálogo de productos':visible,'Entradas por lote':visible,'Asignaciones a aeronaves':visible,'Informe por aeronave':visible,'Costos y contabilidad':costs,'Importar historial':false};
   policy.inventario=normalize({inventario:{actions:{view:visible,create:editable,edit:editable},areas,boxes:{catalog:box(visible,editable&&account.role!=='Mecánico'),lots:box(visible,editable&&account.role!=='Mecánico'),issues:box(visible,editable),reports:box(visible),costs:box(costs,editable&&account.role!=='Mecánico'),migration:box(false)}}}).inventario;
