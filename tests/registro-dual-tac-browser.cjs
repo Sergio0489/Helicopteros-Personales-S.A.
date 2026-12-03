@@ -33,14 +33,17 @@ function fixture() {
     students:[{id:'student-fictional',name:'Estudiante Ficticio',createdDate:'2026-01-01',stage:'Interesado',funding:'Propio',courses:[],registryFlights:[],extraPayments:[]}],
     registry:{entries:[],clients:[],destinations:[]},paymentReceipts:[]}};
 }
-async function app(t, {width=1440, honorarios=false} = {}) {
+async function app(t, {width=1440, honorarios=false, delaySecondCommitMs=0} = {}) {
   const page = await browser.newPage({viewport:{width,height:1000}}), errors=[];
   page.setDefaultTimeout(7000);
   page.on('pageerror', e => errors.push(e.message));
   page.on('dialog', async d => { errors.push(d.message()); await d.dismiss(); });
   await page.route('**/*', r => r.fulfill({body:''}));
   await page.clock.install({time:new Date('2026-12-02T15:00:00Z')});
-  await page.exposeFunction('validateFictionalCommit', (before, after) => {
+  let commitAttempts=0;
+  await page.exposeFunction('validateFictionalCommit', async (before, after) => {
+    // Exercise the stale-success race using controlled transport latency.
+    if(++commitAttempts===2&&delaySecondCommitMs)await new Promise(resolve=>setTimeout(resolve,delaySecondCommitMs));
     if (honorarios) {
       Honorarios.protect(before, after);
       Honorarios.applyNewEntries(before, after, {role:'Director'});
@@ -81,8 +84,11 @@ async function fillDual(page, readings={left:'501.25',right:'802.50',hobbs:'1002
     await form.locator('[name='+name+']').fill(value);
 }
 async function saveForm(page) {
+  const expected=await page.evaluate(()=>({writes:writes.length+1,entries:previewData.school.registry.entries.length+1}));
   await page.locator('#registro-form [type=submit]').click();
   await page.locator('dialog.registro-confirm [data-confirm]').click();
+  await page.waitForFunction(expected=>writes.length===expected.writes&&previewData.school.registry.entries.length===expected.entries&&document.querySelector('#registro-form')?.getAttribute('aria-busy')!=='true',expected);
+  await page.locator('dialog.registro-confirm').waitFor({state:'detached'});
   await page.locator('[data-registry-success]').filter({hasText:'Registro guardado correctamente'}).waitFor();
 }
 async function showStatement(page) {
@@ -142,13 +148,17 @@ test('Registro UI retries a rejected correction once without duplicating logs, h
 });
 
 test('Registro UI removes two unpaid fictional flights out of order and restores dual bases and linked charges',async t=>{
-  const page=await app(t);const initial=await snap(page);
+  const page=await app(t,{delaySecondCommitMs:40});const initial=await snap(page);
   await fillDual(page);await saveForm(page);
   await fillDual(page,{left:'502.25',right:'804.00',hobbs:'1004.50'},'2.00');await saveForm(page);
   const entries=(await snap(page)).school.registry.entries;
+  assert.equal(entries.length,2,'Both flight commits must finish before capturing the deletion list');
+  assert.equal(await page.evaluate(()=>writes.length),2);
   for(const e of entries){
+    const expectedWrites=await page.evaluate(()=>writes.length+1);
     await page.locator('[data-delete-registry="'+e.id+'"]').click();
     await page.locator('dialog [type=submit]').click();
+    await page.waitForFunction(({id,count})=>writes.length===count&&!previewData.school.registry.entries.some(entry=>entry.id===id),{id:e.id,count:expectedWrites});
     await page.locator('dialog.school-dialog').waitFor({state:'detached'});
   }
   const after=await snap(page),d=after.fleet.HP_880BL;
