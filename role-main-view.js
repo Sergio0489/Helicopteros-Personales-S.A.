@@ -5,7 +5,7 @@
  const safeJSON=v=>JSON.stringify(v).replace(/</g,'\\u003c');
  async function asset(path){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
-  try{const r=await fetch(path+'?native=20261203-inventory-edit-1',{signal:controller.signal});if(!r.ok)throw Error('No se pudo cargar '+path+'.');return await r.text();}
+  try{const versions={'inventory-ui.js':'20261203-inventory-ops-2','functions/boxes.js':'20261203-inventory-ops-1','home-search-model.js':'20261203-inventory-ops-1','home-ui.js':'20261203-inventory-ops-1'};const version=versions[path]||'20261203-inventory-edit-1';const r=await fetch(path+'?native='+version,{signal:controller.signal});if(!r.ok)throw Error('No se pudo cargar '+path+'.');return await r.text();}
   catch(e){if(e.name==='AbortError')throw Error('La carga del diseño tardó demasiado. Intenta actualizar.');throw e;}
   finally{clearTimeout(timer);}
  }
@@ -79,6 +79,7 @@
    if(e.matches('[data-print-report]')&&e.closest('#panel-honorarios'))return ['honorarios','report','print'];
    if(e.matches('[data-aac-download]'))return ['estadisticas','aac','export'];
    if(e.matches('[data-hp-download]'))return ['estadisticas','company','export'];
+   if(e.matches('[data-inventory-export]'))return ['inventario','reports','export'];
    return null;
   }
   window.CLOUD_INITIAL=cfg.data;
@@ -164,7 +165,7 @@
    }catch(error){if(dialog.open)status.textContent=error.message;}
   }
   window.finishRoleView=()=>{
-   if(cfg.page==='inventario')window.InventoryUI?.install({role:cfg.role});
+   if(cfg.pages.some(page=>page.id==='inventario'))window.InventoryUI?.install({role:cfg.role});
    cfg.pages=window.HomeSearchModel.sidebarOrdered(cfg.pages);
    document.getElementById('drawerCloseBtn').onclick=()=>closeDrawer();
    const tabs={horario:dailyScheduleTab,pendientes:resumenTab,pilotos:pilotosTab,itinerario:itinerariosTab,escuela:escuelaTab,charter:empresaTab,estadisticas:statsTab,honorarios:document.getElementById('tab-honorarios')};
@@ -194,7 +195,7 @@
     document.querySelectorAll('.school-course-grid').forEach(e=>{e.hidden=!['courses','account','hours'].some(b=>HPBoxes.permissions(cfg.policy,'estudiantes',b).view);});
     document.querySelectorAll('[data-action]').forEach(e=>{const owner=HPBoxUI.owner(e);if(owner)e.hidden=!HPBoxes.permissions(cfg.policy,...owner).view;});
     document.querySelectorAll('button,input,select,textarea').forEach(e=>{if(!readonlyControl(e)&&!canEditControl(e)){e.disabled=true;e.title='Solo consulta';}});
-    document.querySelectorAll('button').forEach(e=>{const output=outputFor(e);if(output&&!mayOutput(output)){e.disabled=true;e.title='El Director debe autorizar '+(output[2]==='print'?'Imprimir / PDF':'Exportar Excel')+' para este cuadro.';}});
+    document.querySelectorAll('button').forEach(e=>{const output=outputFor(e);if(output&&!mayOutput(output)){e.disabled=true;e.title='El Director debe autorizar '+(output[2]==='print'?'Imprimir / PDF':'Exportar datos')+' para este cuadro.';}});
     document.querySelectorAll('[data-action="view"]').forEach(e=>{const box={students:'directory',clients:'clients',rates:'rates','course-rates':'course-rates',intakes:'intakes'}[e.dataset.view];e.hidden=box?!HPBoxes.permissions(cfg.policy||{},'estudiantes',box).view:false;});
    }
    baseline=clean(previewData);previewData={...structuredClone(baseline),undoFleet:{}};
