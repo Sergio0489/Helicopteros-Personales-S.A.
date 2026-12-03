@@ -6,6 +6,9 @@ Inventario se integra como una página del Apps HP y guarda sus datos dentro del
 
 - El catálogo conserva los productos y referencias del archivo anterior.
 - Los demás cargos no reciben acceso automático a Inventario ni a sus costos. El Director habilita cada página y los costos desde Roles y permisos.
+- La carga inicial de solo catálogo usa `drafts/inventario-aeronaves/catalogo-productos-sin-saldos.json`: contiene únicamente las dos hojas de productos, sin cantidades, saldos, precios, lotes ni movimientos. Las 75 filas de origen se agrupan en 71 productos por código; las descripciones alternativas se conservan para consulta.
+- La página muestra todos los productos autorizados por defecto, permite buscar por código o descripción y ofrece “Ver todos” para limpiar el filtro. Los productos sin conteo se muestran como “Sin conteo”, no como existencias confirmadas.
+- Quienes tienen permiso de edición del catálogo pueden modificar la ficha del artículo. Si ya hay lotes o movimientos, el código y la unidad quedan protegidos; la descripción se puede corregir.
 - Cada ingreso se registra como un lote con fecha, proveedor y referencia. Cada artículo del lote tiene cantidad y precio unitario; sus subtotales forman el total del lote.
 - Cada entrega registra fecha y hora del servidor, aeronave, artículo, cantidad, lote, persona que entrega y persona que recibe. La existencia se descuenta de ese lote.
 - El costo asignado se calcula desde el precio del lote. Los precios históricos se mantienen en USD 0.00.
@@ -16,7 +19,7 @@ Inventario se integra como una página del Apps HP y guarda sus datos dentro del
 
 ## Archivos fuente y privacidad
 
-El libro original y la extracción bajo `drafts/inventario-aeronaves/` son material de migración local. El repositorio y GitHub Pages son públicos, así que esa carpeta está excluida de Git. El importador toma únicamente las dos hojas de inventario del JSON seleccionado; las hojas de aeronaves y mantenimiento no se cargan a Firebase.
+El libro original y la extracción bajo `drafts/inventario-aeronaves/` son material de migración local. El repositorio y GitHub Pages son públicos, así que esa carpeta está excluida de Git. El importador de catálogo toma únicamente las dos hojas de productos del JSON dedicado; no carga cantidades, precios ni movimientos. Las hojas de aeronaves y mantenimiento no se cargan a Firebase. El importador de historial es una ruta distinta y solo está disponible con el inventario vacío.
 
 ## Destino y orden de activación
 
