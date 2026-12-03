@@ -1,6 +1,6 @@
 'use strict';
 const {normalize}=require('./boxes');
-const PAGES={horario:'Horario del día',pendientes:'Pendientes',aeronaves:'Aeronaves',pilotos:'Pilotos',bitacora:'Registro de bitácora',pagos:'Registro de pago',itinerario:'Itinerarios',estudiantes:'Estudiantes / Clientes',escuela:'Escuela',charter:'HP CHÁRTER',estadisticas:'Estadísticas',honorarios:'Honorarios',saldos:'Alerta de saldos'};
+const PAGES={horario:'Horario del día',pendientes:'Pendientes',aeronaves:'Aeronaves',pilotos:'Pilotos',bitacora:'Registro de bitácora',pagos:'Registro de pago',itinerario:'Itinerarios',estudiantes:'Estudiantes / Clientes',escuela:'Escuela',charter:'HP CHÁRTER',estadisticas:'Estadísticas',honorarios:'Honorarios',saldos:'Alerta de saldos',inventario:'Inventario'};
 const ROLES=['Gerente','Administrativo','Piloto','Estudiante','Mecánico','Contabilidad'];
 const arr=v=>Array.isArray(v)?v:[];
 const fields=(o,names)=>Object.fromEntries(names.split(' ').filter(k=>o?.[k]!=null&&typeof o[k]!=='object').map(k=>[k,o[k]]));
@@ -9,8 +9,14 @@ const entry='date aircraft book pilot copilot personName origin hours100 equipme
 const flight='fecha aeronave piloto estudiante cliente destino origen hora horaInicio horaFin tipo observaciones';
 function policyFor(data,account){
  if(!account?.assignedAt||!ROLES.includes(account.role))return {};
- const policy=normalize(data.school?.accessConfiguration?.roles?.[account.role]||{});
  const rolePolicy=data.school?.accessConfiguration?.roles?.[account.role]||{};
+ const policy=normalize(rolePolicy);
+ if(!Object.hasOwn(rolePolicy,'inventario')){
+  const visible=['Gerente','Administrativo','Mecánico','Contabilidad'].includes(account.role),editable=['Gerente','Administrativo','Mecánico'].includes(account.role);
+  const costs=['Gerente','Administrativo','Contabilidad'].includes(account.role),box=(view,edit=false)=>({view,edit});
+  const areas={'Catálogo de productos':visible,'Entradas por lote':visible,'Asignaciones a aeronaves':visible,'Informe por aeronave':visible,'Costos y contabilidad':costs,'Importar historial':false};
+  policy.inventario=normalize({inventario:{actions:{view:visible,create:editable,edit:editable},areas,boxes:{catalog:box(visible,editable&&account.role!=='Mecánico'),lots:box(visible,editable&&account.role!=='Mecánico'),issues:box(visible,editable),reports:box(visible),costs:box(costs,editable&&account.role!=='Mecánico'),migration:box(false)}}}).inventario;
+ }
  if(!rolePolicy.honorarios&&['Director','Gerente','Piloto','Contabilidad'].includes(account.role)){const page=policy.honorarios;page.actions.view=true;page.areas['Honorarios de pilotos']=true;page.boxes.report={view:true,edit:false};}
  if(account.role==='Mecánico'){
   const page=policy.aeronaves;page.actions.view=true;page.actions.edit=true;
@@ -82,6 +88,15 @@ function projectPage(data,account,policy,page){
  }
  if(page==='charter'){add('Información de la empresa',[]);add('Documentos y vencimientos',[]);add('Servicios',[]);}
  if(page==='estadisticas'){add('Estadísticas generales',entryRows);add('Estadísticas para AAC',entryRows);add('Estadísticas Helicópteros Personales',entryRows);}
+ if(page==='inventario'){
+  const inventory=data.inventory||{},items=arr(inventory.items),lots=arr(inventory.lots),movements=arr(inventory.movements);
+  const canSeeCosts=policy.inventario?.boxes?.costs?.view===true,lotFields='id itemId source batchId lotNumber receivedAt supplier quantity receivedByName'+(canSeeCosts?' batchTotalCents unitPriceCents totalCostCents unitCostCents':''),movementFields='id type itemId lotId code description quantity aircraft rawAircraft occurredAt issuedAt deliveredBy receivedBy recordedAt recordedByName sourceSheet sourceRow'+(canSeeCosts?' costCents unitCostCentsSnapshot':'');
+  add('Catálogo de productos',items.map(item=>fields(item,'id code description unit active needsReconciliation reportedLegacyBalance stockCountedAt')));
+  add('Entradas por lote',lots.map(lot=>fields(lot,lotFields)));
+  add('Asignaciones a aeronaves',movements.map(row=>fields(row,movementFields)));
+  add('Informe por aeronave',movements.map(row=>fields(row,movementFields)));
+  add('Costos y contabilidad',lots.map(lot=>fields(lot,'id itemId source batchId batchTotalCents receivedAt supplier quantity unitPriceCents totalCostCents unitCostCents')));
+ }
  // Derived alerts and balances must use the application's exact calculation engine.
  // Never expose all source records as a shortcut for these summaries.
  if(page==='pendientes'||page==='saldos')return {title:PAGES[page],sections:[],notice:'Esta consulta requiere completar la integración de los cálculos de alertas y saldos. No se muestran resultados incompletos.'};

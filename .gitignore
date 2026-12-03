@@ -1,1 +1,3 @@
 node_modules/
+# Local source workbook and extracted aircraft records; the repository and Pages site are public.
+drafts/inventario-aeronaves/

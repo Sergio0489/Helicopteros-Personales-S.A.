@@ -1,0 +1,153 @@
+'use strict';
+
+const list=value=>Array.isArray(value)?value:[];
+const copy=value=>JSON.parse(JSON.stringify(value));
+const empty=()=>({version:1,items:[],lots:[],movements:[],countSessions:[]});
+const finite=value=>typeof value==='number'&&Number.isFinite(value);
+const positive=value=>finite(value)&&value>0;
+const text=(value,max=240)=>typeof value==='string'&&value.trim().length>0&&value.trim().length<=max;
+const day=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&!Number.isNaN(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;
+const id=value=>typeof value==='string'&&value.length>0&&value.length<=180;
+const key=value=>String(value||'').replace(/[^a-z0-9]/gi,'').toUpperCase();
+const recordName=account=>String(account?.profile?.name||account?.name||'').trim().slice(0,120);
+function normalizeInventory(value){
+ if(value==null)return empty();
+ if(!value||typeof value!=='object'||Array.isArray(value)||value.version!==1||!Array.isArray(value.items)||!Array.isArray(value.lots)||!Array.isArray(value.movements))throw Error('La estructura del inventario no es válida.');
+ if(value.countSessions==null)value.countSessions=[];
+ if(!Array.isArray(value.countSessions))throw Error('El historial de conteos no es válido.');
+ if(value.items.length>3000||value.lots.length>20000||value.movements.length>50000)throw Error('El inventario supera el límite de registros.');
+ if(value.countSessions.length>20000)throw Error('El historial de conteos supera el límite de registros.');
+ return value;
+}
+function assertUniqueIds(rows,label){const ids=new Set();for(const row of rows){if(!row||typeof row!=='object'||!id(row.id)||ids.has(row.id))throw Error('Hay identificadores repetidos o no válidos en '+label+'.');ids.add(row.id);}return ids;}
+function available(lotId,lots,movements){const lot=list(lots).find(row=>row.id===lotId);if(!lot)return 0;return Number(lot.quantity)-list(movements).filter(row=>row.lotId===lotId&&(row.type==='issue'||row.type==='count-adjustment'&&row.adjustmentDirection==='decrease')).reduce((sum,row)=>sum+Number(row.quantity||0),0);}
+function itemStock(itemId,inventory){return list(inventory?.lots).filter(lot=>lot.itemId===itemId).reduce((sum,lot)=>sum+available(lot.id,inventory.lots,inventory.movements),0);}
+function canonicalAircraft(value,data){
+ const aircraft=Object.keys(data?.fleet||{}).map(reg=>({key:reg,label:reg.replace(/_/g,'-')}));
+ const exact=aircraft.find(row=>key(row.label)===key(value));if(exact)return exact.label;
+ const stripped=key(value).replace(/BL$/,'');const alias=aircraft.find(row=>key(row.label)===stripped);return alias?.label||null;
+}
+function protect(beforeData,afterData,account,now=new Date().toISOString()){
+ const before=normalizeInventory(beforeData?.inventory),after=normalizeInventory(afterData?.inventory);
+ const oldItems=assertUniqueIds(before.items,'productos'),oldLots=assertUniqueIds(before.lots,'lotes'),oldMovements=assertUniqueIds(before.movements,'movimientos'),oldCountSessions=assertUniqueIds(before.countSessions,'conteos');
+ assertUniqueIds(after.items,'productos');assertUniqueIds(after.lots,'lotes');assertUniqueIds(after.movements,'movimientos');assertUniqueIds(after.countSessions,'conteos');
+ const director=account?.role==='Director',name=recordName(account);
+ const oldItemIds=new Set(before.items.map(row=>row.id)),oldLotById=new Map(before.lots.map(row=>[row.id,row])),oldMovementById=new Map(before.movements.map(row=>[row.id,row]));
+ if(before.items.some(row=>!after.items.some(next=>next.id===row.id)))throw Error('No se pueden eliminar productos del historial de inventario.');
+ if(before.lots.some(row=>!after.lots.some(next=>next.id===row.id)))throw Error('No se pueden eliminar lotes registrados.');
+ if(before.movements.some(row=>!after.movements.some(next=>next.id===row.id)))throw Error('No se pueden eliminar movimientos de inventario.');
+ const existingReferences=new Set([...before.lots.map(row=>row.itemId),...before.movements.map(row=>row.itemId)].filter(Boolean));
+ for(const old of before.items){const next=after.items.find(row=>row.id===old.id);if(next.code!==old.code&&existingReferences.has(old.id))throw Error('El código de un producto con movimientos no se puede cambiar.');if(!director&&['legacy','sourceSheet','sourceRow','sourceSheets','sourceRows','sourceDescriptions','legacySources','needsReconciliation','reportedLegacyBalance','stockCountedAt','stockCountedByName','stockCountedByUid'].some(field=>JSON.stringify(old[field])!==JSON.stringify(next[field])))throw Error('Los datos de conciliación del archivo histórico no se pueden modificar.');}
+ for(const old of before.lots){const next=after.lots.find(row=>row.id===old.id);if(JSON.stringify(old)!==JSON.stringify(next))throw Error('Los datos de un lote guardado son inmutables. Registra un lote nuevo para corregir la información.');}
+ for(const old of before.movements){const next=after.movements.find(row=>row.id===old.id);if(JSON.stringify(old)!==JSON.stringify(next))throw Error('Los movimientos guardados son inmutables.');}
+ for(const old of before.countSessions){const next=after.countSessions.find(row=>row.id===old.id);if(JSON.stringify(old)!==JSON.stringify(next))throw Error('Los conteos físicos guardados son inmutables.');}
+ const importing=!!after.legacyImport&&!before.legacyImport;
+ if(before.legacyImport&&JSON.stringify(before.legacyImport)!==JSON.stringify(after.legacyImport))throw Error('El registro de importación histórica es inmutable.');
+ if(importing){
+  if(!director)throw Error('Solo el Director puede cargar el inventario histórico.');
+  if(before.items.length||before.lots.length||before.movements.length||before.countSessions.length)throw Error('El inventario histórico solo se puede importar una vez y antes de registrar movimientos nuevos.');
+  if(!id(after.legacyImport.id)||!text(after.legacyImport.source,180)||after.legacyImport.legacyCostTreatment!=='USD-0.00-by-user-instruction')throw Error('El registro de importación no es válido.');
+  const sourceSnapshotDate=day(after.legacyImport.sourceSnapshotDate)?after.legacyImport.sourceSnapshotDate:null;
+  after.legacyImport={id:after.legacyImport.id,source:after.legacyImport.source,sourceSnapshotDate,legacyCostTreatment:'USD-0.00-by-user-instruction',importedAt:now,importedByUid:account?.uid||'',importedByName:name};
+ }
+ const newItems=after.items.filter(row=>!oldItemIds.has(row.id));
+ const codes=new Set(before.items.map(row=>key(row.code)));
+ for(const item of newItems){
+  if(!text(item.code,100)||!text(item.description,240))throw Error('Cada producto necesita código y descripción.');
+  if(codes.has(key(item.code))&&!(importing&&item.needsReconciliation===true))throw Error('Ya existe un producto con ese código.');if(!item.needsReconciliation)codes.add(key(item.code));
+  if(item.needsReconciliation===true&&!director)throw Error('Solo el Director puede importar productos pendientes de conciliación.');
+  item.createdAt=now;item.createdByUid=account?.uid||'';item.createdByName=name;
+ }
+ const itemById=new Map(after.items.map(row=>[row.id,row]));
+ const newCountSessions=after.countSessions.filter(row=>!oldCountSessions.has(row.id)),countSessionById=new Map();
+ if(newCountSessions.length>1)throw Error('Guarda un solo conteo físico por operación.');
+ for(const session of newCountSessions){
+  if(!director)throw Error('Solo el Director puede registrar un conteo físico.');
+  if(!Array.isArray(session.entries)||!session.entries.length||session.entries.length>after.items.length)throw Error('El conteo físico no contiene una lista válida de productos.');
+  const seen=new Set();
+  for(const entry of session.entries){
+   const item=itemById.get(entry.itemId);
+   if(!item||seen.has(entry.itemId)||!finite(entry.previousQuantity)||entry.previousQuantity<0||!finite(entry.countedQuantity)||entry.countedQuantity<0||!finite(entry.delta)||Math.abs(entry.delta-(entry.countedQuantity-entry.previousQuantity))>1e-9||Math.abs(entry.previousQuantity-itemStock(entry.itemId,before))>1e-9)throw Error('Las cantidades del conteo no coinciden con las existencias guardadas. Actualiza la página e inténtalo de nuevo.');
+   seen.add(entry.itemId);entry.code=item.code;item.stockCountedAt=now;item.stockCountedByUid=account?.uid||'';item.stockCountedByName=name;if(!/^SIN-CODIGO-/i.test(String(item.code||'')))item.needsReconciliation=false;
+  }
+  const activeItems=after.items.filter(item=>item.active!==false);
+  if(seen.size!==activeItems.length||activeItems.some(item=>!seen.has(item.id)))throw Error('El conteo debe incluir todos los productos activos.');
+  session.countedAt=now;session.countedByUid=account?.uid||'';session.countedByName=name;
+  countSessionById.set(session.id,session);
+ }
+ const newLots=after.lots.filter(row=>!oldLots.has(row.id));
+ const receiptBatches=new Map();
+ for(const lot of newLots){
+  const source=lot.source||'receipt';
+  if(source==='physical-count'){
+   const session=countSessionById.get(lot.countSessionId),entry=session?.entries.find(row=>row.itemId===lot.itemId);
+   if(!director||!entry||entry.delta<=0||!positive(lot.quantity)||Math.abs(lot.quantity-entry.delta)>1e-9||!itemById.has(lot.itemId))throw Error('El saldo del conteo físico no es válido.');
+   lot.source=source;lot.lotNumber=String(lot.lotNumber||('CONTEO-'+session.id.slice(0,12))).slice(0,80);lot.receivedAt=now.slice(0,10);lot.supplier=null;lot.totalCostCents=0;lot.unitPriceCents=0;lot.unitCostCents=0;lot.receivedByUid=account?.uid||'';lot.receivedByName=name;lot.createdAt=now;lot.createdByUid=account?.uid||'';lot.createdByName=name;
+   continue;
+  }
+  if(source==='legacy-opening'){
+   if(!director||!importing||!positive(lot.quantity)||!itemById.has(lot.itemId))throw Error('El saldo histórico importado no es válido.');
+   lot.source=source;lot.lotNumber=String(lot.lotNumber||('SALDO-'+lot.id.slice(-40))).slice(0,80);lot.receivedAt=null;lot.supplier=null;lot.totalCostCents=0;lot.unitPriceCents=0;lot.unitCostCents=0;lot.receivedByUid=account?.uid||'';lot.receivedByName=name;lot.createdAt=now;lot.createdByUid=account?.uid||'';lot.createdByName=name;
+   continue;
+  }
+  const expectedLineTotal=Number.isFinite(lot.quantity)&&Number.isSafeInteger(lot.unitPriceCents)?Math.round(lot.quantity*lot.unitPriceCents):NaN;
+  if(source!=='receipt'||!itemById.has(lot.itemId)||!day(lot.receivedAt)||!text(lot.supplier,180)||!positive(lot.quantity)||!Number.isSafeInteger(lot.unitPriceCents)||lot.unitPriceCents<0||!Number.isSafeInteger(expectedLineTotal)||!Number.isSafeInteger(lot.totalCostCents)||lot.totalCostCents!==expectedLineTotal||!id(lot.batchId)||!Number.isSafeInteger(lot.batchTotalCents)||lot.batchTotalCents<0||before.lots.some(row=>row.batchId===lot.batchId)||lot.lotNumber!=null&&lot.lotNumber!==''&&!text(lot.lotNumber,80))throw Error('Cada artículo del lote necesita cantidad, precio unitario y un subtotal válido.');
+  lot.source='receipt';lot.lotNumber=String(lot.lotNumber||('LOTE-'+lot.batchId.slice(0,8).toUpperCase())).slice(0,80);lot.totalCostCents=expectedLineTotal;lot.unitCostCents=lot.totalCostCents/lot.quantity;lot.receivedByUid=account?.uid||'';lot.receivedByName=name;lot.createdAt=now;lot.createdByUid=account?.uid||'';lot.createdByName=name;
+  const batch=receiptBatches.get(lot.batchId)||{batchTotalCents:lot.batchTotalCents,receivedAt:lot.receivedAt,supplier:lot.supplier,lotNumber:lot.lotNumber,lineTotalCents:0};
+  if(batch.batchTotalCents!==lot.batchTotalCents||batch.receivedAt!==lot.receivedAt||batch.supplier!==lot.supplier||batch.lotNumber!==lot.lotNumber)throw Error('Los artículos del lote deben compartir fecha, proveedor, referencia y total.');
+  batch.lineTotalCents+=lot.totalCostCents;receiptBatches.set(lot.batchId,batch);
+ }
+ for(const batch of receiptBatches.values())if(!Number.isSafeInteger(batch.lineTotalCents)||batch.lineTotalCents!==batch.batchTotalCents)throw Error('El total del lote no coincide con la suma de sus artículos.');
+ const newMovements=after.movements.filter(row=>!oldMovements.has(row.id));
+ const processedMovements=new Set(before.movements.map(row=>row.id));
+ const validAircraft=new Set(Object.keys(afterData?.fleet||{}).map(reg=>key(reg.replace(/_/g,'-'))));
+ for(const movement of newMovements){
+  if(movement.type==='count-adjustment'){
+   const session=countSessionById.get(movement.countSessionId),entry=session?.entries.find(row=>row.itemId===movement.itemId),lot=after.lots.find(row=>row.id===movement.lotId);
+   if(!director||!session||!entry||entry.delta>=0||movement.adjustmentDirection!=='decrease'||!positive(movement.quantity)||!itemById.has(movement.itemId)||!lot||lot.itemId!==movement.itemId||!oldLots.has(lot.id))throw Error('El ajuste del conteo físico no es válido.');
+   movement.legacy=false;movement.recordedAt=now;movement.recordedByUid=account?.uid||'';movement.recordedByName=name;movement.unitCostCentsSnapshot=Number.isFinite(lot.unitCostCents)?lot.unitCostCents:null;
+   if(Number.isFinite(lot.unitCostCents)){
+    const earlier=after.movements.filter(row=>processedMovements.has(row.id)&&(row.type==='issue'||row.type==='count-adjustment'&&row.adjustmentDirection==='decrease')&&row.lotId===lot.id),used=earlier.reduce((sum,row)=>sum+Number(row.quantity||0),0),spent=earlier.reduce((sum,row)=>sum+(Number.isFinite(row.costCents)?row.costCents:0),0),remainingCents=Math.max(0,Number(lot.totalCostCents)-spent),consumed=used+movement.quantity;
+    movement.costCents=consumed>=Number(lot.quantity)-1e-9?remainingCents:Math.min(remainingCents,Math.round(movement.quantity*lot.unitCostCents));
+   }else movement.costCents=null;
+   movement.currency='USD';movement.adjustmentReason='physical-count';processedMovements.add(movement.id);continue;
+  }
+  if(movement.type==='legacy-issue'||movement.type==='legacy-receipt'||movement.type==='legacy-adjustment'){
+   if(!director||!importing||(!itemById.has(movement.itemId)&&movement.itemId!=null)||!positive(movement.quantity)||(movement.occurredAt!=null&&movement.occurredAt!==''&&!day(movement.occurredAt))||typeof movement.aircraft!=='string'&&movement.aircraft!==null||movement.type==='legacy-adjustment'&&movement.aircraft!==null)throw Error('El movimiento histórico importado no es válido.');
+   movement.legacy=true;movement.lotId=null;movement.unitCostCents=0;movement.costCents=0;movement.currency='USD';movement.recordedAt=now;movement.recordedByUid=account?.uid||'';movement.recordedByName=name;
+   if(movement.aircraft){const normalized=canonicalAircraft(movement.aircraft,afterData);movement.aircraft=normalized;}
+   continue;
+  }
+  if(movement.type!=='issue'||!itemById.has(movement.itemId)||!id(movement.lotId)||!positive(movement.quantity)||!text(movement.deliveredBy,120)||!text(movement.receivedBy,120))throw Error('La entrega necesita producto, lote, cantidad, quién entrega y quién recibe.');
+  const item=itemById.get(movement.itemId),missingCode=/^SIN-CODIGO-/i.test(String(item.code||''));if(item.active===false||item.needsReconciliation===true||missingCode)throw Error('Ese producto está desactivado o pendiente de conciliación y no se puede entregar. Registra su conteo actual primero.');
+  const lot=after.lots.find(row=>row.id===movement.lotId);
+  if(!lot||lot.itemId!==movement.itemId)throw Error('El lote seleccionado no corresponde al producto.');
+  const aircraft=canonicalAircraft(movement.aircraft,afterData);if(!aircraft||!validAircraft.has(key(aircraft)))throw Error('Selecciona una aeronave registrada en el Apps HP.');movement.aircraft=aircraft;
+  const remaining=available(lot.id,after.lots,after.movements.filter(row=>row.id!==movement.id));
+  if(movement.quantity>remaining+1e-9)throw Error('El lote no tiene suficiente existencia. Actualiza el inventario e intenta de nuevo.');
+  movement.issuedAt=now;movement.recordedByUid=account?.uid||'';movement.recordedByName=name;movement.unitCostCentsSnapshot=Number.isFinite(lot.unitCostCents)?lot.unitCostCents:null;
+  if(Number.isFinite(lot.unitCostCents)){
+   const earlier=after.movements.filter(row=>processedMovements.has(row.id)&&(row.type==='issue'||row.type==='count-adjustment'&&row.adjustmentDirection==='decrease')&&row.lotId===lot.id),used=earlier.reduce((sum,row)=>sum+Number(row.quantity||0),0),spent=earlier.reduce((sum,row)=>sum+(Number.isFinite(row.costCents)?row.costCents:0),0),remainingCents=Math.max(0,Number(lot.totalCostCents)-spent),consumed=used+movement.quantity;
+   movement.costCents=consumed>=Number(lot.quantity)-1e-9?remainingCents:Math.min(remainingCents,Math.round(movement.quantity*lot.unitCostCents));
+  }else movement.costCents=null;
+  movement.currency='USD';delete movement.occurredAt;
+  processedMovements.add(movement.id);
+ }
+ for(const session of newCountSessions)for(const entry of session.entries){
+  const added=newLots.filter(lot=>lot.source==='physical-count'&&lot.countSessionId===session.id&&lot.itemId===entry.itemId).reduce((sum,lot)=>sum+Number(lot.quantity||0),0),removed=newMovements.filter(move=>move.type==='count-adjustment'&&move.countSessionId===session.id&&move.itemId===entry.itemId).reduce((sum,move)=>sum+Number(move.quantity||0),0);
+  if(Math.abs(added-Math.max(0,entry.delta))>1e-9||Math.abs(removed-Math.max(0,-entry.delta))>1e-9)throw Error('Los movimientos de ajuste no coinciden con el conteo guardado.');
+ }
+ for(const lot of after.lots){
+  if(!itemById.has(lot.itemId))throw Error('Hay un lote vinculado a un producto inexistente.');
+  if(!positive(lot.quantity))throw Error('La cantidad de un lote debe ser mayor que cero.');
+  const remaining=available(lot.id,after.lots,after.movements);if(remaining< -1e-9)throw Error('El inventario no puede quedar en negativo.');
+ }
+ for(const item of after.items){
+  if(!text(item.code,100)||!text(item.description,240))throw Error('El catálogo tiene un producto incompleto.');
+  const stock=after.lots.filter(lot=>lot.itemId===item.id).reduce((sum,lot)=>sum+available(lot.id,after.lots,after.movements),0);
+  if(item.active===false&&stock>1e-9)throw Error('No puedes desactivar un producto que mantiene existencia.');
+ }
+ return afterData;
+}
+
+module.exports={empty,normalizeInventory,canonicalAircraft,available,protect};

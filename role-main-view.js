@@ -5,12 +5,12 @@
  const safeJSON=v=>JSON.stringify(v).replace(/</g,'\\u003c');
  async function asset(path){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
-  try{const r=await fetch(path+'?native=20261202-registro-dual-compat-1',{signal:controller.signal});if(!r.ok)throw Error('No se pudo cargar '+path+'.');return await r.text();}
+  try{const r=await fetch(path+'?native=20261202-inventory-batch-4',{signal:controller.signal});if(!r.ok)throw Error('No se pudo cargar '+path+'.');return await r.text();}
   catch(e){if(e.name==='AbortError')throw Error('La carga del diseño tardó demasiado. Intenta actualizar.');throw e;}
   finally{clearTimeout(timer);}
  }
  async function assets(page){
-  if(!bundle)bundle=Promise.all(['index.html','dashboard.js','students.js','registro.js','honorarios-ui.js','students.css','functions/boxes.js','functions/inspection-history.js','box-ui.js','functions/monthly-winners.js','monthly-winners-ui.js','pilots-ui.js','functions/school-certificates.js','school-info.js','functions/school-information.js','draft-recovery.js','home-search-model.js','home-ui.js','functions/company.js','company-ui.js','functions/itinerary-engine.js','itinerary-ui.js','itinerary.css','itinerary-mobile-fixes.css'].map(asset)).catch(e=>{bundle=null;throw e;});
+  if(!bundle)bundle=Promise.all(['index.html','dashboard.js','students.js','registro.js','honorarios-ui.js','students.css','functions/boxes.js','functions/inspection-history.js','box-ui.js','functions/monthly-winners.js','monthly-winners-ui.js','pilots-ui.js','functions/school-certificates.js','school-info.js','functions/school-information.js','draft-recovery.js','home-search-model.js','home-ui.js','functions/company.js','company-ui.js','functions/itinerary-engine.js','itinerary-ui.js','itinerary.css','itinerary-mobile-fixes.css','inventory-ui.js'].map(asset)).catch(e=>{bundle=null;throw e;});
   if(page==='estadisticas'&&!chartBundle)chartBundle=asset('vendor/chart-4.4.0.umd.js').catch(e=>{chartBundle=null;throw e;});
   return [...await bundle,page==='estadisticas'?await chartBundle:''];
  }
@@ -31,7 +31,7 @@
    if(!cfg.policy||!cfg.editable)throw Error('No tienes permiso de edición en esta página.');
    if(writeBusy||writeUncertain)throw Error('Actualiza la página antes de continuar.');writeBusy=true;
    const after=clean(value),requestId=crypto.randomUUID();
-   try{const result=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>{pending.delete(requestId);writeUncertain=true;reject(Error('No se pudo confirmar el guardado. Actualiza antes de continuar.'));},25000);pending.set(requestId,{resolve,reject,timer});parent.postMessage({channel:cfg.channel,action:'box-save',requestId,page:cfg.page,operation:cfg.operation,before:baseline,after},'*');});cfg.operation=result.operation;baseline=structuredClone(after);return true;}finally{writeBusy=false;}
+   try{const result=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>{pending.delete(requestId);writeUncertain=true;reject(Error('No se pudo confirmar el guardado. Actualiza antes de continuar.'));},25000);pending.set(requestId,{resolve,reject,timer});parent.postMessage({channel:cfg.channel,action:'box-save',requestId,page:cfg.page,operation:cfg.operation,before:baseline,after},'*');});if(cfg.page==='inventario'&&result.inventory)after.inventory=structuredClone(result.inventory);cfg.operation=result.operation;baseline=structuredClone(after);return true;}finally{writeBusy=false;}
   };
   window.addEventListener('message',e=>{if(e.source!==parent||e.data?.channel!==cfg.channel||e.data.action!=='box-save-result')return;const request=pending.get(e.data.requestId);if(!request)return;clearTimeout(request.timer);pending.delete(e.data.requestId);if(e.data.error)request.reject(Error(e.data.error));else request.resolve(e.data.result);});
   const itineraryPending=new Map();
@@ -89,6 +89,7 @@
   document.getElementById('readonly-refresh').onclick=()=>send('refresh');document.getElementById('readonly-logout').onclick=()=>{if(!window.hasDraftChanges?.()||confirm('Hay cambios pendientes. Cerrar sesión eliminará los borradores de este usuario en este dispositivo. ¿Continuar?'))send('logout');};
   const safeAction=new Set(['select','statement','view','no-show-accept','no-show-remove']);
   function readonlyControl(e){
+   if(e.matches('[data-inventory-filter],[data-inventory-tab]'))return true;
    if(e.matches('[data-pilot-aircraft-report]')||e.closest('[data-itinerary-control]'))return true;
    if(e.matches('[data-honorarios-date]'))return true;
    if(e.matches('[data-pilot]')&&e.closest('#panel-honorarios'))return HPBoxes.permissions(cfg.policy,'honorarios','report').view;
@@ -125,7 +126,7 @@
    return false;
   }
   document.addEventListener('click',e=>{const control=e.target.closest('button,a,input,select,textarea,[onclick],[data-action]');if(control?.matches('[data-balance-person]'))statementScope=['saldos',control.dataset.balancePerson.startsWith('client:')?'clients':'students','print'];if(control&&outputFor(control)){outputContext=outputFor(control);if(!mayOutput(outputContext)){outputContext=null;e.preventDefault();e.stopImmediatePropagation();}return;}if(control&&canEditControl(control)){dialogPermission=window.HPBoxUI?.owner(control)||dialogPermission;return;}if(control&&readonlyControl(control)&&control.matches('input'))dialogPermission='filter';if(control&&!readonlyControl(control)){e.preventDefault();e.stopImmediatePropagation();}},true);
-  document.addEventListener('submit',e=>{if(!canEditControl(e.target)&&!e.target.matches('[data-aac-filters],[data-hp-filters]')){e.preventDefault();e.stopImmediatePropagation();}},true);
+  document.addEventListener('submit',e=>{if(!canEditControl(e.target)&&!e.target.matches('[data-aac-filters],[data-hp-filters],[data-inventory-filter-form]')){e.preventDefault();e.stopImmediatePropagation();}},true);
   async function openAircraftReport(aircraft){
    const dialog=document.createElement('dialog'),controller=new AbortController();
    dialog.className='user-profile-dialog';dialog.dataset.itineraryControl='true';dialog.dataset.aircraftReportDialog='true';
@@ -162,17 +163,18 @@
    }catch(error){if(dialog.open)status.textContent=error.message;}
   }
   window.finishRoleView=()=>{
+   window.InventoryUI?.install({role:cfg.role});
    cfg.pages=window.HomeSearchModel.sidebarOrdered(cfg.pages);
    document.getElementById('drawerCloseBtn').onclick=()=>closeDrawer();
    const tabs={horario:dailyScheduleTab,pendientes:resumenTab,pilotos:pilotosTab,itinerario:itinerariosTab,escuela:escuelaTab,charter:empresaTab,estadisticas:statsTab,honorarios:document.getElementById('tab-honorarios')};
-   const panels={horario:'panel-horario-dia',pendientes:'panel-resumen',pilotos:'panel-pilotos',itinerario:'panel-itinerarios',escuela:'panel-escuela',charter:'panel-empresa',estadisticas:'panel-estadisticas',honorarios:'panel-honorarios',estudiantes:'panel-estudiantes',bitacora:'panel-registro',pagos:'panel-registro-pago',saldos:'panel-alerta-saldos'};
+   const panels={horario:'panel-horario-dia',pendientes:'panel-resumen',pilotos:'panel-pilotos',itinerario:'panel-itinerarios',escuela:'panel-escuela',charter:'panel-empresa',estadisticas:'panel-estadisticas',honorarios:'panel-honorarios',estudiantes:'panel-estudiantes',bitacora:'panel-registro',pagos:'panel-registro-pago',saldos:'panel-alerta-saldos',inventario:'panel-inventario'};
    if(tabs[cfg.page])tabs[cfg.page].click();
    document.querySelectorAll('.aircraft-panel').forEach(p=>p.classList.toggle('active',p.id===(panels[cfg.page]||'panel-0')));
    const sidebar=document.getElementById('sidebar-tabs'),aircraftGroup=document.getElementById('sidebar-aircraft-group');
    sidebar.replaceChildren();
    for(const p of cfg.pages){
     if(p.id==='aeronaves'&&cfg.page==='aeronaves'){sidebar.appendChild(aircraftGroup);aircraftGroup.open=true;continue;}
-    const b=document.createElement('div');b.className='aircraft-tab'+(p.id===cfg.page?' active':'');b.innerHTML='<div class="tab-reg"></div>';b.firstChild.textContent=({horario:'🕒 ',pendientes:'⚠️ ',aeronaves:'✈️ ',pilotos:'👨‍✈️ ',itinerario:'🗓️ ',estudiantes:'🎓 ',escuela:'🎓 ',charter:'🚁 ',estadisticas:'📊 ',honorarios:'💵 ',saldos:'🚨 ',bitacora:'📋 ',pagos:'💳 '}[p.id]||'')+p.name.toLocaleUpperCase('es');b.tabIndex=0;b.setAttribute('role','button');b.onclick=()=>send('page',p.id);b.onkeydown=e=>{if(e.key==='Enter')b.click();};sidebar.appendChild(b);
+    const b=document.createElement('div');b.className='aircraft-tab'+(p.id===cfg.page?' active':'');b.innerHTML='<div class="tab-reg"></div>';b.firstChild.textContent=({horario:'🕒 ',pendientes:'⚠️ ',aeronaves:'✈️ ',pilotos:'👨‍✈️ ',itinerario:'🗓️ ',estudiantes:'🎓 ',escuela:'🎓 ',charter:'🚁 ',estadisticas:'📊 ',honorarios:'💵 ',saldos:'🚨 ',bitacora:'📋 ',pagos:'💳 ',inventario:'📦 '}[p.id]||'')+p.name.toLocaleUpperCase('es');b.tabIndex=0;b.setAttribute('role','button');b.onclick=()=>send('page',p.id);b.onkeydown=e=>{if(e.key==='Enter')b.click();};sidebar.appendChild(b);
    }
    document.querySelector('.summary-bar').hidden=cfg.page!=='aeronaves'||!has('Información y estatus');
    if(cfg.notice){const p=document.getElementById(panels[cfg.page]);p.replaceChildren();const c=document.createElement('div');c.className='card';c.textContent=cfg.notice;p.appendChild(c);}
@@ -218,7 +220,7 @@
  }
  async function mount(container,result,page,onAction){
   if(!result.native)throw Error('Para usar el diseño principal falta publicar la función actualizada en Firebase.');
-  const [html,dashboard,students,registro,honorariosUI,schoolCSS,boxesScript,inspectionHistory,boxUIScript,winnersMath,winnersUI,pilotsUI,schoolCertificates,schoolInformation,schoolContentModel,draftScript,homeModel,homeUI,companyModel,companyUI,itineraryEngine,itineraryUI,itineraryCSS,itineraryMobileCSS,chart]=await assets(page);
+  const [html,dashboard,students,registro,honorariosUI,schoolCSS,boxesScript,inspectionHistory,boxUIScript,winnersMath,winnersUI,pilotsUI,schoolCertificates,schoolInformation,schoolContentModel,draftScript,homeModel,homeUI,companyModel,companyUI,itineraryEngine,itineraryUI,itineraryCSS,itineraryMobileCSS,inventoryUI,chart]=await assets(page);
   const doc=new DOMParser().parseFromString(html,'text/html');doc.querySelectorAll('script,link[rel=manifest]').forEach(n=>n.remove());doc.querySelectorAll('link[rel=stylesheet]').forEach(n=>{if(!n.getAttribute('href').startsWith('https://fonts.googleapis.com/'))n.remove();});
   const schoolStyle=document.createElement('style');schoolStyle.textContent=schoolCSS+'\n'+itineraryCSS+'\n'+itineraryMobileCSS;doc.head.appendChild(schoolStyle);
   const base=document.createElement('base');base.href=new URL('.',location.href).href;doc.head.prepend(base);
@@ -235,7 +237,7 @@
   add('window.ROLE_VIEW='+safeJSON(cfg)+';('+start.toString()+')();');
   // Only statistics needs Chart; serve the pinned version from this repository.
   add(chart);
-  add(companyModel);add(schoolContentModel);add(schoolCertificates);add(inspectionHistory);add(dashboard);add(students);add(registro);add(honorariosUI);add('window.HonorariosUI.install();');add(winnersMath);add(winnersUI);add(pilotsUI);add(companyUI);add(schoolInformation);add(boxUIScript);add(itineraryEngine);add(itineraryUI);add('window.finishRoleView();window.HonorariosUI.installPersonalApproval();window.HPItineraryUI.install({api:window.itineraryRequest});if(window.ROLE_VIEW.searchTarget)window.HomeUI.focusTarget(window.ROLE_VIEW.searchTarget);');
+  add(companyModel);add(schoolContentModel);add(schoolCertificates);add(inspectionHistory);add(dashboard);add(inventoryUI);add(students);add(registro);add(honorariosUI);add('window.HonorariosUI.install();');add(winnersMath);add(winnersUI);add(pilotsUI);add(companyUI);add(schoolInformation);add(boxUIScript);add(itineraryEngine);add(itineraryUI);add('window.finishRoleView();window.HonorariosUI.installPersonalApproval();window.HPItineraryUI.install({api:window.itineraryRequest});if(window.ROLE_VIEW.searchTarget)window.HomeUI.focusTarget(window.ROLE_VIEW.searchTarget);');
   const scriptLoader=doc.createElement('script');scriptLoader.textContent="for(const node of [...document.querySelectorAll('[data-role-code]')]){const bytes=Uint8Array.from(atob(node.dataset.roleCode),char=>char.charCodeAt(0)),script=document.createElement('script');script.dataset.roleSource=node.dataset.roleSource;script.textContent=new TextDecoder().decode(bytes);node.remove();document.body.appendChild(script)}";doc.body.appendChild(scriptLoader);
   let settled=false,timer,resolveReady,rejectReady,searchCache=null,searchAt=0,reportStore,stopReportAuth=()=>{},reportQueue=Promise.resolve();const aircraftReportResponseKeys=new Map();
   const assertReportUser=()=>{if(!cfg.uid||window.firebase?.auth?.()?.currentUser?.uid!==cfg.uid)throw Error('La sesión cambió. Abre la aplicación con tu usuario antes de recuperar o enviar reportes.');};

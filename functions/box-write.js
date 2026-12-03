@@ -15,6 +15,16 @@ function boxFor(path,root){
  if(top==='pilotos'&&['identity','birthDate','nationality','address','emergencyName','emergencyPhone','notes','peso','estatura','fechaInicioHP'].includes(field))return ['pilotos','dossier'];
  if(top==='pilotos')return ['pilotos',['licencia','numeroLicencia','tipo','habilitaciones','licenseTypes','instructorRatings','instructorExpiry','rpaInstructor','rpaInstructorExpiry'].includes(field)?'licenses':['medico','medicoClase','charter','escuela','verificaciones'].includes(field)?'documents':'pilots'];
  if(top==='itinerarios')return ['itinerario','flights'];
+ if(top==='inventory'){
+  if(key==='legacyImport')return ['inventario','migration'];
+  if(path.some(part=>/ByUid$/.test(String(part))))return ['inventario','migration'];
+  if(key==='lots'&&path.some(part=>['totalCostCents','unitCostCents','unitPriceCents','batchTotalCents'].includes(String(part))))return ['inventario','costs'];
+  if(key==='movements'&&path.some(part=>['costCents','unitCostCentsSnapshot'].includes(String(part))))return ['inventario','costs'];
+  if(key==='items')return ['inventario','catalog'];
+  if(key==='lots')return ['inventario','lots'];
+  if(key==='movements')return ['inventario','issues'];
+  return ['inventario','catalog'];
+ }
  if(top==='school'){
   if(key==='personnel')return ['charter','personnel'];
   if(key==='charter')return ['charter',field==='certificates'||field==='information'&&['certificates','certificatesEmpty'].includes(path[3])?'certificates':'information'];
@@ -117,6 +127,7 @@ function applyChanges(current,before,after,policy,account){
  const result=merge(root,before,after,[]);
  require('./inspection-records').protectDeletion(current,result,account);
  require('./inspection-resets').protect(current,result,account);
+ require('./inventory').protect(current,result,account);
  require('./honorarios').protect(current,result);
  require('./honorarios').applyNewEntries(current,result,account);
  require('./identity-merge').syncLinked(current,result);require('./identity-merge').assertUnique(current,result);require('./company').validateChanges(current,result);require('./pilot-validity').validateChanges(current,result);require('./school-information').validateChanges(current,result);require('./school-certificates').validateChanges(current,result);return {data:result,writes};

@@ -24,6 +24,12 @@
  add('estadisticas','ranking','Horas por aeronave: año','Estadísticas generales','#stats-chart-ranking',false);add('estadisticas','monthly','Horas por aeronave: meses','Estadísticas generales','#stats-chart',false);add('estadisticas','aac','Estadísticas para AAC','Estadísticas para AAC','#registro-transport-report',false);add('estadisticas','company','Estadísticas Helicópteros Personales','Estadísticas Helicópteros Personales','#registro-personal-report',false);
  add('honorarios','report','Honorarios por piloto y aeronave','Honorarios de pilotos','#panel-honorarios',false);
  add('saldos','students','Alertas de saldos: estudiantes','Estudiantes','[data-balance-person^="student:"]');add('saldos','clients','Alertas de saldos: clientes','Clientes','[data-balance-person^="client:"]');
+ add('inventario','catalog','Catálogo de productos','Catálogo de productos','[data-inventory-catalog]');
+ add('inventario','lots','Entradas por lote','Entradas por lote','[data-inventory-receipts]');
+ add('inventario','issues','Asignaciones a aeronaves','Asignaciones a aeronaves','[data-inventory-issues]');
+ add('inventario','reports','Informe por aeronave','Informe por aeronave','[data-inventory-report]',false);
+ add('inventario','costs','Costos y contabilidad','Costos y contabilidad','[data-inventory-costs]');
+ add('inventario','migration','Importar historial','Importar historial','[data-inventory-migration]',false);
  add('interesados','contacts','Contactos y consultas de Charters y Escuela','Interesados y consultas','#panel-interesados');
  add('usuarios','directory','Usuarios y cargos','Usuarios','#panel-usuarios .users-table');
  const outputs={interesados:{contacts:['export']},pilotos:{dossier:['print'],licenses:['print']},estudiantes:{personal:['print'],account:['print']},pagos:{receipts:['print']},saldos:{students:['print'],clients:['print']},estadisticas:{aac:['export'],company:['export']},honorarios:{report:['print']}};

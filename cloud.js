@@ -85,6 +85,7 @@ window.cloudWrite=async function(data){
   const result=await AccountRegistration.api('director-save',{payload,operation:cloudOperation,reason:motive});
   if(result.schoolSync?.school)data.school=result.schoolSync.school;
   if(result.pilotSync?.pilotos)data.pilotos=result.pilotSync.pilotos;
+  if(result.inventorySync)data.inventory=result.inventorySync;
   if(result.itinerarySync)Object.assign(data,result.itinerarySync);
   window.ChangeHistory?.consume(motive);window.failedCloudData=null;lastCloudPayload=JSON.stringify(data);cloudVersion=result.revision;cloudOperation=result.operation;
   cloudBlocked=false;
@@ -146,15 +147,20 @@ function validateBackup(data){
   if(!student||typeof student.id!=='string'||typeof student.name!=='string'||!Array.isArray(student.courses))throw Error('El respaldo contiene un expediente de estudiante no válido.');
   for(const course of student.courses)if(!course||!['privado','comercial','ifr','multimotor','rpa','instructor'].includes(course.type)||!Array.isArray(course.payments)||!Array.isArray(course.flights))throw Error('El respaldo contiene un curso de estudiante no válido.');
  }
- return {fleet:data.fleet,pilotos:data.pilotos||[],itinerarios:data.itinerarios||[],undoFleet:data.undoFleet||{},school,...(data.itinerary?{itinerary:data.itinerary}:{})};
+ const inventory=data.inventory??{version:1,items:[],lots:[],movements:[]};
+ if(!inventory||typeof inventory!=='object'||Array.isArray(inventory)||inventory.version!==1||!Array.isArray(inventory.items)||!Array.isArray(inventory.lots)||!Array.isArray(inventory.movements))throw Error('El inventario del respaldo no es válido.');
+ return {fleet:data.fleet,pilotos:data.pilotos||[],itinerarios:data.itinerarios||[],undoFleet:data.undoFleet||{},school,inventory:structuredClone(inventory),...(data.itinerary?{itinerary:data.itinerary}:{})};
 }
 async function openDashboard(data){
  window.CLOUD_INITIAL=validateBackup(data);
  window.DASHBOARD_READY=false;
  const historyScript=document.createElement('script');historyScript.src='functions/inspection-history.js?v=20261121-inspection-reset-1';
  await new Promise((resolve,reject)=>{historyScript.onload=()=>window.HPInspectionHistory?resolve():reject(Error('No se pudo preparar el historial de inspecciones. Recarga la página.'));historyScript.onerror=()=>reject(Error('No se pudo cargar el historial de inspecciones. Recarga la página.'));document.body.appendChild(historyScript);});
- const script=document.createElement('script');script.src='dashboard.js?v=20261202-registro-dual-compat-1';
+ const script=document.createElement('script');script.src='dashboard.js?v=20261202-inventory-batch-4';
  await new Promise((resolve,reject)=>{script.onload=()=>window.DASHBOARD_READY?resolve():reject(Error('El panel no terminó de cargar. Recarga la página; los datos guardados se conservan.'));script.onerror=()=>reject(Error('No se pudo cargar el panel. Recarga la página.'));document.body.appendChild(script);});
+ const inventoryScript=document.createElement('script');inventoryScript.src='inventory-ui.js?v=20261202-inventory-batch-4';
+ await new Promise((resolve,reject)=>{inventoryScript.onload=()=>window.InventoryUI?resolve():reject(Error('No se pudo preparar Inventario.'));inventoryScript.onerror=()=>reject(Error('No se pudo cargar Inventario.'));document.body.appendChild(inventoryScript);});
+ window.InventoryUI.install({role:'Director'});
  window.STUDENTS_READY=false;
  const schoolScript=document.createElement('script');schoolScript.src='students.js?v=20261118-honorarios-scheduling-1';
  await new Promise((resolve,reject)=>{schoolScript.onload=()=>window.STUDENTS_READY?resolve():reject(Error('El panel de estudiantes no terminó de cargar. Recarga la página.'));schoolScript.onerror=()=>reject(Error('No se pudo cargar Estudiantes. Recarga la página.'));document.body.appendChild(schoolScript);});
@@ -320,6 +326,8 @@ document.addEventListener('click',event=>{const menu=el('profile-menu');if(menu&
 // Role policies are staged until Firebase supports isolated per-page access.
 const STAFF_ROLES=['Director','Gerente','Administrativo','Contabilidad','Mecánico','Piloto','Estudiante'];
 const ROLE_ACTIONS={view:'Ver',create:'Crear',edit:'Modificar',delete:'Eliminar',print:'Imprimir',export:'Exportar',resolve:'Resolver / aprobar'};
+const INVENTORY_AREA_BOXES={'Catálogo de productos':'catalog','Entradas por lote':'lots','Asignaciones a aeronaves':'issues','Informe por aeronave':'reports','Costos y contabilidad':'costs','Importar historial':'migration'};
+const INVENTORY_EDITABLE_BOXES=new Set(['catalog','lots','issues','costs']);
 const ROLE_PAGES=[
  {id:'horario',name:'Horario del día',areas:['Vuelos y rutas','Tripulación y pasajeros'],actions:['view','print','export']},
  {id:'pendientes',name:'Pendientes',areas:['Alertas de aeronaves','Alertas de pilotos','Alertas de escuela','Alertas de HP CHARTER'],actions:['view','print','export']},
@@ -333,11 +341,12 @@ const ROLE_PAGES=[
  {id:'charter',name:'HP CHARTER',areas:['Información de la empresa','Documentos y vencimientos','Personal de la empresa','Servicios'],actions:['view','create','edit','delete','print','export','resolve']},
  {id:'estadisticas',name:'Estadísticas',areas:['Estadísticas generales','Estadísticas para AAC','Estadísticas Helicópteros Personales'],actions:['view','print','export']},
  {id:'honorarios',name:'Honorarios',areas:['Honorarios de pilotos'],actions:['view','print']},
- {id:'saldos',name:'Alerta de saldos',areas:['Estudiantes','Clientes'],actions:['view','edit','print','export']}
+ {id:'saldos',name:'Alerta de saldos',areas:['Estudiantes','Clientes'],actions:['view','edit','print','export']},
+ {id:'inventario',name:'Inventario',areas:['Catálogo de productos','Entradas por lote','Asignaciones a aeronaves','Informe por aeronave','Costos y contabilidad','Importar historial'],actions:['view','create','edit']}
 ];
 function suggestedRolePolicy(role){
- const read={Gerente:ROLE_PAGES.map(p=>p.id),Administrativo:['horario','pendientes','aeronaves','pilotos','bitacora','pagos','itinerario','estudiantes','escuela','charter','estadisticas','saldos'],Piloto:['horario','pendientes','aeronaves','pilotos','bitacora','itinerario','honorarios'],Estudiante:[],Mecánico:['pendientes','aeronaves'],Contabilidad:['pagos','estudiantes','escuela','charter','estadisticas','honorarios','saldos']}[role]||[];
- const edit={Gerente:['aeronaves','pilotos','bitacora','pagos','itinerario','estudiantes','escuela','charter','saldos'],Administrativo:['pilotos','bitacora','pagos','itinerario','estudiantes'],Piloto:['bitacora'],Estudiante:[],Mecánico:['aeronaves'],Contabilidad:['pagos']}[role]||[];
+ const read={Gerente:ROLE_PAGES.map(p=>p.id),Administrativo:['horario','pendientes','aeronaves','pilotos','bitacora','pagos','itinerario','estudiantes','escuela','charter','estadisticas','saldos','inventario'],Piloto:['horario','pendientes','aeronaves','pilotos','bitacora','itinerario','honorarios'],Estudiante:[],Mecánico:['pendientes','aeronaves','inventario'],Contabilidad:['pagos','estudiantes','escuela','charter','estadisticas','honorarios','saldos','inventario']}[role]||[];
+ const edit={Gerente:['aeronaves','pilotos','bitacora','pagos','itinerario','estudiantes','escuela','charter','saldos','inventario'],Administrativo:['pilotos','bitacora','pagos','itinerario','estudiantes','inventario'],Piloto:['bitacora'],Estudiante:[],Mecánico:['aeronaves','inventario'],Contabilidad:['pagos']}[role]||[];
  return Object.fromEntries(ROLE_PAGES.map(page=>{
   const full=role==='Director',view=full||read.includes(page.id),write=edit.includes(page.id);
   const actions=Object.fromEntries(Object.keys(ROLE_ACTIONS).map(action=>{
@@ -347,6 +356,12 @@ function suggestedRolePolicy(role){
   const areas=Object.fromEntries(page.areas.map(area=>[area,view]));
   if(role==='Mecánico'&&page.id==='aeronaves')areas.Tarifas=false;
   if(role==='Contabilidad'&&page.id==='estudiantes')for(const area of page.areas)areas[area]=['Estado de cuenta y abonos','Cursos y licencias'].includes(area);
+  if(page.id==='inventario'){
+   for(const area of page.areas)areas[area]=view&&area!=='Importar historial'&&(area!=='Costos y contabilidad'||['Gerente','Administrativo','Contabilidad'].includes(role));
+   const costs=areas['Costos y contabilidad'];
+   const boxes={catalog:{view,edit:write&&role!=='Mecánico'},lots:{view,edit:write&&role!=='Mecánico'},issues:{view,edit:write},reports:{view,edit:false},costs:{view:costs,edit:write&&role!=='Mecánico'},migration:{view:full,edit:false}};
+   return [page.id,{actions,areas,boxes}];
+  }
   return [page.id,{actions,areas}];
  }));
 }
@@ -354,9 +369,17 @@ function normalizeRolePolicy(role,policy){
  if(role==='Director')return suggestedRolePolicy(role);
  if(!STAFF_ROLES.includes(role))throw Error('Cargo no válido.');
  return Object.fromEntries(ROLE_PAGES.map(page=>{
-  const input=policy?.[page.id]||{},view=!!input.actions?.view;
+  const input=policy?.[page.id]||suggestedRolePolicy(role)[page.id]||{},view=!!input.actions?.view;
   const actions=Object.fromEntries(Object.keys(ROLE_ACTIONS).map(action=>[action,view&&page.actions.includes(action)&&!!input.actions?.[action]]));
   const areas=Object.fromEntries(page.areas.map(area=>[area,view&&!!input.areas?.[area]]));
+  if(page.id==='inventario'){
+   const source=input.boxes||suggestedRolePolicy(role).inventario.boxes,boxes={};
+   for(const [id,area,editable]of [['catalog','Catálogo de productos',true],['lots','Entradas por lote',true],['issues','Asignaciones a aeronaves',true],['reports','Informe por aeronave',false],['costs','Costos y contabilidad',false],['migration','Importar historial',false]]){
+    const permission=source[id]||{},boxView=view&&areas[area]&&permission.view===true;
+    boxes[id]={view:boxView,edit:boxView&&editable&&actions.edit&&permission.edit===true};
+   }
+   return [page.id,{actions,areas,boxes}];
+  }
   if(page.id!=='honorarios')return [page.id,{actions,areas}];
   const reportView=areas['Honorarios de pilotos']===true;
   return [page.id,{actions,areas,boxes:{report:{view:reportView,edit:false,print:reportView&&actions.print===true}}}];
@@ -376,8 +399,8 @@ function openRolePermissions(){
  const selector=dialog.querySelector('[data-role]'),matrix=dialog.querySelector('[data-matrix]'),status=dialog.querySelector('[data-role-status]');
  const render=()=>{const locked=role==='Director';dialog.querySelector('[data-save]').disabled=locked||saving;dialog.querySelector('[data-reset]').disabled=locked||saving;dialog.querySelector('[data-role-note]').textContent=locked?'El Director tiene todos los permisos. Este cargo no se puede quitar desde esta tabla.':role==='Estudiante'?'Sin acceso global por defecto. Su expediente personal requiere restringir los datos a su usuario antes de activar este cargo.':'Marca las acciones por página. En “Secciones visibles” puedes escoger la información que se mostrará. Eliminar no se incluye en las sugerencias.';
  matrix.innerHTML='<table><thead><tr><th>Página / acceso rápido</th>'+Object.values(ROLE_ACTIONS).map(label=>'<th>'+label+'</th>').join('')+'</tr></thead><tbody>'+ROLE_PAGES.map((page,index)=>{const row=policy[page.id];return '<tr><td><b>'+page.name+'</b><select data-mode="'+index+'" '+(locked?'disabled':'')+'><option value="custom">Personalizado</option><option value="none">Sin acceso</option><option value="view">Solo ver</option><option value="edit">Ver y modificar</option></select><details><summary>Secciones visibles</summary>'+page.areas.map((area,i)=>'<label><input type="checkbox" data-area="'+index+':'+i+'" '+(row.areas[area]?'checked':'')+' '+(locked||!row.actions.view?'disabled':'')+'>'+escape(area)+'</label>').join('')+'</details></td>'+Object.keys(ROLE_ACTIONS).map(action=>'<td>'+(page.actions.includes(action)?'<input type="checkbox" aria-label="'+page.name+' · '+ROLE_ACTIONS[action]+'" data-action="'+index+':'+action+'" '+(row.actions[action]?'checked':'')+' '+(locked?'disabled':'')+'>':'—')+'</td>').join('')+'</tr>';}).join('')+'</tbody></table>';
- matrix.querySelectorAll('[data-action]').forEach(input=>input.onchange=()=>{const [index,action]=input.dataset.action.split(':'),page=ROLE_PAGES[index],row=policy[page.id];row.actions[action]=input.checked;if(input.checked){row.actions.view=true;if(!Object.values(row.areas).some(Boolean))page.areas.forEach(area=>row.areas[area]=true);}if(action==='view'&&!input.checked){Object.keys(row.actions).forEach(a=>row.actions[a]=false);page.areas.forEach(area=>row.areas[area]=false);}dirty=true;render();});
- matrix.querySelectorAll('[data-area]').forEach(input=>input.onchange=()=>{const [index,areaIndex]=input.dataset.area.split(':'),page=ROLE_PAGES[index];policy[page.id].areas[page.areas[areaIndex]]=input.checked;dirty=true;});
+ matrix.querySelectorAll('[data-action]').forEach(input=>input.onchange=()=>{const [index,action]=input.dataset.action.split(':'),page=ROLE_PAGES[index],row=policy[page.id];row.actions[action]=input.checked;if(input.checked){row.actions.view=true;if(!Object.values(row.areas).some(Boolean))page.areas.forEach(area=>row.areas[area]=true);}if(page.id==='inventario'&&action==='edit'){row.boxes||={};for(const [area,id]of Object.entries(INVENTORY_AREA_BOXES)){const view=row.areas[area]===true;row.boxes[id]={view,edit:input.checked&&view&&INVENTORY_EDITABLE_BOXES.has(id)};}}if(action==='view'&&!input.checked){Object.keys(row.actions).forEach(a=>row.actions[a]=false);page.areas.forEach(area=>row.areas[area]=false);if(page.id==='inventario')for(const id of Object.values(INVENTORY_AREA_BOXES))row.boxes[id]={view:false,edit:false};}dirty=true;render();});
+ matrix.querySelectorAll('[data-area]').forEach(input=>input.onchange=()=>{const [index,areaIndex]=input.dataset.area.split(':'),page=ROLE_PAGES[index],row=policy[page.id],area=page.areas[areaIndex];row.areas[area]=input.checked;if(page.id==='inventario'){const id=INVENTORY_AREA_BOXES[area],view=input.checked;row.boxes||={};row.boxes[id]={view,edit:view&&row.actions.edit&&INVENTORY_EDITABLE_BOXES.has(id)};row.actions.view=Object.values(row.boxes).some(box=>box.view);row.actions.edit=Object.values(row.boxes).some(box=>box.edit);row.actions.create=row.actions.edit;}dirty=true;render();});
  matrix.querySelectorAll('[data-mode]').forEach(select=>select.onchange=()=>{if(select.value==='custom')return;const page=ROLE_PAGES[select.dataset.mode],view=select.value!=='none';policy[page.id]={actions:Object.fromEntries(Object.keys(ROLE_ACTIONS).map(a=>[a,page.actions.includes(a)&&view&&(a==='view'||(select.value==='edit'&&['create','edit'].includes(a)))])),areas:Object.fromEntries(page.areas.map(a=>[a,view]))};dirty=true;render();});};
  selector.onchange=()=>{if(dirty&&!confirm('¿Descartar los cambios de este cargo?')){selector.value=role;return;}role=selector.value;policy=normalizeRolePolicy(role,previewData.school?.accessConfiguration?.roles?.[role]||suggestedRolePolicy(role));dirty=false;status.textContent='';render();};
  dialog.querySelector('[data-reset]').onclick=()=>{if(!confirm('¿Restablecer los permisos sugeridos para '+role+'?'))return;policy=suggestedRolePolicy(role);dirty=true;render();};
