@@ -5,7 +5,7 @@
  const safeJSON=v=>JSON.stringify(v).replace(/</g,'\\u003c');
  async function asset(path){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
-  try{const versions={'inventory-ui.js':'20261203-inventory-ops-2','functions/boxes.js':'20261203-inventory-ops-1','home-search-model.js':'20261203-inventory-ops-1','home-ui.js':'20261203-inventory-ops-1'};const version=versions[path]||'20261203-inventory-edit-1';const r=await fetch(path+'?native='+version,{signal:controller.signal});if(!r.ok)throw Error('No se pudo cargar '+path+'.');return await r.text();}
+  try{const versions={'inventory-ui.js':'20261203-inventory-ops-2','functions/boxes.js':'20261203-inventory-ops-1','home-search-model.js':'20261203-inventory-ops-1','home-ui.js':'20261203-inventory-ops-1'};const url=versions[path]?path+'?native='+versions[path]:path+'?native=20261203-inventory-edit-1';const r=await fetch(url,{signal:controller.signal});if(!r.ok)throw Error('No se pudo cargar '+path+'.');return await r.text();}
   catch(e){if(e.name==='AbortError')throw Error('La carga del diseño tardó demasiado. Intenta actualizar.');throw e;}
   finally{clearTimeout(timer);}
  }
