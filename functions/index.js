@@ -208,7 +208,11 @@ exports.accountRegistration=onRequest({region:'us-central1',cors:['https://sergi
    }catch(e){failure=e.message;return;}
   },undefined,false);
   if(!result.committed||failure){res.status(409).json({error:failure||'No se pudo guardar. Actualiza la página.'});return;}
-  const savedData=JSON.parse(result.snapshot.val().payload),savedPolicy=policyFor(savedData,actorAccount),visibleInventory=req.body.page==='inventario'?boxView(savedData,actorAccount,savedPolicy,'inventario').data.inventory:undefined;
+  let visibleInventory;
+  if(req.body.page==='inventario'){
+   const savedRoot=result.snapshot?.val?.();
+   if(savedRoot?.payload){const savedData=JSON.parse(savedRoot.payload),savedPolicy=policyFor(savedData,actorAccount);visibleInventory=boxView(savedData,actorAccount,savedPolicy,'inventario').data.inventory;}
+  }
   res.json({ok:true,operation,writes,...(visibleInventory?{inventory:visibleInventory}:{})});return;
  }
  if(action==='directory-users'){

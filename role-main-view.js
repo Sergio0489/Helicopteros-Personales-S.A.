@@ -12,7 +12,8 @@
  async function assets(page){
   if(!bundle)bundle=Promise.all(['index.html','dashboard.js','students.js','registro.js','honorarios-ui.js','students.css','functions/boxes.js','functions/inspection-history.js','box-ui.js','functions/monthly-winners.js','monthly-winners-ui.js','pilots-ui.js','functions/school-certificates.js','school-info.js','functions/school-information.js','draft-recovery.js','home-search-model.js','home-ui.js','functions/company.js','company-ui.js','functions/itinerary-engine.js','itinerary-ui.js','itinerary.css','itinerary-mobile-fixes.css','inventory-ui.js'].map(asset)).catch(e=>{bundle=null;throw e;});
   if(page==='estadisticas'&&!chartBundle)chartBundle=asset('vendor/chart-4.4.0.umd.js').catch(e=>{chartBundle=null;throw e;});
-  return [...await bundle,page==='estadisticas'?await chartBundle:''];
+  const loaded=await bundle;
+  return [...loaded.slice(0,-1),page==='estadisticas'?await chartBundle:'',loaded[loaded.length-1]];
  }
  function start(){
   const cfg=window.ROLE_VIEW,has=a=>cfg.areas[a]===true;
@@ -220,7 +221,7 @@
  }
  async function mount(container,result,page,onAction){
   if(!result.native)throw Error('Para usar el diseño principal falta publicar la función actualizada en Firebase.');
-  const [html,dashboard,students,registro,honorariosUI,schoolCSS,boxesScript,inspectionHistory,boxUIScript,winnersMath,winnersUI,pilotsUI,schoolCertificates,schoolInformation,schoolContentModel,draftScript,homeModel,homeUI,companyModel,companyUI,itineraryEngine,itineraryUI,itineraryCSS,itineraryMobileCSS,inventoryUI,chart]=await assets(page);
+  const [html,dashboard,students,registro,honorariosUI,schoolCSS,boxesScript,inspectionHistory,boxUIScript,winnersMath,winnersUI,pilotsUI,schoolCertificates,schoolInformation,schoolContentModel,draftScript,homeModel,homeUI,companyModel,companyUI,itineraryEngine,itineraryUI,itineraryCSS,itineraryMobileCSS,chart,inventoryUI]=await assets(page);
   const doc=new DOMParser().parseFromString(html,'text/html');doc.querySelectorAll('script,link[rel=manifest]').forEach(n=>n.remove());doc.querySelectorAll('link[rel=stylesheet]').forEach(n=>{if(!n.getAttribute('href').startsWith('https://fonts.googleapis.com/'))n.remove();});
   const schoolStyle=document.createElement('style');schoolStyle.textContent=schoolCSS+'\n'+itineraryCSS+'\n'+itineraryMobileCSS;doc.head.appendChild(schoolStyle);
   const base=document.createElement('base');base.href=new URL('.',location.href).href;doc.head.prepend(base);
