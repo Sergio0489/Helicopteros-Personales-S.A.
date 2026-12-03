@@ -1000,6 +1000,23 @@ header>.logo .hp-brand-logo{display:block;width:126px!important;height:64px!impo
 </style><style>.permission-aircraft{margin:12px;padding:12px;border:1px solid #cbd5e1;border-radius:8px;min-width:0}.permission-aircraft legend{font-size:12px;font-weight:700}.permission-aircraft label{font-size:12px;display:flex;align-items:center;gap:6px}.permission-aircraft input{width:16px;height:16px;flex:none}.permission-aircraft small{display:block;margin-top:10px;line-height:1.4}</style>
 <link rel="stylesheet" href="itinerary.css?v=20261203-inventory-ops-2">
 <link rel="stylesheet" href="itinerary-mobile-fixes.css?v=20261203-inventory-ops-2">
+<style id="mobile-dialog-fit">
+@media (max-width: 650px) {
+  dialog[open] {
+    box-sizing: border-box;
+    width: calc(100vw - 24px);
+    max-width: calc(100vw - 24px);
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+    min-width: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  dialog[open] :is(input, select, textarea) {
+    font-size: 16px !important;
+  }
+}
+</style>
 <script defer src="functions/itinerary-engine.js?v=20261203-inventory-ops-2"></script>
 <script defer src="itinerary-ui.js?v=20261203-inventory-ops-2"></script>
 </head>
