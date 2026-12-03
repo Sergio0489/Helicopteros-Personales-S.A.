@@ -84,9 +84,11 @@ function projectPage(data,account,policy,page){
  if(page==='estadisticas'){add('Estadísticas generales',entryRows);add('Estadísticas para AAC',entryRows);add('Estadísticas Helicópteros Personales',entryRows);}
  if(page==='inventario'){
   const inventory=data.inventory||{},items=arr(inventory.items),lots=arr(inventory.lots),movements=arr(inventory.movements);
-  const canSeeCosts=policy.inventario?.boxes?.costs?.view===true,lotFields='id itemId source batchId lotNumber receivedAt supplier quantity receivedByName'+(canSeeCosts?' batchTotalCents unitPriceCents totalCostCents unitCostCents':''),movementFields='id type itemId lotId code description quantity aircraft rawAircraft occurredAt issuedAt deliveredBy receivedBy recordedAt recordedByName sourceSheet sourceRow'+(canSeeCosts?' costCents unitCostCentsSnapshot':'');
-  add('Catálogo de productos',items.map(item=>fields(item,'id code description unit active needsReconciliation reportedLegacyBalance stockCountedAt')));
+  const canSeeCosts=policy.inventario?.boxes?.costs?.view===true,lotFields='id itemId source batchId lotNumber receivedAt supplier quantity receivedByName purchaseRequestId manufacturerLot condition expiresAt certificateReference'+(canSeeCosts?' batchTotalCents unitPriceCents totalCostCents unitCostCents':''),movementFields='id type itemId lotId code description quantity aircraft rawAircraft occurredAt issuedAt deliveredBy receivedBy maintenanceReference recordedAt recordedByName sourceSheet sourceRow'+(canSeeCosts?' costCents unitCostCentsSnapshot':'');
+  add('Catálogo de productos',items.map(item=>fields(item,'id code description unit active minimumStock traceabilityMode needsReconciliation reportedLegacyBalance stockCountedAt')));
   add('Entradas por lote',lots.map(lot=>fields(lot,lotFields)));
+  add('Entradas por lote',arr(inventory.reorderRequests).map(request=>fields(request,'id itemId quantity reason createdAt createdByName')));
+  add('Entradas por lote',arr(inventory.reorderEvents).map(event=>fields(event,'id requestId type supplier reference occurredAt recordedByName')));
   add('Asignaciones a aeronaves',movements.map(row=>fields(row,movementFields)));
   add('Informe por aeronave',movements.map(row=>fields(row,movementFields)));
   add('Costos y contabilidad',lots.map(lot=>fields(lot,'id itemId source batchId batchTotalCents receivedAt supplier quantity unitPriceCents totalCostCents unitCostCents')));
