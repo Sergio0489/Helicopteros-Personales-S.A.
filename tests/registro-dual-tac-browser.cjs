@@ -1,0 +1,265 @@
+'use strict';
+// Real UI and calculation code; fictional state, in-memory persistence and no network.
+const {test, before, after} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {chromium} = require('playwright');
+const root = process.env.REGISTRO_SOURCE_ROOT ? path.resolve(process.env.REGISTRO_SOURCE_ROOT) : path.resolve(__dirname, '..');
+const Honorarios = require(path.join(root, 'functions/honorarios'));
+const Audit = require(path.join(root, 'functions/audit'));
+const InspectionResets = require(path.join(root, 'functions/inspection-resets'));
+let browser;
+before(async () => { browser = await chromium.launch({
+  ...(process.env.CHROME_BIN ? {executablePath: process.env.CHROME_BIN} : {}),
+  headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
+}); });
+after(async () => { await browser?.close(); });
+
+function fixture() {
+  return {fleet: {
+    HP_880BL: {serial:'FICTICIO-880', component_schema_v2:true, status:'operativo',
+      tac_izq_anterior:'500.00', tac_der_anterior:'800.00', hobbs_anterior:'1000.00',
+      tac_izq_actual:'', tac_der_actual:'', hobbs_actual:'',
+      horas_acum_50:'12.50', horas_totales:'12.50', horas_acum_100:'62.50', horas_limite:'62.50',
+      ciclos_totales:'123.40', ciclos_limite:'456.70', helice1_ciclos:'89.01', helice2_ciclos:'234.56',
+      limite_motor:'2000', limite_helice:'2000', helice1_limite:'2000', helice2_limite:'2000',
+      bitacora_horas:[], bitacora_tac:[], bitacora_inspecciones:[], bitacora_reinicios_inspeccion:[], bitacora_vencimientos:[]},
+    HP_1784: {serial:'FICTICIO-MONO', component_schema_v2:true, status:'operativo', tac_anterior:'100.00',
+      horas_acum_50:'10.00', horas_totales:'10.00', horas_acum_100:'60.00', horas_limite:'60.00',
+      ciclos_totales:'100.00', ciclos_limite:'200.00', bitacora_horas:[], bitacora_tac:[], bitacora_inspecciones:[]},
+  }, pilotos:[{id:'pilot-fictional-permanent', nombre:'Piloto Ficticio', email:'pilot@example.test'}],
+  itinerarios:[], undoFleet:{}, school:{version:1, rates:{}, intakes:[],
+    students:[{id:'student-fictional',name:'Estudiante Ficticio',createdDate:'2026-01-01',stage:'Interesado',funding:'Propio',courses:[],registryFlights:[],extraPayments:[]}],
+    registry:{entries:[],clients:[],destinations:[]},paymentReceipts:[]}};
+}
+async function app(t, {width=1440, honorarios=false, delaySecondCommitMs=0} = {}) {
+  const page = await browser.newPage({viewport:{width,height:1000}}), errors=[];
+  page.setDefaultTimeout(7000);
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('dialog', async d => { errors.push(d.message()); await d.dismiss(); });
+  await page.route('**/*', r => r.fulfill({body:''}));
+  await page.clock.install({time:new Date('2026-12-02T15:00:00Z')});
+  let commitAttempts=0;
+  await page.exposeFunction('validateFictionalCommit', async (before, after) => {
+    // Exercise the stale-success race using controlled transport latency.
+    if(++commitAttempts===2&&delaySecondCommitMs)await new Promise(resolve=>setTimeout(resolve,delaySecondCommitMs));
+    if (honorarios) {
+      Honorarios.protect(before, after);
+      Honorarios.applyNewEntries(before, after, {role:'Director'});
+    }
+    InspectionResets.protect(before, after, {role:'Director'});
+    return {after, audit:Audit.diff(before, after)};
+  });
+  const html=fs.readFileSync(path.join(root,'index.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');
+  await page.setContent(html);
+  await page.evaluate(initial => {
+    crypto.randomUUID ||= () => 'fixture-'+Math.random().toString(36).slice(2);
+    window.CLOUD_INITIAL=initial; window.writes=[]; window.cloudErrors=[]; window.auditRows=[];
+    window.cloudWrite=async next => {
+      if(window.rejectNext){window.rejectNext=false;throw Error('Persistencia ficticia rechazada');}
+      const checked=await window.validateFictionalCommit(structuredClone(previewData),structuredClone(next));
+      Object.assign(next,checked.after);window.auditRows.push(checked.audit);window.writes.push(structuredClone(next));
+    };
+    window.showCloudError=e=>window.cloudErrors.push(e.message);
+  },fixture());
+  for(const file of ['functions/boxes.js','functions/inspection-history.js','dashboard.js','students.js','registro.js','pilots-ui.js','box-ui.js'])
+    await page.addScriptTag({path:path.join(root,file)});
+  await page.addStyleTag({path:path.join(root,'students.css')});
+  await page.evaluate(()=>{
+    document.getElementById('access-screen').hidden=true;
+    document.getElementById('dashboard-app').hidden=false;
+    document.getElementById('tab-registro-bitacora').click();closeDrawer();
+  });
+  t.after(async()=>{await page.close();assert.deepEqual(errors,[],'No browser exceptions or unexpected alerts');});
+  return page;
+}
+const snap=page=>page.evaluate(()=>structuredClone(previewData));
+async function fillDual(page, readings={left:'501.25',right:'802.50',hobbs:'1002.75'}, hours='3.00') {
+  const form=page.locator('#registro-form');
+  await form.locator('[name=aircraft]').selectOption('HP-880BL');
+  await form.locator('[name=pilot]').fill('Piloto Ficticio');
+  await form.locator('[name=person]').fill('Estudiante Ficticio');
+  for(const [name,value] of Object.entries({tacLeftCurrent:readings.left,tacRightCurrent:readings.right,hobbsCurrent:readings.hobbs,hours,rate:'90.00'}))
+    await form.locator('[name='+name+']').fill(value);
+}
+async function saveForm(page) {
+  const expected=await page.evaluate(()=>({writes:writes.length+1,entries:previewData.school.registry.entries.length+1}));
+  await page.locator('#registro-form [type=submit]').click();
+  await page.locator('dialog.registro-confirm [data-confirm]').click();
+  await page.waitForFunction(expected=>writes.length===expected.writes&&previewData.school.registry.entries.length===expected.entries&&document.querySelector('#registro-form')?.getAttribute('aria-busy')!=='true',expected);
+  await page.locator('dialog.registro-confirm').waitFor({state:'detached'});
+  await page.locator('[data-registry-success]').filter({hasText:'Registro guardado correctamente'}).waitFor();
+}
+async function showStatement(page) {
+  await page.evaluate(()=>{
+    document.querySelectorAll('.aircraft-panel').forEach(p=>p.classList.toggle('active',p.id==='panel-estudiantes'));
+    School.refresh();closeDrawer();
+  });
+  const directory=page.locator('#school-student-list [data-student="student-fictional"]');
+  if(await directory.count())await directory.click();
+  const student=page.locator('[data-action=statement][data-student="student-fictional"]');
+  await student.click();
+  return page.locator('dialog.school-statement-dialog');
+}
+for(const width of [1440,390]) test('Registro UI keeps manual Hobbs, person hours and statement charge distinct ('+width+'px)',async t=>{
+  const page=await app(t,{width});await fillDual(page);
+  assert.equal(await page.locator('[data-aircraft-hours]').innerText(),'2.75 h');
+  assert.match(await page.locator('[data-time-hint]').innerText(),/Hobbs/);
+  assert.doesNotMatch(await page.locator('[data-time-hint]').innerText(),/mayor delta/);
+  await page.locator('#registro-form [type=submit]').click();
+  const confirmation=await page.locator('dialog.registro-confirm').innerText();
+  assert.match(confirmation,/2\.75 h/);assert.match(confirmation,/3\.00 h/);assert.match(confirmation,/270\.00/);
+  await page.locator('dialog.registro-confirm [data-confirm]').click();
+  await page.locator('[data-registry-success]').filter({hasText:'Registro guardado correctamente'}).waitFor();
+  const data=await snap(page),d=data.fleet.HP_880BL,e=data.school.registry.entries[0];
+  assert.equal(e.aircraftHours100,275);assert.equal(e.hours100,300);assert.equal(e.costCents,27000);
+  assert.equal(d.horas_acum_50,'15.25');assert.equal(d.horas_acum_100,'65.25');
+  assert.equal(d.ciclos_totales,'124.65');assert.equal(d.ciclos_limite,'459.20');
+  assert.equal(d.helice1_ciclos,'90.26');assert.equal(d.helice2_ciclos,'237.06');
+  assert.equal(d.bitacora_horas[0].hv,'2.75');assert.equal(d.bitacora_tac[0].hv,'2.75');
+  assert.equal(await page.evaluate(()=>writes.length),1);
+  const statement=await showStatement(page),text=await statement.innerText();
+  assert.match(text,/3\.00/);assert.match(text,/270\.00/);
+});
+
+test('Registro UI retries a rejected correction once without duplicating logs, hours, charges or audit',async t=>{
+  const page=await app(t);await fillDual(page);await saveForm(page);
+  const before=await snap(page),id=before.school.registry.entries[0].id;
+  await page.locator('[data-edit-registry="'+id+'"]').click();
+  await page.locator('dialog [name=hobbsCurrent]').fill('1003.25');
+  await page.locator('dialog [name=reason]').fill('Corrección ficticia de Hobbs');
+  await page.evaluate(()=>window.rejectNext=true);
+  await page.locator('dialog [type=submit]').click();
+  await page.locator('dialog .record-error,dialog .school-error').filter({hasText:'No se pudo guardar'}).waitFor();
+  assert.deepEqual(await snap(page),before);
+  assert.equal(await page.evaluate(()=>writes.length),1);
+  await page.locator('dialog [type=submit]').click();
+  await page.locator('dialog.school-dialog').waitFor({state:'detached'});
+  const after=await snap(page),d=after.fleet.HP_880BL,e=after.school.registry.entries[0];
+  assert.equal(d.horas_acum_50,'15.75');assert.equal(d.horas_acum_100,'65.75');
+  for(const key of ['ciclos_totales','ciclos_limite','helice1_ciclos','helice2_ciclos'])assert.equal(d[key],before.fleet.HP_880BL[key]);
+  assert.equal(e.hours100,300);assert.equal(e.costCents,27000);assert.equal(e.aircraftHours100,325);
+  assert.equal(d.bitacora_horas.length,1);assert.equal(d.bitacora_tac.length,1);
+  assert.equal(e.modifications.length,1);assert.equal(d.bitacora_tac[0].modificaciones.length,1);
+  assert.equal(await page.evaluate(()=>writes.length),2);
+  const audit=await page.evaluate(()=>auditRows.at(-1));
+  assert(audit.some(row=>row.before==='15.25'&&row.after==='15.75'),'Actual audit records the inspection correction');
+});
+
+test('Registro UI removes two unpaid fictional flights out of order and restores dual bases and linked charges',async t=>{
+  const page=await app(t,{delaySecondCommitMs:40});const initial=await snap(page);
+  await fillDual(page);await saveForm(page);
+  await fillDual(page,{left:'502.25',right:'804.00',hobbs:'1004.50'},'2.00');await saveForm(page);
+  const entries=(await snap(page)).school.registry.entries;
+  assert.equal(entries.length,2,'Both flight commits must finish before capturing the deletion list');
+  assert.equal(await page.evaluate(()=>writes.length),2);
+  for(const e of entries){
+    const expectedWrites=await page.evaluate(()=>writes.length+1);
+    await page.locator('[data-delete-registry="'+e.id+'"]').click();
+    await page.locator('dialog [type=submit]').click();
+    await page.waitForFunction(({id,count})=>writes.length===count&&!previewData.school.registry.entries.some(entry=>entry.id===id),{id:e.id,count:expectedWrites});
+    await page.locator('dialog.school-dialog').waitFor({state:'detached'});
+  }
+  const after=await snap(page),d=after.fleet.HP_880BL;
+  for(const key of ['tac_izq_anterior','tac_der_anterior','hobbs_anterior','horas_acum_50','horas_acum_100','ciclos_totales','ciclos_limite','helice1_ciclos','helice2_ciclos'])assert.equal(d[key],initial.fleet.HP_880BL[key],key);
+  assert.equal(d.bitacora_horas.length,0);assert.equal(d.bitacora_tac.length,0);
+  assert.equal(after.school.registry.entries.length,0);assert.equal(after.school.registry.deletedEntries.length,2);
+  assert.equal(after.school.students[0].registryFlights.length,0);
+  assert.equal(await page.evaluate(()=>writes.length),4);
+});
+
+test('Real honorarium protection accepts Hobbs correction and rejects person-hour changes and deletion atomically',async t=>{
+  const page=await app(t,{honorarios:true});await fillDual(page);await saveForm(page);
+  const initial=await snap(page),id=initial.school.registry.entries[0].id;
+  const report=Honorarios.report(initial,'pilot-fictional-permanent','2026-12-02');
+  assert.equal(report.pilots[0].flightHours100,300);assert.equal(report.pilots[0].totalCents,15000);
+  await page.locator('[data-edit-registry="'+id+'"]').click();
+  await page.locator('dialog [name=hobbsCurrent]').fill('1003.25');
+  await page.locator('dialog [name=reason]').fill('Hobbs ficticio sin alterar honorarios');
+  await page.locator('dialog [type=submit]').click();await page.locator('dialog.school-dialog').waitFor({state:'detached'});
+  const corrected=await snap(page);
+  assert.equal(corrected.school.registry.entries[0].aircraftHours100,325);
+  assert.equal(corrected.fleet.HP_880BL.horas_acum_50,'15.75');
+  assert.deepEqual(Honorarios.report(corrected,'pilot-fictional-permanent','2026-12-02'),report);
+  await page.locator('[data-edit-registry="'+id+'"]').click();
+  await page.locator('dialog [name=hours]').fill('3.50');
+  await page.locator('dialog [name=reason]').fill('Intento ficticio bloqueado');
+  await page.locator('dialog [type=submit]').click();
+  await page.locator('dialog .record-error,dialog .school-error').filter({hasText:'No se pudo guardar'}).waitFor();
+  assert.deepEqual(await snap(page),corrected);
+  await page.evaluate(()=>document.querySelector('dialog[open]').close());
+  await page.locator('[data-delete-registry="'+id+'"]').click();await page.locator('dialog [type=submit]').click();
+  await page.locator('dialog .record-error,dialog .school-error').filter({hasText:'No se pudo eliminar'}).waitFor();
+  assert.deepEqual(await snap(page),corrected);
+  assert.equal(await page.evaluate(()=>writes.length),2);
+  assert.match((await page.evaluate(()=>cloudErrors)).join(' '),/honorarios/);
+});
+
+test('Monomotor UI retains the 1.275 suggestion and its own TAC accounting',async t=>{
+  const page=await app(t),form=page.locator('#registro-form');
+  await form.locator('[name=aircraft]').selectOption('HP-1784');
+  await form.locator('[name=current]').fill('102.00');
+  assert.equal(await form.locator('[name=hours]').inputValue(),'2.55');
+  assert.equal(await page.locator('[data-aircraft-hours]').innerText(),'2.00 h');
+  await form.locator('[name=pilot]').fill('Piloto Ficticio');await form.locator('[name=person]').fill('Estudiante Ficticio');await form.locator('[name=rate]').fill('90.00');
+  await saveForm(page);const data=await snap(page),e=data.school.registry.entries[0],d=data.fleet.HP_1784;
+  assert.equal(e.hours100,255);assert.equal(e.aircraftHours100,200);assert.equal(e.costCents,22950);
+  assert.equal(d.horas_acum_50,'12.00');assert.equal(d.horas_acum_100,'62.00');
+  assert.equal(d.ciclos_totales,'102.00');assert.equal(d.ciclos_limite,'202.00');
+});
+
+async function failCommittedRenderOnce(page) {
+  await page.evaluate(()=>{
+    const write=window.cloudWrite;
+    window.cloudWrite=async next=>{
+      window.cloudWrite=write;
+      next.pilotos[0].notes='Cambio ficticio para ejercitar la sincronización visual '+writes.length;
+      await write(next);
+    };
+    const render=renderPilotos;
+    renderPilotos=function(...args){renderPilotos=render;throw Error('Fallo visual ficticio después de confirmar');};
+  });
+}
+test('confirmed create and correction survive a postcommit rendering error without repeat writes',async t=>{
+  const page=await app(t);await fillDual(page);await failCommittedRenderOnce(page);await saveForm(page);
+  const initial=await snap(page),id=initial.school.registry.entries[0].id;
+  assert.equal(initial.fleet.HP_880BL.horas_acum_50,'15.25');assert.equal(await page.evaluate(()=>writes.length),1);
+  await page.locator('[data-edit-registry="'+id+'"]').click();
+  await page.locator('dialog [name=hobbsCurrent]').fill('1003.25');
+  await page.locator('dialog [name=reason]').fill('Corrección ficticia con fallo visual');
+  await failCommittedRenderOnce(page);
+  await page.locator('dialog [type=submit]').click();await page.locator('dialog.school-dialog').waitFor({state:'detached'});
+  const corrected=await snap(page);
+  assert.equal(corrected.fleet.HP_880BL.horas_acum_50,'15.75');assert.equal(corrected.school.registry.entries[0].modifications.length,1);
+  assert.equal(await page.evaluate(()=>writes.length),2);
+  await page.locator('[data-edit-registry="'+id+'"]').click();
+  await page.locator('dialog [name=reason]').fill('Reintento idéntico ficticio');
+  await page.locator('dialog [type=submit]').click();await page.locator('dialog.school-dialog').waitFor({state:'detached'});
+  assert.deepEqual(await snap(page),corrected);assert.equal(await page.evaluate(()=>writes.length),2);
+});
+
+test('a failed form refresh after confirmed registration retains its draft ID for an idempotent retry',async t=>{
+  const page=await app(t);await fillDual(page);
+  await page.evaluate(()=>{const refresh=School.refresh;School.refresh=()=>{School.refresh=refresh;throw Error('Fallo ficticio al refrescar Estudiantes');};});
+  await page.locator('#registro-form [type=submit]').click();await page.locator('dialog.registro-confirm [data-confirm]').click();
+  await page.locator('[data-registry-success]').filter({hasText:'Los cambios se guardaron'}).waitFor();
+  const committed=await snap(page);assert.equal(committed.school.registry.entries.length,1);assert.equal(await page.evaluate(()=>writes.length),1);
+  await page.locator('#registro-form [type=submit]').click();
+  await page.locator('[data-registry-success]').filter({hasText:'Registro guardado correctamente'}).waitFor();
+  assert.deepEqual(await snap(page),committed);assert.equal(await page.evaluate(()=>writes.length),1);
+  assert.equal(await page.locator('dialog.registro-confirm').count(),0,'The already confirmed registration must not ask for a second commit');
+});
+
+test('a confirmed deletion closes its modal and preserves reversal when refreshing the screen fails',async t=>{
+  const page=await app(t);await fillDual(page);await saveForm(page);
+  const id=(await snap(page)).school.registry.entries[0].id;
+  await page.evaluate(()=>{const refresh=School.refresh;School.refresh=()=>{School.refresh=refresh;throw Error('Fallo ficticio tras eliminación confirmada');};});
+  await page.locator('[data-delete-registry="'+id+'"]').click();await page.locator('dialog [type=submit]').click();
+  await page.locator('dialog.school-dialog').waitFor({state:'detached'});
+  const after=await snap(page);
+  assert.equal(after.school.registry.entries.length,0);assert.equal(after.school.registry.deletedEntries.length,1);
+  assert.equal(after.fleet.HP_880BL.horas_acum_50,'12.50');assert.equal(after.school.students[0].registryFlights.length,0);
+  assert.equal(await page.evaluate(()=>writes.length),2);
+  assert.match((await page.evaluate(()=>cloudErrors)).join(' '),/Los cambios se guardaron/);
+});
