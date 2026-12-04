@@ -10,7 +10,8 @@ const fixedNow='2026-12-04T12:00:00.000Z';
 const baseInventory=empty();
 baseInventory.items=[
  {id:'legacy-item',code:'FIX-AMB',description:'Filtro ficticio con unidad ambigua',unit:'caja',unitLabel:'caja',minimumStock:8,active:true,unitHistory:[{previousUnit:'pieza',newUnit:'caja',changedAt:'2026-12-01T00:00:00.000Z'}]},
- {id:'known-item',code:'FIX-OK',description:'Arandela ficticia',unit:'pieza',unitLabel:'pieza',minimumStock:2,active:true}
+ {id:'known-item',code:'FIX-OK',description:'Arandela ficticia',unit:'pieza',unitLabel:'pieza',minimumStock:2,active:true},
+ {id:'minimum-only',code:'FIX-MIN',description:'Producto ficticio con mínimo y sin movimientos',unit:'pieza',unitLabel:'pieza',minimumStock:6,active:true}
 ];
 baseInventory.lots=[
  {id:'legacy-lot',itemId:'legacy-item',source:'receipt',quantity:12,unitPriceCents:100,totalCostCents:1200,unitCostCents:100,batchId:'legacy-batch',batchTotalCents:1200,receivedAt:'2026-12-01',supplier:'Proveedor ficticio',lotNumber:'FICT-LEGACY'},
@@ -66,6 +67,13 @@ let data={inventory:baseInventory,fleet:{HP_TEST:{status:'operativo'}}};
    const saved=data.inventory.items.find(item=>item.id==='known-item');
    assert.equal(saved.unit,'pieza');assert.equal(saved.unitLabel,'Pieza visible');
    assert.equal(saved.unitLabelHistory.length,1);assert.equal(data.inventory.lots.find(lot=>lot.id==='known-lot').quantity,5);assert.equal(data.inventory.lots.find(lot=>lot.id==='known-lot').totalCostCents,1000);assert.equal(data.inventory.items.find(item=>item.id==='known-item').minimumStock,2);
+
+   await page.locator('[data-catalog-item-id="minimum-only"] [data-edit-item]').click();
+   assert.equal(await edit.locator('[name="code"]').isDisabled(),false,'a minimum alone does not lock code corrections');
+   await edit.locator('[name="code"]').fill('FIX-MIN-EDITED');
+   await edit.locator('button[type="submit"]').click();
+   await page.waitForFunction(()=>window.__fixtureData.inventory.items.find(item=>item.id==='minimum-only')?.code==='FIX-MIN-EDITED');
+   assert.equal(data.inventory.items.find(item=>item.id==='minimum-only').minimumStock,6);
 
    await page.evaluate(()=>{window.ROLE_VIEW={policy:{}};window.HPBoxes={permissions:()=>({view:true,edit:true}),outputAllowed:()=>false};window.InventoryUI.install({role:'Gerente'});});
    await page.locator('[data-catalog-item-id="known-item"] [data-edit-item]').click();

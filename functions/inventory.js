@@ -69,7 +69,8 @@ function protect(beforeData,afterData,account,now=new Date().toISOString()){
    next.unitLabelHistory=[...labelHistory,{previousLabel,newLabel:nextLabel,changedAt:now,changedByUid:account?.uid||'',changedByName:name}];
   }
   next.unitLabel=nextLabel;
-  if(unitNeedsReview(old)&&JSON.stringify(old.minimumStock)!==JSON.stringify(next.minimumStock))throw Error('No se puede cambiar el mínimo hasta revisar la unidad histórica del producto.');
+  const previousMinimum=old.minimumStock==null?null:old.minimumStock,nextMinimum=next.minimumStock==null?null:next.minimumStock;
+  if(unitNeedsReview(old)&&JSON.stringify(previousMinimum)!==JSON.stringify(nextMinimum))throw Error('No se puede cambiar el mínimo hasta revisar la unidad histórica del producto.');
   if(!director&&['legacy','sourceSheet','sourceRow','sourceSheets','sourceRows','sourceDescriptions','legacySources','needsReconciliation','reportedLegacyBalance','stockCountedAt','stockCountedByName','stockCountedByUid'].some(field=>JSON.stringify(old[field])!==JSON.stringify(next[field])))throw Error('Los datos de conciliación del archivo histórico no se pueden modificar.');
  }
  for(const old of before.lots){const next=after.lots.find(row=>row.id===old.id);if(JSON.stringify(old)!==JSON.stringify(next))throw Error('Los datos de un lote guardado son inmutables. Registra un lote nuevo para corregir la información.');}

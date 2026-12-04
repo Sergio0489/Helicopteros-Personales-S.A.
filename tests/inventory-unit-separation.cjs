@@ -82,6 +82,21 @@ test('el historial unitario antiguo sin tipo queda en revisión y no admite oper
  assert.throws(attempt(before,after=>{after.inventory.reorderRequests.push({id:'request-2',itemId:'item-1',quantity:1,reason:'fixture'});}),/No se puede crear una reposición/);
 });
 
+test('un mínimo antiguo ausente equivale a null y solo un cambio real queda bloqueado',()=>{
+ const before=fixture({item:{unitHistory:[{previousUnit:'pieza',newUnit:'caja',changedAt:'2026-12-01T00:00:00.000Z'}]}});
+ const after=clone(before);after.inventory.items[0].description='Descripción corregida';after.inventory.items[0].minimumStock=null;
+ assert.doesNotThrow(()=>protect(before,after,MANAGER,NOW),'un mínimo sin valor no debe impedir una edición independiente');
+ assert.equal(after.inventory.items[0].description,'Descripción corregida');
+ assert.throws(attempt(before,next=>{next.inventory.items[0].minimumStock=3;}),/mínimo hasta revisar/);
+});
+
+test('un mínimo configurado no bloquea corregir el código cuando no hay lotes ni movimientos',()=>{
+ const before=fixture({item:{minimumStock:4}});
+ const after=clone(before);after.inventory.items[0].code='FIX-002';
+ assert.doesNotThrow(()=>protect(before,after,DIRECTOR,NOW));
+ assert.equal(after.inventory.items[0].code,'FIX-002');
+});
+
 test('el historial ambiguo bloquea entregas y recepciones nuevas sin modificar los datos guardados',()=>{
  const before=fixture({item:{unit:'caja',unitHistory:[{previousUnit:'pieza',newUnit:'caja'}]},lots:[receivedLot]});
  assert.throws(attempt(before,after=>{after.inventory.movements.push({id:'move-new',type:'issue',itemId:'item-1',lotId:'lot-1',quantity:1,aircraft:'HP_TEST',deliveredBy:'A',receivedBy:'B'});}),/revisar sus unidades históricas/);
