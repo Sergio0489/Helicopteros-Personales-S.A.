@@ -485,7 +485,7 @@ function restorePublished(state,aircraftId,previousStatus,now){
  for(const q of affected){
   if(q.aircraft===aircraftId){
    const before=structuredClone(q),conflict=flights.some(x=>x.id!==q.id&&(x.aircraft===a.id||x.pilot===q.pilot||sameStudent(x,q))&&overlaps(x,q))||pendingConflict(state,q,a.id),allowed=allowedForType(state,typeOf(q)).includes(a.id),available=allowed&&compatible(state,q,a)&&flightAvailable(a,q,state.date)&&covers(a,q,state.date)&&!scheduleWindowError(a,q)&&!operatingHoursError(q)&&!conflict;
-   if(available){q.conditional=false;delete q.relocationPending;delete q.operationalHold;delete q.validationHold;delete q.publicationStatus;q.reason='Horario conservado en '+a.id+' al restablecerse sus operaciones.';changes.push({kind:'restored',before,after:structuredClone(q),reason:q.reason});}
+   if(available){q.conditional=false;delete q.groundedReservation;delete q.relocationPending;delete q.operationalHold;delete q.validationHold;delete q.publicationStatus;q.reason='Horario conservado en '+a.id+' al restablecerse sus operaciones.';changes.push({kind:'restored',before,after:structuredClone(q),reason:q.reason});}
    else{q.conditional=true;q.relocationPending=true;q.reason='La aeronave está operativa, pero la asignación requiere revisión del Director por disponibilidad o conflicto.';changes.push({kind:'review',before,after:structuredClone(q),reason:q.reason});}
    continue;
   }

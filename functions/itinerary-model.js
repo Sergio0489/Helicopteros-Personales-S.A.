@@ -334,7 +334,28 @@ function publish(data,dateValue,now){
   }
   const cancelledIds=new Set(autoCancelled.map(q=>q.id));state.confirmed=state.confirmed.filter(q=>!cancelledIds.has(q.id));
  }
- for(const flight of state.confirmed){const aircraft=state.aircraft.find(a=>a.id===flight.aircraft);if(flight.groundedReservation&&aircraft?.status==='operativo'){flight.restoredAfterCutoff=flight.aircraft;delete flight.groundedReservation;delete flight.operationalHold;delete flight.validationHold;delete flight.relocationPending;if(flight.publicationStatus==='held')delete flight.publicationStatus;}}
+ const releasedReservations=state.confirmed.filter(q=>q.groundedReservation&&state.aircraft.find(a=>a.id===q.aircraft)?.status==='operativo'),releasedIds=new Set(releasedReservations.map(q=>q.id)),reservationConflicts=new Map();
+ for(const flight of releasedReservations){
+  const blockers=state.confirmed.filter(other=>other.id!==flight.id&&(!other.operationalHold||releasedIds.has(other.id))&&E.overlaps(other,flight)&&(other.aircraft===flight.aircraft||other.pilot===flight.pilot||E.sameStudentConflict([other],flight,flight.id)));
+  if(blockers.length)reservationConflicts.set(flight.id,blockers);
+ }
+ for(const flight of releasedReservations){
+  const blockers=reservationConflicts.get(flight.id);
+  if(blockers){
+   const conflictTypes=[...new Set(blockers.flatMap(other=>[...(other.aircraft===flight.aircraft?['aeronave']:[]),...(other.pilot===flight.pilot?['piloto']:[]),...(E.sameStudentConflict([other],flight,flight.id)?['estudiante']:[])]))];
+   const reason='Reserva liberada retenida por cruce de '+conflictTypes.join(' y ')+'. Dirección debe revisar el horario; no se publica a pilotos.';
+   flight.operationalHold=true;flight.publicationStatus='held';flight.validationHold=reason;flight.relocationPending=true;flight.reason=reason;delete flight.restoredAfterCutoff;
+   const resultId=flight.sourceRequestId||flight.id,result={id:resultId,pilot:flight.pilot,aircraft:flight.aircraft,assignedAircraft:flight.aircraft,status:'review',reason};
+   const updateResult=rows=>{const index=rows.findIndex(row=>row.id===flight.id||row.id===resultId);if(index<0)rows.push(result);else rows[index]={...rows[index],...result};};
+   updateResult(d.draftPlan.results);updateResult(state.lastResults);
+  }else{
+   flight.restoredAfterCutoff=flight.aircraft;delete flight.groundedReservation;delete flight.operationalHold;delete flight.validationHold;delete flight.relocationPending;if(flight.publicationStatus==='held')delete flight.publicationStatus;
+  }
+ }
+ if(reservationConflicts.size){
+  const warning=reservationConflicts.size+' reserva(s) de aeronave GROUNDED quedaron retenidas por cruces de piloto o aeronave; Dirección debe revisarlas. Las asignaciones existentes se conservaron.';
+  d.draftPlan.warnings=[...arr(d.draftPlan.warnings).filter(item=>item!==warning),warning];
+ }
  const cutoffAircraft=arr(d.draftPlan.operationalAircraftIds),ineligible=state.confirmed.find(q=>{const a=state.aircraft.find(a=>a.id===q.aircraft),authorizedAfterCutoff=q.restoredAfterCutoff===q.aircraft||q.directorOperationalOverride===q.aircraft;return !q.operationalHold&&(!cutoffAircraft.includes(q.aircraft)&&!authorizedAfterCutoff||a?.status!=='operativo');});
  if(ineligible){const a=state.aircraft.find(a=>a.id===ineligible.aircraft),label=a?.status==='grounded'?'GROUNDED':a?.status==='mantenimiento'?'en mantenimiento':'no operativa';error('No se puede publicar: '+ineligible.aircraft+' está '+label+' o no estaba operativa al cierre de las 8:00 p. m. Retira o reasigna ese vuelo en el borrador.');}
  const outside=state.confirmed.find(q=>{const a=state.aircraft.find(a=>a.id===q.aircraft);return !q.operationalHold&&(E.operatingHoursError(q)||E.scheduleWindowError(a,q)||a?.release?.enabled&&a.release.date===dateValue&&!E.covers(a,q,dateValue));});
