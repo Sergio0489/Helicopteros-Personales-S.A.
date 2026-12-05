@@ -22,6 +22,7 @@ test('Inventory opens with one priority-sorted catalog, color and text states, a
   for(const width of [1280,390]){
    const page=await browser.newPage({viewport:{width,height:780}});
    await page.setContent('<!doctype html><html><head></head><body><div id="content-area"></div><div id="sidebar-tabs"></div></body></html>');
+   await page.evaluate(()=>{let id=0;Object.defineProperty(window.crypto,'randomUUID',{value:()=>`catalog-fixture-${++id}`});});
    await page.addScriptTag({path:path.resolve(__dirname,'../inventory-ui.js')});
    await page.evaluate(data=>{window.HPInventoryGet=()=>data;window.HPInventoryCommit=()=>{throw Error('No writes expected');};window.InventoryUI.install({role:'Director'});},fixture);
    const all=page.locator('[data-catalog-item-id]');
