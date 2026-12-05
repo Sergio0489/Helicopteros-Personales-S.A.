@@ -189,12 +189,42 @@ function publicationEmail(data,dateValue){
  const mechanicRecipients=arr(data.school?.personnel).filter(p=>['mecanico','mecanica','mechanic','mechanics'].includes(String(p.position||p.role||p.cargo||'').normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase('es').trim())).map(p=>p.email||'').filter(Boolean);
  return {id:'publication-'+dateValue,date:dateValue,publishedAt:data.itinerary?.days?.[dateValue]?.publishedAt||'',pilotRecipients:arr(data.pilotos).map(p=>p.email||'').filter(Boolean),mechanicRecipients,flights:scheduled};
 }
+function mechanicEmails(data){return arr(data.school?.personnel).filter(p=>['mecanico','mecanica','mechanic','mechanics'].includes(String(p.position||p.role||p.cargo||'').normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase('es').trim())).map(p=>p.email||'').filter(Boolean);}
+function groundedReminderEvents(data,now){
+ if(!data.itinerary?.version)return [];
+ const clock=E.panamaClock(now),base=Date.parse(clock.date+'T12:00:00Z'),events=[];
+ for(const offset of [2,1]){
+  const dateValue=new Date(base+offset*DAY_MS).toISOString().slice(0,10),stored=data.itinerary.days?.[dateValue]||{},state=stateFor(data,dateValue,now),flights=new Map();
+  for(const flight of [...state.confirmed,...arr(stored.draftPlan?.assignments)])if(flight?.id)flights.set(flight.id,flight);
+  const groups=new Map();
+  for(const flight of flights.values()){
+   const aircraft=state.aircraft.find(a=>a.id===flight.aircraft);
+   if(!flight.groundedReservation||aircraft?.status!=='grounded')continue;
+   if(!groups.has(aircraft.id))groups.set(aircraft.id,[]);groups.get(aircraft.id).push(flight);
+  }
+  for(const [aircraft,items]of groups){
+   const id='grounded-reminder-'+dateValue+'-D'+offset+'-'+hash(aircraft).slice(0,16),d=day(data,dateValue);d.groundedReminderIds ||= {};
+   if(d.groundedReminderIds[id])continue;
+   d.groundedReminderIds[id]=now;
+   const model=E.fleet.find(row=>row[0]===aircraft)?.[1]||'';
+   events.push({id,date:dateValue,notificationType:'grounded-flight-reminder',notificationRoles:['Director','Mecánico'],pilotRecipients:[],mechanicRecipients:mechanicEmails(data),action:'grounded-reminder',groundedReminder:{aircraft,stage:'D-'+offset,dayOffset:offset,flightDate:dateValue},flights:items.sort((a,b)=>a.start.localeCompare(b.start)).map(flight=>({aircraft,model,aircraftStatus:'grounded',start:flight.start,end:flight.end,type:E.flightTypeLabel(E.typeOf(flight),aircraft)}))});
+  }
+ }
+ return events;
+}
+function groundedCancellationEmail(data,dateValue){
+ const stored=data.itinerary?.days?.[dateValue],items=arr(stored?.groundedCancellations).filter(item=>item.cancelledAt===stored?.publishedAt);
+ if(!items.length)return null;
+ const id='grounded-cancellation-'+dateValue+'-'+hash(items.map(item=>item.flightId).sort().join('|')).slice(0,18);
+ const conditions=new Map(items.map(item=>[item.aircraft,item.aircraftStatus==='grounded'?'GROUNDED':item.aircraftStatus==='mantenimiento'?'en MANTENIMIENTO':'no operativa'])),reason='Cancelado automáticamente: '+[...conditions].map(([aircraft,state])=>'la aeronave '+aircraft+' seguía '+state+' a las 8:15 p. m.').join('; ')+'.';
+ return {id,date:dateValue,notificationType:'grounded-flight-cancellation',notificationRoles:['Director','Piloto','Mecánico'],pilotRecipients:arr(data.pilotos).map(p=>p.email||'').filter(Boolean),mechanicRecipients:mechanicEmails(data),action:'grounded-cancellation',groundedCancellation:{aircraft:[...new Set(items.map(item=>item.aircraft))].join(', '),flightDate:dateValue,reason},flights:items.map(item=>({aircraft:item.aircraft,model:E.fleet.find(row=>row[0]===key(item.aircraft))?.[1]||'',aircraftStatus:item.aircraftStatus||'grounded',start:item.start,end:item.end,type:E.flightTypeLabel(item.flightType,item.aircraft),pilot:item.pilotName||''}))};
+}
 function relocateFixedFlights(state,now){
  const displaced=[];
  for(const q of state.confirmed){
   const a=state.aircraft.find(a=>a.id===q.aircraft);
   if(!E.assignmentEligible(a,state)&&!(q.restoredAfterCutoff===a?.id&&a?.status==='operativo')){
-   q.operationalHold=true;q.publicationStatus='held';q.validationHold=E.typeOf(q)==='charter'?'No se publica automáticamente: los vuelos chárter conservan su aeronave y requieren revisión manual de Dirección.':'No se publica: '+q.aircraft+' no estaba operativa a las 8:00 p. m. o ahora no está operativa.';q.relocationPending=true;displaced.push(copy(q));
+   q.operationalHold=true;q.publicationStatus='held';q.validationHold=q.groundedReservation?'GROUNDED · reserva interna de Dirección. No se publica a pilotos ni autoriza el vuelo.':E.typeOf(q)==='charter'?'No se publica automáticamente: los vuelos chárter conservan su aeronave y requieren revisión manual de Dirección.':'No se publica: '+q.aircraft+' no estaba operativa a las 8:00 p. m. o ahora no está operativa.';q.relocationPending=true;displaced.push(copy(q));
   }else if(q.operationalHold){delete q.operationalHold;delete q.validationHold;delete q.relocationPending;if(q.publicationStatus==='held')delete q.publicationStatus;}
  }
  // Move flights with fewer eligible alternatives first so flexible flights do
@@ -205,7 +235,7 @@ function relocateFixedFlights(state,now){
  });
  let relocated=0;
  for(const original of displaced){
-  if(E.typeOf(original)==='charter')continue;
+  if(E.typeOf(original)==='charter'||original.groundedReservation)continue;
   const options=E.allowedForType(state,E.typeOf(original)).map(id=>state.aircraft.find(a=>a.id===id)).filter(a=>a&&a.id!==original.aircraft&&E.assignmentEligible(a,state)&&E.compatible(state,original,a));
   let replacement=null;
   for(const aircraft of options){
@@ -291,6 +321,20 @@ function publish(data,dateValue,now){
  const d=day(data,dateValue);if(d.published)return false;
  if(!d.draftPlan)d.draftPlan=calculatedDraftPlan(data,dateValue,now).plan;
  const state=stateFor(data,dateValue,now);state.confirmed=copy(d.draftPlan.assignments);state.lastResults=copy(d.draftPlan.results);
+ const autoCancelled=state.confirmed.filter(q=>q.groundedReservation&&state.aircraft.find(a=>a.id===q.aircraft)?.status!=='operativo');
+ if(autoCancelled.length){
+  d.cancelled ||= [];d.cancelledFlights ||= [];d.groundedCancellations ||= [];
+  for(const flight of autoCancelled){
+   const status=state.aircraft.find(a=>a.id===flight.aircraft)?.status||'sin registrar',label=status==='grounded'?'GROUNDED':status==='mantenimiento'?'MANTENIMIENTO':status.toUpperCase();
+   const reason='Cancelado automáticamente: '+flight.aircraft+' seguía '+label+' a las 8:15 p. m.; solo se publica si está operativa.';
+   const item={id:'grounded-'+hash([dateValue,flight.id]).slice(0,18),flightId:flight.id,aircraft:flight.aircraft,aircraftStatus:status,pilot:flight.pilot,pilotName:state.pilots.find(p=>p.id===flight.pilot)?.name||'',start:flight.start,end:flight.end,flightType:E.typeOf(flight),reason,cancelledAt:now};
+   d.groundedCancellations.push(item);d.cancelledFlights.push(item);const cancelledId=flight.sourceRequestId||flight.id;if(!d.cancelled.includes(cancelledId))d.cancelled.push(cancelledId);
+   const resultIndex=state.lastResults.findIndex(row=>row.id===flight.id||row.id===flight.sourceRequestId),result={id:flight.id,pilot:flight.pilot,aircraft:flight.aircraft,assignedAircraft:flight.aircraft,status:'cancelled',reason};
+   if(resultIndex>=0)state.lastResults[resultIndex]={...state.lastResults[resultIndex],...result};else state.lastResults.push(result);
+  }
+  const cancelledIds=new Set(autoCancelled.map(q=>q.id));state.confirmed=state.confirmed.filter(q=>!cancelledIds.has(q.id));
+ }
+ for(const flight of state.confirmed){const aircraft=state.aircraft.find(a=>a.id===flight.aircraft);if(flight.groundedReservation&&aircraft?.status==='operativo'){flight.restoredAfterCutoff=flight.aircraft;delete flight.groundedReservation;delete flight.operationalHold;delete flight.validationHold;delete flight.relocationPending;if(flight.publicationStatus==='held')delete flight.publicationStatus;}}
  const cutoffAircraft=arr(d.draftPlan.operationalAircraftIds),ineligible=state.confirmed.find(q=>{const a=state.aircraft.find(a=>a.id===q.aircraft),authorizedAfterCutoff=q.restoredAfterCutoff===q.aircraft||q.directorOperationalOverride===q.aircraft;return !q.operationalHold&&(!cutoffAircraft.includes(q.aircraft)&&!authorizedAfterCutoff||a?.status!=='operativo');});
  if(ineligible){const a=state.aircraft.find(a=>a.id===ineligible.aircraft),label=a?.status==='grounded'?'GROUNDED':a?.status==='mantenimiento'?'en mantenimiento':'no operativa';error('No se puede publicar: '+ineligible.aircraft+' está '+label+' o no estaba operativa al cierre de las 8:00 p. m. Retira o reasigna ese vuelo en el borrador.');}
  const outside=state.confirmed.find(q=>{const a=state.aircraft.find(a=>a.id===q.aircraft);return !q.operationalHold&&(E.operatingHoursError(q)||E.scheduleWindowError(a,q)||a?.release?.enabled&&a.release.date===dateValue&&!E.covers(a,q,dateValue));});
@@ -317,7 +361,7 @@ function apply(data,actor,body,now){
  const receipt=actor.user.uid+':'+body.actionId,signature=hash({...body,revision:undefined});
  d.receipts ||= [];const prior=d.receipts.find(r=>r.id===receipt);if(prior){if(prior.signature!==signature)error('Identificador reutilizado con datos distintos.');return {duplicate:true};}
  if(action!=='request'||body.id)checkExpected(d,body);
- const state=stateFor(data,dte,now),before=copy(state.confirmed);let emailPublication=null,actionWarning='';
+ const state=stateFor(data,dte,now),before=copy(state.confirmed);let emailPublication=null,emailPublications=[],actionWarning='';
  const requireDirector=()=>{if(!rights.settings)error('Solo un director puede realizar esta operación.');};
  if(action==='settings'){
   requireDirector();validateDateRange(dte,now);const c=setup(data).config ||= {};
@@ -378,14 +422,20 @@ function apply(data,actor,body,now){
    if(editingDraft)state.confirmed=copy(d.draftPlan.assignments);
    const resolved=resolvePerson(data,body.flight,actor,body.actionId,now);state.students=students(data);
    const q={...old,...cleanFlight({...body.flight,...resolved},old?.id||'flight-'+body.actionId,now),fixed:true,createdByRole:rights.role};q.date=dte;
-   const a=state.aircraft.find(a=>a.id===q.aircraft),directorOperationalOverride=editingDraft&&rights.role==='director'&&Array.isArray(state.assignmentAircraftIds)&&a?.status==='operativo'&&!state.assignmentAircraftIds.includes(a.id);
-   assertPilot(data,q,dte,now);const reason=E.directorFlightError(state,q,oldDate===dte?old?.id:undefined,rights.role,{allowCurrentOperational:directorOperationalOverride});if(reason)error(reason);
+   const a=state.aircraft.find(a=>a.id===q.aircraft),directorOperationalOverride=editingDraft&&rights.role==='director'&&Array.isArray(state.assignmentAircraftIds)&&a?.status==='operativo'&&!state.assignmentAircraftIds.includes(a.id),allowGroundedReservation=rights.settings&&rights.role==='director'&&body.allowGroundedReservation===true&&a?.status==='grounded';
+   assertPilot(data,q,dte,now);const reason=E.directorFlightError(state,q,oldDate===dte?old?.id:undefined,rights.role,{allowCurrentOperational:directorOperationalOverride,allowGroundedReservation});if(reason)error(reason);
    if(directorOperationalOverride)q.directorOperationalOverride=q.aircraft;else delete q.directorOperationalOverride;
-   if(editingDraft&&(E.assignmentEligible(a,state)||directorOperationalOverride)){delete q.operationalHold;delete q.validationHold;delete q.relocationPending;delete q.publicationStatus;}if(a.status!=='operativo'&&!body.acknowledge)error('Confirma la alerta de la aeronave no operativa.');
+   if(a.status==='grounded'){
+    if(!allowGroundedReservation||!body.acknowledge)error('Confirma que '+a.id+' seguirá como reserva interna de Dirección mientras esté GROUNDED.');
+    q.groundedReservation=true;q.operationalHold=true;q.publicationStatus='held';q.validationHold='GROUNDED · reserva interna de Dirección. No se publica a pilotos ni autoriza el vuelo.';q.relocationPending=true;q.reason=q.validationHold;
+   }else if(q.groundedReservation){delete q.groundedReservation;delete q.operationalHold;delete q.validationHold;delete q.relocationPending;delete q.publicationStatus;}
+   else if(editingDraft&&(E.assignmentEligible(a,state)||directorOperationalOverride)){delete q.operationalHold;delete q.validationHold;delete q.relocationPending;delete q.publicationStatus;}
+   if(a.status!=='operativo'&&!body.acknowledge)error('Confirma la alerta de la aeronave no operativa.');
    if(oldDate!==dte){source.confirmed=source.confirmed.filter(f=>f.id!==old.id);storeFlights(data,source);day(data,oldDate).revision++;if(source.published)queueModifiedEmail(data,oldDate,now);}
    state.confirmed=state.confirmed.filter(f=>f.id!==q.id);if(editingDraft)q.reason='Ajustado por Dirección en el borrador.';state.confirmed.push(q);
    if(editingDraft)refreshDraftPlan(data,d,dte,state.confirmed,now);else storeFlights(data,state);
    changeNotice(data,old?{...old,date:oldDate}:null,q,state.published||source.published,now,receipt);
+   if(q.groundedReservation&&!state.published)emailPublications.push(...groundedReminderEvents(data,now));
   }else if(action==='cancel-flight'){
   const editingDraft=!!(rights.settings&&!state.published&&d.draftPlan);if(editingDraft)state.confirmed=copy(d.draftPlan.assignments);
   const q=state.confirmed.find(q=>q.id===body.id);if(!q)error('El vuelo ya no existe.');
@@ -416,13 +466,13 @@ function apply(data,actor,body,now){
   const aircraft=state.aircraft.find(a=>a.id===open.aircraft);if(!aircraft||!E.bookable(aircraft,dte)||!E.canChooseFlightType(state,E.typeOf(flight),'pilot',aircraft)||!E.compatible(state,flight,aircraft))error('No estás habilitado para este tipo de vuelo o aeronave.');const metadataError=E.flightDataError(state,flight);if(metadataError)error(metadataError);
   if(E.minutes(flight.end)-E.minutes(flight.start)<E.MIN_ASSIGNMENT_MINUTES)error('El espacio debe durar al menos 1 hora y 30 minutos.');if(!E.flightAvailable(aircraft,flight,dte)||state.confirmed.some(q=>(q.aircraft===flight.aircraft||q.pilot===flight.pilot)&&E.overlaps(q,flight))||E.sameStudentConflict(state.confirmed,flight))error('El espacio ya no está disponible para todo el intervalo o el estudiante tiene otro vuelo.');assertPilot(data,flight,dte,now);
   state.confirmed.push(flight);d.openSlots=d.openSlots.filter(x=>x.id!==open.id);storeFlights(data,state);changeNotice(data,null,flight,state.published,now,receipt,true);
- }else if(action==='publish'){requireDirector();validateDateRange(dte,now);const alreadyPublished=!!d.published;if(publish(data,dte,now)&&!alreadyPublished)emailPublication=publicationEmail(data,dte);}
+ }else if(action==='publish'){requireDirector();validateDateRange(dte,now);const alreadyPublished=!!d.published;if(publish(data,dte,now)&&!alreadyPublished){emailPublication=publicationEmail(data,dte);const cancellationEmail=groundedCancellationEmail(data,dte);if(cancellationEmail)emailPublications.push(cancellationEmail);}}
  else error('Operación de itinerario no válida.');
  d.revision++;if(d.draftPlan&&!d.published)d.draftPlan.sourceRevision=d.revision;d.receipts.push({id:receipt,signature});d.receipts=d.receipts.slice(-250);
  const after=stateFor(data,dte,now).confirmed;
  if(state.published&&!eq(before,after)&&action==='settings')notice(data,{kind:'change',action:'night-update',date:dte,recipients:[{kind:'group',id:'all'}]},now,receipt);
  if(state.published&&!eq(before,after))queueModifiedEmail(data,dte,now);
- return {duplicate:false,...(emailPublication?{emailPublication}:{}),...(actionWarning?{actionWarning}:{})};
+ return {duplicate:false,...(emailPublication?{emailPublication}:{}),...(emailPublications.length?{emailPublications}:{}),...(actionWarning?{actionWarning}:{})};
 }
 function timeFromMinutes(value){return String(Math.floor(value/60)).padStart(2,'0')+':'+String(value%60).padStart(2,'0');}
 // Preserve server-owned requests/config and reject bypass through the legacy generic saver.
@@ -496,6 +546,7 @@ function reconcile(before,data,now,emailEvents=[]){
   if(invalidated){if(!stored.published)stored.revision++;changed=true;}
   const statusChanged=state.aircraft.some(ac=>old.aircraft.find(a=>a.id===ac.id)?.status!==ac.status);
   if(statusChanged&&stored.draftPlan&&!stored.published){recalculateDraftPlan(data,stored,dt,now);stored.revision++;changed=true;}
+  else if(statusChanged&&!stored.published){let reservationChanged=false;for(const flight of state.confirmed.filter(q=>q.groundedReservation)){const aircraft=state.aircraft.find(a=>a.id===flight.aircraft);if(aircraft?.status==='operativo'){flight.restoredAfterCutoff=flight.aircraft;delete flight.operationalHold;delete flight.validationHold;delete flight.relocationPending;if(flight.publicationStatus==='held')delete flight.publicationStatus;}else{flight.operationalHold=true;flight.publicationStatus='held';flight.validationHold='Reserva interna de Dirección · '+aircraft?.status.toUpperCase()+'. No se publica a pilotos ni autoriza el vuelo.';flight.relocationPending=true;}reservationChanged=true;}if(reservationChanged){storeFlights(data,state);stored.revision++;changed=true;}}
  }
  for(const dt of Object.keys(data.itinerary.days||{}).filter(d=>d>=today&&data.itinerary.days[d].published).sort()){
   const state=stateFor(data,dt,now),old=stateFor(before,dt,now);let scheduleChanged=false;const changedAircraft=[];
@@ -525,7 +576,7 @@ function visibleNotices(data,actor,now){
 function view(data,actor,d,now){
  const rights=scope(data,actor);if(!rights.view)error('No tienes permiso para consultar el itinerario.');const state=stateFor(data,d,now);
  if(actor.director&&state.draftPlan&&!state.published){state.confirmed=copy(state.draftPlan.assignments);state.lastResults=copy(state.draftPlan.results);state.draftMode=true;state.draftUpdatedAt=state.draftPlan.updatedAt;state.draftRevision=state.draftPlan.revision;}else delete state.draftPlan;
- if(!actor.director){if(!['Piloto','Administrativo'].includes(actor.account?.role))state.students=[];state.aircraft.forEach(a=>{a.pilots=[];delete a.idleDays;delete a.inspectionPlan;});state.pilots.forEach(p=>{delete p.periodMinutesHonorarios;delete p.periodPriorMinutesHonorarios;delete p.periodMinutesMonth;delete p.periodPriorMinutesMonth;});delete state.prioritySettings;delete state.pilotHoursRange;delete state.pilotHoursRanges;state.confirmed.forEach(q=>{if(q.pilot!==rights.pilot)delete q.delegationNumber;});state.requests=rights.boxes.requests?state.requests.map(q=>{const own=q.pilot===rights.pilot,row=own||rights.role==='admin'?q:{id:q.id,aircraft:q.aircraft,start:q.start,end:q.end,slot:q.slot,status:q.status,pilot:'',flightType:q.flightType};if(!own)delete row.delegationNumber;return row;}):[];
+ if(!actor.director){state.confirmed=state.confirmed.filter(q=>!q.groundedReservation);if(!['Piloto','Administrativo'].includes(actor.account?.role))state.students=[];state.aircraft.forEach(a=>{a.pilots=[];delete a.idleDays;delete a.inspectionPlan;});state.pilots.forEach(p=>{delete p.periodMinutesHonorarios;delete p.periodPriorMinutesHonorarios;delete p.periodMinutesMonth;delete p.periodPriorMinutesMonth;});delete state.prioritySettings;delete state.pilotHoursRange;delete state.pilotHoursRanges;state.confirmed.forEach(q=>{if(q.pilot!==rights.pilot)delete q.delegationNumber;});state.requests=rights.boxes.requests?state.requests.map(q=>{const own=q.pilot===rights.pilot,row=own||rights.role==='admin'?q:{id:q.id,aircraft:q.aircraft,start:q.start,end:q.end,slot:q.slot,status:q.status,pilot:'',flightType:q.flightType};if(!own)delete row.delegationNumber;return row;}):[];
   if(!rights.boxes.flights&&!rights.boxes.planner)state.confirmed=[];
   state.lastResults=state.lastResults.filter(q=>q.pilot===rights.pilot);
  }
@@ -549,5 +600,5 @@ function calendar(data,actor,year,now){
  }
  return {version:1,year,days};
 }
-module.exports={E,date,key,day,setup,stateFor,scope,view,calendar,apply,publish,publicationEmail,createDraftPlan,previewPublicationEmail,queueModifiedEmail,flushModifiedEmail,protect,reconcile,operational,visibleNotices,storeFlights,assertPilot};
+module.exports={E,date,key,day,setup,stateFor,scope,view,calendar,apply,publish,publicationEmail,groundedReminderEvents,groundedCancellationEmail,createDraftPlan,previewPublicationEmail,queueModifiedEmail,flushModifiedEmail,protect,reconcile,operational,visibleNotices,storeFlights,assertPilot};
 

@@ -150,7 +150,42 @@ test('Director saves each Multi aircraft list independently and server enforces 
  assert.equal(M.day(d,date).requests[0].flightType,'multiLey89');assert.equal(M.day(d,date).requests[0].aircraft,'HP880BL');
  apply(d,pilot('p2'),'request',{flight:flight('p2','HP1907',{flightType:'atp'})});assert.equal(M.day(d,date).requests.find(q=>q.flightType==='atp')?.aircraft,'HP880BL');
 });
-test('maintenance may be scheduled with acknowledgement; grounded aircraft cannot be scheduled',()=>{const d=fixture();d.fleet.HP_11BL.status='mantenimiento';assert.throws(()=>apply(d,director,'flight',{flight:flight('p1','HP11BL',{flightType:'charter'})}),/Confirma/);apply(d,director,'flight',{flight:flight('p1','HP11BL',{flightType:'charter'}),acknowledge:true});assert.equal(d.itinerarios[0].aeronave,'HP-11BL');assert.equal(d.fleet.HP_11BL.status,'mantenimiento');const grounded=fixture();grounded.fleet.HP_11BL.status='grounded';assert.throws(()=>apply(grounded,director,'flight',{flight:flight('p1','HP11BL',{flightType:'charter'}),acknowledge:true}),/GROUNDED/);});
+test('maintenance is confirmable and grounded flights require an internal Director reservation',()=>{
+ const d=fixture();d.fleet.HP_11BL.status='mantenimiento';assert.throws(()=>apply(d,director,'flight',{flight:flight('p1','HP11BL',{flightType:'charter'})}),/Confirma/);apply(d,director,'flight',{flight:flight('p1','HP11BL',{flightType:'charter'}),acknowledge:true});assert.equal(d.itinerarios[0].aeronave,'HP-11BL');assert.equal(d.fleet.HP_11BL.status,'mantenimiento');
+ const grounded=fixture();grounded.fleet.HP1186.status='grounded';const reservation=flight('p1','HP1186',{flightType:'socio',socioName:'Vuelo ficticio'});
+ assert.throws(()=>apply(grounded,director,'flight',{flight:reservation,acknowledge:true}),/GROUNDED/);
+ assert.throws(()=>apply(grounded,director,'flight',{flight:reservation,allowGroundedReservation:true}),/Confirma/);
+ apply(grounded,director,'flight',{flight:reservation,acknowledge:true,allowGroundedReservation:true});
+ assert.equal(grounded.itinerarios.length,0,'la reserva interna no se confirma ni se publica al agendar');
+ assert.equal(M.day(grounded,date).held.length,1);assert.equal(M.day(grounded,date).held[0].groundedReservation,true);
+ assert.equal(M.view(grounded,pilot('p1'),date,now).state.confirmed.length,0,'los pilotos no ven la reserva interna');
+ const admin={...pilot('p1'),account:{role:'Administrativo',assignedAt:now}};
+ assert.throws(()=>apply(grounded,admin,'flight',{flight:flight('p1','HP1186',{flightType:'socio',socioName:'Vuelo ficticio'}),acknowledge:true,allowGroundedReservation:true}),/GROUNDED/);
+});
+test('D-2 and D-1 reminders are separate, idempotent, and stop after release',()=>{
+ const d=fixture(),target='2026-10-31';d.fleet.HP1186.status='grounded';
+ const saved=apply(d,director,'flight',{date:target,flight:flight('p1','HP1186',{flightType:'socio',socioName:'Vuelo ficticio'}),acknowledge:true,allowGroundedReservation:true},'2026-10-29T09:00:00-05:00'),d2=saved.emailPublications;
+ assert.equal(d2.length,1);assert.equal(d2[0].groundedReminder.stage,'D-2');assert.deepEqual(d2[0].notificationRoles,['Director','Mecánico']);assert.deepEqual(d2[0].pilotRecipients,[]);
+ assert.equal(M.groundedReminderEvents(d,'2026-10-29T10:00:00-05:00').length,0,'un reintento no duplica D-2');
+ const d1=M.groundedReminderEvents(d,'2026-10-30T09:00:00-05:00');assert.equal(d1.length,1);assert.equal(d1[0].groundedReminder.stage,'D-1');assert.notEqual(d1[0].id,d2[0].id);
+ const old=structuredClone(d);d.fleet.HP1186.status='operativo';assert.equal(M.reconcile(old,d,'2026-10-30T10:00:00-05:00'),true);
+ assert.equal(M.groundedReminderEvents(d,'2026-10-30T11:00:00-05:00').length,0,'no se envía el recordatorio luego de liberar la aeronave');
+});
+test('publication cancels a still-grounded reservation and creates a red alert event',()=>{
+ const d=fixture(),target='2026-10-31';d.fleet.HP1186.status='grounded';
+ apply(d,director,'flight',{date:target,flight:flight('p1','HP1186',{flightType:'socio',socioName:'Vuelo ficticio'}),acknowledge:true,allowGroundedReservation:true});
+ M.createDraftPlan(d,target,'2026-10-30T20:00:00-05:00');assert.equal(M.publish(d,target,'2026-10-30T20:15:00-05:00'),true);
+ assert.equal(d.itinerarios.length,0,'el vuelo no se publica si la aeronave sigue grounded');
+ assert.equal(M.day(d,target).held.length,0);assert.equal(M.day(d,target).groundedCancellations.length,1);
+ const email=M.groundedCancellationEmail(d,target);assert.equal(email.notificationType,'grounded-flight-cancellation');assert.deepEqual(email.notificationRoles,['Director','Piloto','Mecánico']);assert.equal(email.pilotRecipients.length,2);assert.match(email.groundedCancellation.reason,/seguía GROUNDED/);assert.equal(email.flights[0].aircraftStatus,'grounded');
+});
+test('reservation returns to the schedule when the aircraft is released before publication',()=>{
+ const d=fixture(),target='2026-10-31';d.fleet.HP1186.status='grounded';
+ apply(d,director,'flight',{date:target,flight:flight('p1','HP1186',{flightType:'socio',socioName:'Vuelo ficticio'}),acknowledge:true,allowGroundedReservation:true});
+ M.createDraftPlan(d,target,'2026-10-30T20:00:00-05:00');const old=structuredClone(d);d.fleet.HP1186.status='operativo';
+ assert.equal(M.reconcile(old,d,'2026-10-30T20:05:00-05:00'),true);assert.equal(M.publish(d,target,'2026-10-30T20:15:00-05:00'),true);
+ assert.equal(d.itinerarios.length,1);assert.equal(d.itinerarios[0].aeronave,'HP1186');assert.equal(d.itinerarios[0].schedule.groundedReservation,undefined);assert.equal(d.itinerary.days[target].groundedCancellations?.length||0,0);assert.equal(M.groundedCancellationEmail(d,target),null);
+});
 test('admin can create fixed multi but not mono or charter or modify',()=>{const d=fixture(),admin={...pilot('p2'),account:{role:'Administrativo',assignedAt:now}};apply(d,admin,'flight',{flight:flight('p1','HP880BL',{flightType:'multi'})});assert.throws(()=>apply(d,admin,'flight',{flight:flight('p2','HP1784')}),/cargo/);assert.throws(()=>apply(d,admin,'flight',{flight:flight('p2','HP11BL',{flightType:'charter'})}),/Chárter/);assert.throws(()=>apply(d,admin,'flight',{id:d.itinerarios[0].id,flight:flight('p1','HP880BL',{flightType:'multi'})}),/director/);});
 test('legacy scheduled rows and extra fields survive first save untouched',()=>{const d=fixture();d.itinerarios=[{id:1,fecha:date,horaInicio:'21:00',horaFin:'22:00',aeronave:'HP-11BL',piloto:'Unlisted historical pilot',unknownField:{keep:true}}];const original=structuredClone(d.itinerarios[0]);apply(d,director,'settings',{nightEnabled:true});assert.deepEqual(d.itinerarios[0],original);});
 test('night needs two distinct aircraft; cancellation withdraws remaining night flight',()=>{const d=fixture();apply(d,director,'settings',{nightEnabled:true});apply(d,director,'flight',{flight:flight('p1','HP1784',{start:'18:30',end:'20:00'})});assert.equal(d.itinerarios.length,0);assert.equal(M.day(d,date).held.length,1);apply(d,director,'flight',{flight:flight('p2','HP1819',{start:'18:30',end:'20:00',studentId:'student:s2',studentName:'Alumno Dos'})});assert.equal(d.itinerarios.length,2);apply(d,director,'cancel-flight',{id:d.itinerarios[0].id,reason:'Prueba del calendario'});assert.equal(d.itinerarios.length,0);assert.equal(M.day(d,date).held.length,1);});
