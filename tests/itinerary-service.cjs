@@ -38,3 +38,31 @@ test('modified schedule enters the outbox only after ten quiet minutes and only 
  assert.equal(stored.itinerary.days[date].modifiedEmail,undefined);
  await S.flushModified(db,dueAt);assert.equal(Object.keys(db.value.itineraryEmailOutbox).length,1);
 });
+function groundedReservationFixture(target){
+ const fleet=Object.fromEntries(M.E.fleet.map(([id])=>[id==='HP1186'?id:id.replace(/^HP/,'HP_'),{status:id==='HP1186'?'grounded':'operativo'}]));
+ const data={fleet,pilotos:[{id:'pilot',nombre:'Piloto ficticio',email:'pilot@example.test'}],itinerarios:[],school:{students:[{id:'student',name:'Estudiante ficticio'}],personnel:[{id:'mechanic',role:'Mecánico',email:'mechanic@example.test'}]},itinerary:{version:1,config:{},days:{},notices:[]}};
+ const flight={id:'grounded-reservation-1',date:target,aircraft:'HP1186',pilot:'pilot',studentId:'',studentName:'',start:'06:30',end:'09:30',slot:'b1',flightType:'socio',socioName:'Socio ficticio',route:'MPMG - MPCE - MPMG',note:'',fixed:true,created:1,groundedReservation:true,operationalHold:true,publicationStatus:'held',validationHold:'GROUNDED · reserva interna de Dirección. No se publica a pilotos ni autoriza el vuelo.'};
+ M.day(data,target).held=[flight];return data;
+}
+test('daily reminder job atomically queues D-2 and D-1 without duplicate retries',async()=>{
+ const target='2026-12-06',db=database(groundedReservationFixture(target)),now='2026-12-04T09:00:00-05:00';
+ await S.flushGroundedReminders(db,now);const first=db.value,events=Object.values(first.itineraryEmailOutbox||{});
+ assert.equal(events.length,1);assert.equal(events[0].notificationType,'grounded-flight-reminder');assert.equal(events[0].groundedReminder.stage,'D-2');assert.deepEqual(events[0].notificationRoles,['Director','Mecánico']);
+ await S.flushGroundedReminders(db,'2026-12-04T10:00:00-05:00');assert.deepEqual(db.value,first);
+ await S.flushGroundedReminders(db,'2026-12-05T09:00:00-05:00');const next=Object.values(db.value.itineraryEmailOutbox||{});assert.equal(next.length,2);assert.ok(next.some(event=>event.groundedReminder?.stage==='D-1'));
+});
+test('saving a D-1 reservation immediately queues a reminder only to Directors and mechanics',async()=>{
+ const target=M.E.panamaClock(new Date()).tomorrow,data=groundedReservationFixture(target);M.day(data,target).held=[];
+ const db=database(data),command={action:'itinerary-command',command:'flight',date:target,revision:0,configurationRevision:0,actionId:'grounded-reservation-service-001',acknowledge:true,allowGroundedReservation:true,flight:{aircraft:'HP1186',pilot:'pilot',start:'06:30',end:'09:30',slot:'b1',flightType:'socio',socioName:'Socio ficticio',studentId:'student:student',studentName:'Estudiante ficticio',route:'MPMG - MPCE - MPMG',note:''}};
+ await S.handle(db,actor,command);const events=Object.values(db.value.itineraryEmailOutbox||{});
+ assert.equal(events.length,1);assert.equal(events[0].groundedReminder.stage,'D-1');assert.deepEqual(events[0].notificationRoles,['Director','Mecánico']);
+ const saved=JSON.parse(db.value.payload);assert.equal(saved.itinerarios.length,0);assert.equal(M.day(saved,target).held.length,1);
+});
+test('automatic publication enqueues both the public schedule and red cancellation alert atomically',async()=>{
+ const target='2026-12-06',db=database(groundedReservationFixture(target));
+ await S.scheduled(db,'2026-12-05T20:15:00-05:00');const saved=db.value,events=Object.values(saved.itineraryEmailOutbox||{}),payload=JSON.parse(saved.payload);
+ assert.equal(events.length,2);assert.ok(events.some(event=>event.id==='publication-'+target));
+ const cancellation=events.find(event=>event.notificationType==='grounded-flight-cancellation');assert.ok(cancellation);assert.deepEqual(cancellation.notificationRoles,['Director','Piloto','Mecánico']);assert.equal(cancellation.pilotRecipients[0],'pilot@example.test');
+ assert.equal(payload.itinerarios.length,0);assert.equal(payload.itinerary.days[target].groundedCancellations.length,1);
+ await S.scheduled(db,'2026-12-05T20:15:00-05:00');assert.deepEqual(db.value,saved,'reintentos de publicación no duplican cancelación');
+});

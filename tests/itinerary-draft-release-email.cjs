@@ -160,10 +160,11 @@ test('20:00 Director draft is followed by an idempotent 20:15 publication email 
  const unchanged=db.value;await S.scheduled(db,'2026-10-30T20:15:00-05:00');assert.deepEqual(db.value,unchanged,'scheduler retries must not publish or enqueue duplicate emails');
 });
 
-test('Cloud Scheduler jobs are configured for 20:00 draft and 20:15 publication in Panama time',()=>{
+test('Cloud Scheduler jobs run the 20:00 draft, 20:15 publication, and 09:00 grounded reminders in Panama time',()=>{
  const jobs=fs.readFileSync(require.resolve('../functions/itinerary-jobs.js'),'utf8');
  assert.match(jobs,/draftDailyItinerary=onSchedule\(\{schedule:'0 20 \* \* \*',timeZone:'America\/Panama'/);
  assert.match(jobs,/publishDailyItinerary=onSchedule\(\{schedule:'15 20 \* \* \*',timeZone:'America\/Panama'/);
+ assert.match(jobs,/remindGroundedFlightReservations=onSchedule\(\{schedule:'0 9 \* \* \*',timeZone:'America\/Panama'/);
 });
 
 test('published email recipients include every pilot and named mechanic, with a Director-only draft',async()=>{

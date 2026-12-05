@@ -330,13 +330,17 @@ test('Pilot can request every operative or maintenance aircraft, sees the mainte
  assert.match(await form.locator('[data-flight-warning]').textContent(),/MANTENIMIENTO.*Puedes enviar la solicitud/);
  assert.equal(await form.locator('[type=submit]').isEnabled(),true,'maintenance warning does not block the request');
 });
-test('grounded aircraft are omitted from the Director scheduling selector too',async t=>{
- const result=response();result.state.aircraft=result.state.aircraft.map(a=>({...a,status:'operativo'}));result.state.aircraft.find(a=>a.id==='HP1805BLM').status='grounded';
- const page=await app(t);await page.evaluate(result=>resolveRead(result),result);await page.locator('[data-date]').waitFor();
+test('Director can select HP1186 GROUNDED only as an internal reservation with a clear warning',async t=>{
+ const result=response('2026-11-21');result.state.aircraft=result.state.aircraft.map(a=>({...a,status:'operativo'}));result.state.aircraft.find(a=>a.id==='HP1186').status='grounded';result.state.students=[{id:'client:grounded-test',name:'Socio Ficticio',kind:'client'}];
+ const page=await app(t);page.on('dialog',dialog=>dialog.accept());await page.evaluate(result=>resolveRead(result),result);await page.locator('[data-date]').waitFor();
  await page.getByRole('button',{name:'Agendar vuelo',exact:true}).click();const form=page.locator('dialog form');await form.waitFor();
- await form.locator('[name=flightType]').selectOption('socio');
- const options=await form.locator('[name=aircraft] option').evaluateAll(rows=>rows.map(row=>row.value));
- assert.equal(options.includes('HP1805BLM'),false);
+ await form.locator('[name=flightType]').selectOption('socio');const aircraft=form.locator('[name=aircraft]'),option=aircraft.locator('option[value="HP1186"]');
+ assert.equal(await option.count(),1);assert.match(await option.textContent(),/GROUNDED · reserva interna · no volar/);
+ await aircraft.selectOption('HP1186');
+ for(const [i,code]of ['MPMG','MPCE','MPMG'].entries())await form.locator('[name="routePart'+(i+1)+'"]').fill(code);
+ const name=form.locator('[name="studentName"]');await name.fill('Socio');await form.locator('[data-person-suggestion="client:grounded-test"]').click();
+ await page.evaluate(result=>{window.commandResult=result;},result);await page.getByRole('button',{name:'Guardar',exact:true}).click();await page.locator('dialog').waitFor({state:'detached'});
+ const [command]=await page.evaluate(()=>itineraryCommands);assert.equal(command.allowGroundedReservation,true);assert.equal(command.acknowledge,true);assert.equal(command.flight.aircraft,'HP1186');
 });
 test('Director window editor saves exact AM/PM range and labels it for monomotors',async t=>{
  const page=await app(t,390),result=response(),scheduleWindow={start:'08:00',end:'16:00'};

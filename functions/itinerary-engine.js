@@ -318,9 +318,10 @@ function operationalAlerts(scheduleDays,now){
 function directorFlightError(state,q,excludeId,role='director',options={}){
  const a=state.aircraft.find(x=>x.id===q.aircraft),p=state.pilots.find(x=>x.id===q.pilot);
  if(!canSchedule(role,a))return 'Este cargo no puede agendar esta aeronave.';
- if(a?.status==='grounded')return 'La aeronave está GROUNDED y no se puede seleccionar para agendar vuelos.';
+ const groundedReservation=role==='director'&&options.allowGroundedReservation===true&&a?.status==='grounded';
+ if(a?.status==='grounded'&&!groundedReservation)return 'La aeronave está GROUNDED. Dirección debe guardar la reserva interna con alerta.';
  const currentOperationalOverride=options.allowCurrentOperational===true&&a?.status==='operativo';
- if(role==='director'&&Array.isArray(state.assignmentAircraftIds)&&!assignmentEligible(a,state)&&!currentOperationalOverride)return 'Esta aeronave no estaba operativa al cierre de las 8:00 p. m. o ahora no está operativa; no se puede agregar al borrador.';
+ if(role==='director'&&Array.isArray(state.assignmentAircraftIds)&&!assignmentEligible(a,state)&&!currentOperationalOverride&&!groundedReservation)return 'Esta aeronave no estaba operativa al cierre de las 8:00 p. m. o ahora no está operativa; no se puede agregar al borrador.';
  const metadataError=flightDataError(state,q);if(metadataError)return metadataError;
  if(role!=='director'&&(!a||!bookable(a,state.date)))return 'La aeronave no está operativa ni tiene disponibilidad prevista para esta fecha.';
  if(!p||!p.valid||!p.categories.includes(a.category))return 'El piloto no está habilitado para esta aeronave.';

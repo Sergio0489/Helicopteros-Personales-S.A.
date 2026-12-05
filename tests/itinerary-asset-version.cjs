@@ -15,7 +15,7 @@ test('Director and role frames load the repaired itinerary engine through the sa
  assert.notEqual(native[1],'20261112-maintenance-duration-1','Do not retain the older role bundle cache key');
  assert.notEqual(ui[1],'20261125-mobile-route-picker-1','The prior mobile itinerary must refresh its dossier form');
  assert.equal(html.match(/href="itinerary-mobile-fixes\.css\?v=([^"\s]+)"/)?.[1],ui[1],'Keep mobile styles and itinerary script on the same release');
- assert.equal(dashboard[1],'20261205-inventory-stock-priority-2','Director and role cache keys must match the shared app release');
+ assert.equal(dashboard[1],'20261205-grounded-reservation-2','Director and role cache keys must match the shared app release');
  assert.equal(cloud.match(/registroScript\.src='registro\.js\?v=([^']+)'/)?.[1],native[1],'Director and role views must load the same corrected Registro release');
  assert.equal(cloudTag[1],native[1],'Refresh the Director loader together with Registro and role assets');
  const mobile=html.match(/href="itinerary-mobile-fixes\.css\?v=([^"\s]+)"/);

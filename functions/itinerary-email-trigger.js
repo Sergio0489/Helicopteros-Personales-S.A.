@@ -25,7 +25,7 @@ exports.emailPublishedItinerary=onValueCreated({
  if(!recipients.length){
   await saveDeliveryStatus(db,id,publication,recipients);
   logger.error('El horario publicado no tiene destinatarios con correo válido.',{publicationId:id});
-  if(publication.draft===true||publication.notificationType==='aircraft-status')throw Error('El aviso de horario está pendiente: no se pudieron verificar sus destinatarios.');
+  if(publication.draft===true||publication.notificationType==='aircraft-status'||publication.notificationType==='grounded-flight-reminder'||publication.notificationType==='grounded-flight-cancellation')throw Error('El aviso de horario está pendiente: no se pudieron verificar sus destinatarios.');
   await db.ref('dashboard/itineraryEmailOutbox/'+id).remove();return;
  }
  const transport=require('nodemailer').createTransport(cfg.transport);let deliveryError=null;

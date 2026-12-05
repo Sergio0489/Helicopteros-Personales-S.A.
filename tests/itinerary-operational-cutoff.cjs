@@ -170,13 +170,14 @@ test('Charter remains fixed for Director review when its selected aircraft is un
  assert.ok(!M.day(data,date).draftPlan.assignments.some(q=>q.id===official.id&&q.aircraft==='HP880BL'));
 });
 
-test('Director cannot add an aircraft excluded by the saved cutoff; grounded selector is omitted',()=>{
+test('Director cannot add an aircraft excluded by the saved cutoff; grounded selector is limited to internal reservations',()=>{
  const data=fixture(),date='2026-11-25',now='2026-11-24T20:00:00-05:00';
  data.fleet.HP_1907.status='mantenimiento';M.createDraftPlan(data,date,now);
  const state=M.stateFor(data,date,'2026-11-24T20:05:00-05:00'),q={...request('HP1907'),createdByRole:'director'};
  assert.match(E.directorFlightError(state,q),/cierre de las 8:00 p\. m\./);
  const ui=require('node:fs').readFileSync(require.resolve('../itinerary-ui.js'),'utf8');
- assert.match(ui,/function flightAircraftChoices\(state,type,role\)\{return state\.aircraft\.filter\(a=>a\.status!=='grounded'/);
+ assert.match(ui,/function flightAircraftChoices\(state,type,role\)\{return state\.aircraft\.filter\(a=>\(a\.status!=='grounded'\|\|role==='director'\)/);
+ assert.match(ui,/reserva interna · no volar/);
  assert.match(ui,/E\.requestSelectable\(a\)/);assert.match(ui,/MANTENIMIENTO\. Puedes enviar la solicitud/);
 });
 
