@@ -43,8 +43,14 @@ test('Inventory opens with one priority-sorted catalog, color and text states, a
    await page.locator('[data-view="count"]').click();
    await page.locator('[data-count-item="below-a"]').fill('7');
    await page.locator('[data-view="stock"]').click();
-   await page.locator('[data-catalog-search]').fill('en el mínimo');
-   assert.deepEqual(await all.evaluateAll(rows=>rows.map(r=>r.dataset.catalogItemId)),['minimum-a','minimum-z']);
+   for(const [query,expected] of [
+    ['bajo minimo',['below-a','below-z']],['bajo mínimo',['below-a','below-z']],
+    ['en el minimo',['minimum-a','minimum-z']],['en el mínimo',['minimum-a','minimum-z']],
+    ['arbol',['below-a']],['árbol',['below-a']],['08',['below-a']]
+   ]){
+    await page.locator('[data-catalog-search]').fill(query);
+    assert.deepEqual(await all.evaluateAll(rows=>rows.map(r=>r.dataset.catalogItemId)),expected,query);
+   }
    await page.locator('[data-catalog-show-all]').click();
    assert.equal(await all.count(),9);
    await page.locator('[data-view="count"]').click();
