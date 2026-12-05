@@ -4,6 +4,7 @@
  const rows=value=>Array.isArray(value)?value:[];
  const amount=value=>Number.isFinite(Number(value))?Number(value):0;
  const key=value=>String(value||'').replace(/[^a-z0-9]/gi,'').toUpperCase();
+ const catalogSearchKey=value=>key(String(value??'').normalize('NFD').replace(/\p{M}/gu,''));
  const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Panama',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
  const iso=value=>{const raw=String(value||'').trim();if(/^\d{4}-\d{2}-\d{2}$/.test(raw))return raw;const match=raw.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);return match?`${match[3]}-${match[2]}-${match[1]}`:'';};
  const dateOf=row=>String(row?.issuedAt||row?.occurredAt||'').slice(0,10);
@@ -230,9 +231,9 @@
   function table(headers,body,emptyMessage){if(!body.length)return `<div class="inventory-empty">${esc(emptyMessage)}</div>`;const labeled=body.map(markup=>{const template=document.createElement('template');template.innerHTML=markup;for(const cell of template.content.querySelectorAll('td'))if(!cell.dataset.label)cell.dataset.label=cell.hasAttribute('colspan')?'Resumen':headers[[...cell.parentElement.children].indexOf(cell)]||'Dato';return template.innerHTML;});return `<table><thead><tr>${headers.map(header=>`<th>${header}</th>`).join('')}</tr></thead><tbody>${labeled.join('')}</tbody></table>`;}
   function renderCatalog(current=data(),counts){
    const inv=inventoryOf(current),items=rows(inv.items),lots=rows(inv.lots),moves=rows(inv.movements);
-   const search=key(panel.querySelector('[data-catalog-search]')?.value||'');
+   const search=catalogSearchKey(panel.querySelector('[data-catalog-search]')?.value||'');
    const entries=items.map(item=>{const stock=stockFor(item,inv),known=stockKnown(item,inv);return {item,stock,known,state:stockState(item,inv,stock,known)};});
-   const catalogItems=entries.filter(({item,state})=>!search||key([item.code,item.description,...rows(item.sourceDescriptions),item.minimumStock==null?'':item.minimumStock,unitNeedsReview(item)?'unidad por revisar':'',stockStates[state].label,state==='minimum'?'en mínimo':''].join(' ')).includes(search)).sort((a,b)=>stockStates[a.state].rank-stockStates[b.state].rank||catalogOrder.compare(a.item.description??'',b.item.description??'')||catalogOrder.compare(a.item.code??'',b.item.code??'')||String(a.item.id).localeCompare(String(b.item.id)));
+   const catalogItems=entries.filter(({item,state})=>!search||catalogSearchKey([item.code,item.description,...rows(item.sourceDescriptions),item.minimumStock==null?'':item.minimumStock,unitNeedsReview(item)?'unidad por revisar':'',stockStates[state].label,state==='minimum'?'en mínimo':''].join(' ')).includes(search)).sort((a,b)=>stockStates[a.state].rank-stockStates[b.state].rank||catalogOrder.compare(a.item.description??'',b.item.description??'')||catalogOrder.compare(a.item.code??'',b.item.code??'')||String(a.item.id).localeCompare(String(b.item.id)));
    const countLabel=panel.querySelector('[data-catalog-count]');if(countLabel)countLabel.textContent=`Mostrando ${catalogItems.length} de ${items.length} productos`;
    const totals=counts||entries.reduce((n,{state})=>{n[state]++;return n;},{below:0,minimum:0,normal:0});
    const lowRegion=panel.querySelector('[data-low-stock]');if(lowRegion)lowRegion.innerHTML=`<span class="inventory-pill inventory-pill-below">${totals.below} bajo mínimo</span> <span class="inventory-pill inventory-pill-minimum">${totals.minimum} en el mínimo</span>`;
