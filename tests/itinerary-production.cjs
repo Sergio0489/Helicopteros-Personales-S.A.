@@ -186,6 +186,43 @@ test('reservation returns to the schedule when the aircraft is released before p
  assert.equal(M.reconcile(old,d,'2026-10-30T20:05:00-05:00'),true);assert.equal(M.publish(d,target,'2026-10-30T20:15:00-05:00'),true);
  assert.equal(d.itinerarios.length,1);assert.equal(d.itinerarios[0].aeronave,'HP1186');assert.equal(d.itinerarios[0].schedule.groundedReservation,undefined);assert.equal(d.itinerary.days[target].groundedCancellations?.length||0,0);assert.equal(M.groundedCancellationEmail(d,target),null);
 });
+test('publication holds a released grounded reservation that conflicts with an existing pilot or aircraft assignment',()=>{
+ const d=fixture(),target='2026-10-31';d.fleet.HP1186.status='grounded';d.itinerary.config.typeRules={privado:['HP1907']};
+ apply(d,pilot('p1'),'request',{date:target,flight:flight('p1','HP1907',{studentId:'student:s1',studentName:'Alumno Uno'})});
+ apply(d,director,'flight',{date:target,flight:flight('p1','HP1186',{flightType:'socio',socioName:'Reserva ficticia',studentId:'student:s2',studentName:'Alumno Dos'}),acknowledge:true,allowGroundedReservation:true});
+ M.createDraftPlan(d,target,'2026-10-30T20:00:00-05:00');const assignments=M.day(d,target).draftPlan.assignments;
+ assert.ok(assignments.some(q=>q.sourceRequestId&&q.aircraft==='HP1907'),'el borrador ya contiene la asignación que debe conservarse');
+ assert.ok(assignments.some(q=>q.groundedReservation),'el borrador conserva la reserva interna');
+ d.fleet.HP1186.status='operativo';M.publish(d,target,'2026-10-30T20:15:00-05:00');
+ const published=d.itinerarios.filter(q=>q.fecha===target),held=M.day(d,target).held;
+ assert.equal(published.length,1);assert.equal(published[0].aeronave,'HP-1907','se preserva la asignación existente');
+ assert.equal(held.length,1);assert.equal(held[0].groundedReservation,true);assert.equal(held[0].operationalHold,true);
+ assert.match(held[0].validationHold,/cruce de piloto/);assert.match(held[0].validationHold,/Dirección debe revisar/);
+ assert.ok(M.view(d,director,target,now).state.confirmed.some(q=>q.groundedReservation&&q.validationHold),'el conflicto sigue visible para Dirección');
+ assert.equal(M.view(d,pilot('p1'),target,now).state.confirmed.some(q=>q.groundedReservation),false,'la reserva retenida no se muestra como vuelo al piloto');
+ assert.ok(M.day(d,target).results.some(row=>row.status==='review'&&/cruce de piloto/.test(row.reason)),'la publicación señala el conflicto para revisión');
+});
+test('publication preserves the existing assignment when a released grounded reservation overlaps the same aircraft',()=>{
+ const d=fixture(),target='2026-10-31';d.fleet.HP1186.status='grounded';
+ apply(d,pilot('p2'),'request',{date:target,flight:flight('p2','HP1907',{studentId:'student:s1',studentName:'Alumno Uno'})});
+ apply(d,director,'flight',{date:target,flight:flight('p1','HP1186',{flightType:'socio',socioName:'Reserva ficticia',studentId:'student:s2',studentName:'Alumno Dos'}),acknowledge:true,allowGroundedReservation:true});
+ M.createDraftPlan(d,target,'2026-10-30T20:00:00-05:00');const existing=M.day(d,target).draftPlan.assignments.find(q=>q.sourceRequestId);assert.ok(existing);
+ existing.aircraft='HP1186';existing.restoredAfterCutoff='HP1186';d.fleet.HP1186.status='operativo';
+ M.publish(d,target,'2026-10-30T20:15:00-05:00');
+ assert.equal(d.itinerarios.length,1);assert.equal(d.itinerarios[0].aeronave,'HP1186','se conserva el vuelo que ya estaba asignado a la aeronave');
+ const [held]=M.day(d,target).held;assert.equal(held.groundedReservation,true);assert.match(held.validationHold,/cruce de aeronave/);
+});
+test('releasing a grounded reservation on an already published day persists it for the pilot and simulated schedule email',()=>{
+ const d=fixture(),target='2026-10-31';d.fleet.HP1186.status='grounded';M.day(d,target).published=true;M.day(d,target).publishedAt='2026-10-30T12:00:00-05:00';
+ apply(d,director,'flight',{date:target,flight:flight('p1','HP1186',{flightType:'socio',socioName:'Reserva ficticia'}),acknowledge:true,allowGroundedReservation:true});
+ assert.equal(d.itinerarios.filter(q=>q.fecha===target).length,0);assert.equal(M.day(d,target).held.length,1);
+ const before=structuredClone(d),emailEvents=[];d.fleet.HP1186.status='operativo';
+ assert.equal(M.reconcile(before,d,'2026-10-30T14:00:00-05:00',emailEvents),true);
+ const persisted=d.itinerarios.find(q=>q.fecha===target&&q.aeronave==='HP1186');assert.ok(persisted);assert.equal(persisted.schedule.groundedReservation,undefined);
+ const pilotView=M.view(d,pilot('p1'),target,'2026-10-30T14:00:00-05:00').state.confirmed;assert.ok(pilotView.some(q=>q.id===persisted.id),'la vista del piloto incluye el vuelo ya liberado');
+ const email=M.publicationEmail(d,target);assert.equal(email.flights.length,1);assert.equal(email.flights[0].aircraft,'HP1186');
+ const update=emailEvents.find(event=>event.notificationType==='aircraft-status')?.followups?.[0];assert.ok(update?.flights.some(row=>row.aircraft==='HP1186'),'reconcile prepara una actualización simulada con el vuelo');
+});
 test('admin can create fixed multi but not mono or charter or modify',()=>{const d=fixture(),admin={...pilot('p2'),account:{role:'Administrativo',assignedAt:now}};apply(d,admin,'flight',{flight:flight('p1','HP880BL',{flightType:'multi'})});assert.throws(()=>apply(d,admin,'flight',{flight:flight('p2','HP1784')}),/cargo/);assert.throws(()=>apply(d,admin,'flight',{flight:flight('p2','HP11BL',{flightType:'charter'})}),/Chárter/);assert.throws(()=>apply(d,admin,'flight',{id:d.itinerarios[0].id,flight:flight('p1','HP880BL',{flightType:'multi'})}),/director/);});
 test('legacy scheduled rows and extra fields survive first save untouched',()=>{const d=fixture();d.itinerarios=[{id:1,fecha:date,horaInicio:'21:00',horaFin:'22:00',aeronave:'HP-11BL',piloto:'Unlisted historical pilot',unknownField:{keep:true}}];const original=structuredClone(d.itinerarios[0]);apply(d,director,'settings',{nightEnabled:true});assert.deepEqual(d.itinerarios[0],original);});
 test('night needs two distinct aircraft; cancellation withdraws remaining night flight',()=>{const d=fixture();apply(d,director,'settings',{nightEnabled:true});apply(d,director,'flight',{flight:flight('p1','HP1784',{start:'18:30',end:'20:00'})});assert.equal(d.itinerarios.length,0);assert.equal(M.day(d,date).held.length,1);apply(d,director,'flight',{flight:flight('p2','HP1819',{start:'18:30',end:'20:00',studentId:'student:s2',studentName:'Alumno Dos'})});assert.equal(d.itinerarios.length,2);apply(d,director,'cancel-flight',{id:d.itinerarios[0].id,reason:'Prueba del calendario'});assert.equal(d.itinerarios.length,0);assert.equal(M.day(d,date).held.length,1);});
