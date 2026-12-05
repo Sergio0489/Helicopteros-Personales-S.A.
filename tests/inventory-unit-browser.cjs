@@ -38,6 +38,7 @@ let data={inventory:baseInventory,fleet:{HP_TEST:{status:'operativo'}}};
    const ambiguous=page.locator('[data-catalog-item-id="legacy-item"]');
    assert.match(await ambiguous.innerText(),/Unidad por revisar|Revisión de unidad/);
    assert.match(await ambiguous.innerText(),/Unidad por revisar; cálculos pausados/);
+   await page.locator('.inventory-overview summary').click();
    assert.match(await page.locator('[data-inventory-summary]').innerText(),/Revisión pendiente/);
    assert.equal(await page.locator('[data-new-issue] select[name="itemId"] option[value="legacy-item"]').count(),0);
    assert.equal(await page.locator('[data-receipt-product] option[value="legacy-item"]').count(),0);
