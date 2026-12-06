@@ -1062,7 +1062,7 @@ async function recibirPieza(idx, mi, pi) {
   if (!saved) state[idx] = previous;
   renderMaintList(idx, state[idx].mantenimiento);
   renderSeguimiento(idx);
-  renderBitacoraPedidos(idx);
+  if(typeof renderBitacoraPedidos==='function')renderBitacoraPedidos(idx);
 }
 
 function setLogbookViewport(container,entries=Array.from(container?.children||[]),leadingHeight=0) {
