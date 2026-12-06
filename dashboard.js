@@ -1062,7 +1062,7 @@ async function recibirPieza(idx, mi, pi) {
   if (!saved) state[idx] = previous;
   renderMaintList(idx, state[idx].mantenimiento);
   renderSeguimiento(idx);
-  if(typeof renderBitacoraPedidos==='function')renderBitacoraPedidos(idx);
+  renderBitacoraPedidos(idx);
 }
 
 function setLogbookViewport(container,entries=Array.from(container?.children||[]),leadingHeight=0) {
@@ -1243,7 +1243,7 @@ async function resolverTarea(idx, mi) {
   aircraftDirty.delete(idx);
   renderMaintList(idx, state[idx].mantenimiento);
   renderBitacora(idx, state[idx].mantenimiento);
-  renderBitacoraPedidos(idx);
+  if(typeof renderBitacoraPedidos==='function')renderBitacoraPedidos(idx);
   const msg=document.getElementById('save-msg-'+idx);
   if(msg){msg.textContent='✓ Guardado';msg.style.color='var(--ok)';msg.style.opacity='1';setTimeout(()=>msg.style.opacity='0',2500);}
   updateUndoButtons();
