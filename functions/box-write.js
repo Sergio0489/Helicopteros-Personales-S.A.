@@ -8,7 +8,7 @@ const aircraft={identity:words('serial year voltaje component_schema_v2'),motor:
 function boxFor(path,root){
  const [top,key,field]=path;
  if(top==='fleet'){
-  if(field==='mantenimiento'){const item=root.fleet?.[key]?.mantenimiento?.[path[3]];if(path[4]==='piezas')return ['aeronaves','tracking'];return ['aeronaves',item?.resuelto?'maintenance':'pending'];}
+  if(field==='mantenimiento'){const item=root.fleet?.[key]?.mantenimiento?.[path[3]];if(path[4]==='piezas'&&['unitPriceCents','totalCostCents','purchaseMovementId'].includes(String(path[6])))return ['inventario','costs'];return ['aeronaves',item?.resuelto?'maintenance':'pending'];}
   if(field?.startsWith('emerg_'))return ['aeronaves','emergency'];
   for(const [box,fields]of Object.entries(aircraft))if(fields.has(field))return ['aeronaves',box];
  }
@@ -16,6 +16,7 @@ function boxFor(path,root){
  if(top==='pilotos')return ['pilotos',['licencia','numeroLicencia','tipo','habilitaciones','licenseTypes','instructorRatings','instructorExpiry','rpaInstructor','rpaInstructorExpiry'].includes(field)?'licenses':['medico','medicoClase','charter','escuela','verificaciones'].includes(field)?'documents':'pilots'];
  if(top==='itinerarios')return ['itinerario','flights'];
  if(top==='inventory'){
+  if(key==='aircraftExpenses')return ['inventario',path.some(part=>['unitPriceCents','costCents'].includes(String(part)))?'costs':'issues'];
   if(key==='legacyImport')return ['inventario','migration'];
   if(path.some(part=>/ByUid$/.test(String(part))))return ['inventario','migration'];
   if(key==='reorderRequests'||key==='reorderEvents')return ['inventario','lots'];
@@ -128,6 +129,8 @@ function applyChanges(current,before,after,policy,account){
  const result=merge(root,before,after,[]);
  require('./inspection-records').protectDeletion(current,result,account);
  require('./inspection-resets').protect(current,result,account);
+ require('./maintenance-parts').prepareClose(current,result,account,new Date().toISOString());
+ require('./maintenance-parts').protect(current,result);
  require('./inventory').protect(current,result,account);
  require('./honorarios').protect(current,result);
  require('./honorarios').applyNewEntries(current,result,account);

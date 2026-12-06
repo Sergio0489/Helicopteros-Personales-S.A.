@@ -84,14 +84,17 @@ function projectPage(data,account,policy,page){
  if(page==='estadisticas'){add('Estadísticas generales',entryRows);add('Estadísticas para AAC',entryRows);add('Estadísticas Helicópteros Personales',entryRows);}
  if(page==='inventario'){
   const inventory=data.inventory||{},items=arr(inventory.items),lots=arr(inventory.lots),movements=arr(inventory.movements);
-  const canSeeCosts=policy.inventario?.boxes?.costs?.view===true,lotFields='id itemId source batchId lotNumber receivedAt supplier quantity receivedByName purchaseRequestId manufacturerLot condition expiresAt certificateReference'+(canSeeCosts?' batchTotalCents unitPriceCents totalCostCents unitCostCents':''),movementFields='id type itemId lotId code description quantity aircraft rawAircraft occurredAt issuedAt deliveredBy receivedBy maintenanceReference recordedAt recordedByName sourceSheet sourceRow'+(canSeeCosts?' costCents unitCostCentsSnapshot':'');
+  const canSeeCosts=policy.inventario?.boxes?.costs?.view===true,lotFields='id itemId source batchId lotNumber receivedAt supplier quantity receivedByName purchaseRequestId manufacturerLot condition expiresAt certificateReference'+(canSeeCosts?' batchTotalCents unitPriceCents totalCostCents unitCostCents':''),movementFields='id type itemId lotId code description quantity aircraft rawAircraft occurredAt issuedAt deliveredBy receivedBy maintenanceReference recordedAt recordedByName sourceSheet sourceRow'+(canSeeCosts?' costCents unitCostCentsSnapshot':''),expenseFields='id type itemId code description quantity unit aircraft supplier occurredAt maintenanceDate maintenanceReference maintenanceTaskId maintenancePieceId recordedAt recordedByName'+(canSeeCosts?' unitPriceCents costCents currency':'');
   add('Catálogo de productos',items.map(item=>fields(item,'id code description unit active minimumStock traceabilityMode needsReconciliation reportedLegacyBalance stockCountedAt')));
   add('Entradas por lote',lots.map(lot=>fields(lot,lotFields)));
   add('Entradas por lote',arr(inventory.reorderRequests).map(request=>fields(request,'id itemId quantity reason createdAt createdByName')));
   add('Entradas por lote',arr(inventory.reorderEvents).map(event=>fields(event,'id requestId type supplier reference occurredAt recordedByName')));
   add('Asignaciones a aeronaves',movements.map(row=>fields(row,movementFields)));
   add('Informe por aeronave',movements.map(row=>fields(row,movementFields)));
+  add('Asignaciones a aeronaves',arr(inventory.aircraftExpenses).map(row=>fields(row,expenseFields)));
+  add('Informe por aeronave',arr(inventory.aircraftExpenses).map(row=>fields(row,expenseFields)));
   add('Costos y contabilidad',lots.map(lot=>fields(lot,'id itemId source batchId batchTotalCents receivedAt supplier quantity unitPriceCents totalCostCents unitCostCents')));
+  add('Costos y contabilidad',arr(inventory.aircraftExpenses).map(row=>fields(row,'id aircraft code description quantity unit supplier maintenanceDate unitPriceCents costCents currency maintenanceReference')));
  }
  // Derived alerts and balances must use the application's exact calculation engine.
  // Never expose all source records as a shortcut for these summaries.
