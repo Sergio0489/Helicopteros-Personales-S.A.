@@ -43,8 +43,9 @@ function prepareClose(beforeData,afterData,account={},now=new Date().toISOString
   const prior=beforeTasks.get(taskId)?.task;
   if(!row.task.resuelto||prior?.resuelto)continue;
   row.task.id ||= taskId;
-  for(const piece of list(row.task.piezas)){
+  for(const [pieceIndex,piece] of list(row.task.piezas).entries()){
    if(piece?.workflowVersion!==1)continue;
+   piece.id ||= `legacy-piece:${taskId}:${pieceIndex}`;
    if(!piece.id||String(piece.id).length>160||!String(piece.nombre||'').trim()||String(piece.nombre).trim().length>240)throw Error('Completa el nombre de cada pieza antes de cerrar la tarea.');
    if(piece.tipo==='inventario'){
     const linked=issueForPiece(afterData,piece);
@@ -55,7 +56,8 @@ function prepareClose(beforeData,afterData,account={},now=new Date().toISOString
    }
    if(piece.tipo!=='pedido')throw Error('Selecciona si la pieza va por pedido o se entrega desde inventario.');
    const quantity=Number(piece.quantity),unitPriceCents=piece.unitPriceCents;
-   if(!validDay(piece.fecha_pedido)||!textSupplier(piece.proveedor)||!Number.isFinite(quantity)||quantity<=0||!Number.isSafeInteger(unitPriceCents)||unitPriceCents<0)throw Error('Cada pieza por pedido necesita fecha, proveedor, cantidad y precio unitario válidos.');
+   if(!validDay(piece.fecha_pedido)||!textSupplier(piece.proveedor)||!Number.isFinite(quantity)||quantity<=0)throw Error('Cada pieza por pedido necesita fecha, proveedor y cantidad válidos.');
+   if(!Number.isSafeInteger(unitPriceCents)||unitPriceCents<0)throw Error('Un usuario con permiso de costos debe registrar el precio unitario antes de cerrar la tarea.');
    if(piece.estado!=='recibida'||!validDay(piece.fecha_recibida))throw Error('Marca como recibidas todas las piezas pedidas e indica la fecha en que llegaron antes de cerrar la tarea.');
    const movementId='maintenance-order:'+piece.id;
    const expected=expectedPurchase(row,piece,now,account),existing=expensesById.get(movementId);

@@ -884,11 +884,20 @@ function inventoryBalanceIndex(inventory={}){
   return {availableByLot,availableByItem};
 }
 
+function ensureMaintenanceIdentifiers(task,piece,idx,mi,pi){
+  const makeId=(kind,position)=>globalThis.crypto?.randomUUID?.()||`${kind}-${Date.now()}-${idx}-${mi}-${position}`;
+  if(task&&(task.id==null||String(task.id).trim()===''))task.id=makeId('maintenance-task','task');
+  if(piece&&(piece.id==null||String(piece.id).trim()===''))piece.id=makeId('maintenance-piece',pi);
+  return {taskId:task?.id,pieceId:piece?.id};
+}
+
 function changePieceMode(idx,mi,pi,value){
-  const piece=state[idx]?.mantenimiento?.[mi]?.piezas?.[pi];if(!piece||piece.inventoryMovementIds?.length)return;
+  const task=state[idx]?.mantenimiento?.[mi],piece=task?.piezas?.[pi];if(!task||!piece||piece.inventoryMovementIds?.length)return;
+  ensureMaintenanceIdentifiers(task,piece,idx,mi,pi);
   piece.workflowVersion=1;piece.tipo=value==='inventario'?'inventario':'pedido';
   piece.estado=value==='recibido'?'recibida':value==='inventario'?'inventario':'pedida';
   if(value==='inventario'){piece.inventorySearch=piece.inventoryItemLabel||'';piece.quantity??=1;piece.fecha_consumo||=panamaISO();}
+  aircraftDirty.add(idx);updateUndoButtons();
   renderMaintList(idx,state[idx].mantenimiento);renderSeguimiento(idx);
 }
 
@@ -900,6 +909,8 @@ async function confirmInventoryPiece(idx,mi,pi){
   if(!item||item.active===false||item.needsReconciliation||inventoryUnitNeedsReview(item)){alert('Selecciona un producto activo y con unidad revisada.');return false;}
   if(!Number.isFinite(quantity)||quantity<=0||!/^\d{4}-\d{2}-\d{2}$/.test(issueDate)||!piece.deliveredBy?.trim()||!piece.receivedBy?.trim()){alert('Completa cantidad, fecha, quién entrega y quién recibe.');return false;}
   const stock=lots.reduce((sum,row)=>sum+row.available,0);if(quantity>stock+1e-9){alert(`Existencia insuficiente. Disponible: ${stock} ${item.unitLabel||item.unit||'unidad'}.`);return false;}
+  ensureMaintenanceIdentifiers(task,piece,idx,mi,pi);
+  const deliveredBy=String(piece.deliveredBy).trim(),receivedBy=String(piece.receivedBy).trim();
   let remaining=quantity;const allocations=[];for(const row of lots){if(remaining<=1e-9)break;const amount=Math.min(remaining,row.available);allocations.push({...row,quantity:amount});remaining-=amount;}
   const knownCost=allocations.every(row=>Number.isFinite(row.lot.unitCostCents)),totalCents=knownCost?allocations.reduce((sum,row)=>sum+Math.round(row.quantity*row.lot.unitCostCents),0):null;
   const lotSummary=allocations.map(row=>`${row.lot.lotNumber||'Lote'} (${row.lot.supplier||'sin proveedor'}): ${row.quantity}`).join('\n');
@@ -910,8 +921,8 @@ async function confirmInventoryPiece(idx,mi,pi){
   const nextAircraft=decodeAircraft(next.fleet[aircraftKey(aircraft.reg)]||state[idx]);nextAircraft.mantenimiento=structuredClone(state[idx].mantenimiento||[]);const nextTask=(nextAircraft.mantenimiento||[]).find(row=>row.id===task.id);
   if(!nextTask)throw Error('La tarea cambió. Actualiza la página.');
   const nextPiece=(nextTask.piezas||[]).find(row=>row.id===piece.id);if(!nextPiece)throw Error('La pieza ya no existe.');
-  const movementIds=[];for(const allocation of allocations){const id=globalThis.crypto?.randomUUID?.()||`maintenance-issue-${Date.now()}-${movementIds.length}`;movementIds.push(id);next.inventory.movements.push({id,type:'issue',itemId:item.id,lotId:allocation.lot.id,quantity:allocation.quantity,aircraft:aircraft.reg,deliveredBy:piece.deliveredBy.trim(),receivedBy:piece.receivedBy.trim(),maintenanceReference:String(task.nombre||task.id).slice(0,180),maintenanceTaskId:String(task.id),maintenancePieceId:String(piece.id),maintenanceDate:issueDate});}
-  Object.assign(nextPiece,{workflowVersion:1,tipo:'inventario',estado:'inventario',inventoryMovementIds:movementIds,inventoryItemId:item.id,inventoryItemLabel:item.code+' · '+item.description,quantity,fecha_consumo:issueDate,unit:item.unitLabel||item.unit||'unidad'});next.fleet[aircraftKey(aircraft.reg)]=nextAircraft;
+  const movementIds=[];for(const allocation of allocations){const id=globalThis.crypto?.randomUUID?.()||`maintenance-issue-${Date.now()}-${movementIds.length}`;movementIds.push(id);next.inventory.movements.push({id,type:'issue',itemId:item.id,lotId:allocation.lot.id,quantity:allocation.quantity,aircraft:aircraft.reg,deliveredBy,receivedBy,maintenanceReference:String(task.nombre||task.id).slice(0,180),maintenanceTaskId:String(task.id),maintenancePieceId:String(piece.id),maintenanceDate:issueDate});}
+  Object.assign(nextPiece,{workflowVersion:1,tipo:'inventario',estado:'inventario',inventoryMovementIds:movementIds,inventoryItemId:item.id,inventoryItemLabel:item.code+' · '+item.description,quantity,fecha_consumo:issueDate,deliveredBy,receivedBy,unit:item.unitLabel||item.unit||'unidad'});next.fleet[aircraftKey(aircraft.reg)]=nextAircraft;
   try{await window.HPInventoryCommit(next);state[idx].mantenimiento=structuredClone(nextAircraft.mantenimiento);state[idx].mantenimiento[mi]=structuredClone(nextTask);renderMaintList(idx,state[idx].mantenimiento);renderSeguimiento(idx);renderBitacoraPedidos(idx);updateUndoButtons();return true;}
   catch(error){alert(error.message||'No se pudo descontar el inventario.');renderMaintList(idx,state[idx].mantenimiento);return false;}
 }
@@ -1029,9 +1040,12 @@ function updatePieza(idx, mi, pi, key, val) {
 }
 
 function addPieza(idx, mi) {
-  state[idx].mantenimiento[mi].id ||= globalThis.crypto?.randomUUID?.()||`maintenance-task-${Date.now()}-${mi}`;
-  if (!state[idx].mantenimiento[mi].piezas) state[idx].mantenimiento[mi].piezas = [];
-  state[idx].mantenimiento[mi].piezas.push({ id:globalThis.crypto?.randomUUID?.()||`maintenance-piece-${Date.now()}-${mi}`,workflowVersion:1,nombre:'',tipo:'pedido',estado:'pedida',quantity:1,fecha_pedido:'',proveedor:'',unitPriceCents:null });
+  const task=state[idx]?.mantenimiento?.[mi];if(!task)return;
+  if (!task.piezas) task.piezas = [];
+  const piece={workflowVersion:1,nombre:'',tipo:'pedido',estado:'pedida',quantity:1,fecha_pedido:'',proveedor:''};
+  ensureMaintenanceIdentifiers(task,piece,idx,mi,task.piezas.length);
+  if(maintenancePermission('inventario','costs','edit'))piece.unitPriceCents=null;
+  task.piezas.push(piece);
   aircraftDirty.add(idx);updateUndoButtons();
   renderMaintList(idx, state[idx].mantenimiento);
   // Re-open piezas section
@@ -1055,8 +1069,9 @@ async function recibirPieza(idx, mi, pi) {
   const previous = structuredClone(state[idx]);
   pieza.workflowVersion=1;pieza.tipo='pedido';
   if(!String(pieza.nombre||'').trim()||!/^\d{4}-\d{2}-\d{2}$/.test(pieza.fecha_pedido||'')||!String(pieza.proveedor||'').trim()||!Number.isFinite(Number(pieza.quantity))||Number(pieza.quantity)<=0){alert('Completa el nombre de la pieza, la fecha del pedido, el proveedor y una cantidad válida.');return;}
-  if(maintenancePermission('inventario','costs','view')&&(!Number.isSafeInteger(pieza.unitPriceCents)||pieza.unitPriceCents<0)){alert('Ingresa el precio unitario de la pieza en USD.');return;}
+  if(maintenancePermission('inventario','costs','edit')&&(!Number.isSafeInteger(pieza.unitPriceCents)||pieza.unitPriceCents<0)){alert('Ingresa el precio unitario de la pieza en USD.');return;}
   if(pieza.estado==='recibida'&&!/^\d{4}-\d{2}-\d{2}$/.test(pieza.fecha_recibida||'')){alert('Indica la fecha real en que llegó la pieza.');return;}
+  ensureMaintenanceIdentifiers(state[idx].mantenimiento[mi],pieza,idx,mi,pi);
   pieza.estado ||= 'pedida';
   const saved = await savePanel(idx);
   if (!saved) state[idx] = previous;
@@ -1217,7 +1232,8 @@ async function resolverTarea(idx, mi) {
     if(!String(piece.nombre||'').trim()){alert('Completa el nombre de cada pieza antes de cerrar la tarea.');return false;}
     if(piece.tipo==='inventario'&&(!Array.isArray(piece.inventoryMovementIds)||!piece.inventoryMovementIds.length)){alert('Confirma el descuento del artículo del inventario antes de cerrar la tarea.');return false;}
     if(piece.tipo==='pedido'&&(piece.estado!=='recibida'||!/^\d{4}-\d{2}-\d{2}$/.test(piece.fecha_recibida||''))){alert('Registra la fecha de recepción de todas las piezas por pedido antes de cerrar la tarea.');return false;}
-    if(piece.tipo==='pedido'&&(!/^\d{4}-\d{2}-\d{2}$/.test(piece.fecha_pedido||'')||!String(piece.proveedor||'').trim()||maintenancePermission('inventario','costs','view')&&(!Number.isSafeInteger(piece.unitPriceCents)||piece.unitPriceCents<0)||!Number.isFinite(Number(piece.quantity))||Number(piece.quantity)<=0)){alert('Cada pieza por pedido necesita fecha, proveedor, cantidad y precio válidos.');return false;}
+    if(piece.tipo==='pedido'&&(!/^\d{4}-\d{2}-\d{2}$/.test(piece.fecha_pedido||'')||!String(piece.proveedor||'').trim()||!Number.isFinite(Number(piece.quantity))||Number(piece.quantity)<=0)){alert('Cada pieza por pedido necesita fecha, proveedor y cantidad válidos.');return false;}
+    if(piece.tipo==='pedido'&&(!Number.isSafeInteger(piece.unitPriceCents)||piece.unitPriceCents<0)){alert('Antes de cerrar, un usuario con permiso de costos debe registrar el precio unitario de cada pieza por pedido.');return false;}
   }
   const resolution=await requestMaintenanceResolution(reg,task.nombre);if(!resolution)return false;
   const before=structuredClone(state[idx]);
