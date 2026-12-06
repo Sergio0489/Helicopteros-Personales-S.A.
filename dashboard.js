@@ -1233,7 +1233,7 @@ async function resolverTarea(idx, mi) {
     if(piece.tipo==='inventario'&&(!Array.isArray(piece.inventoryMovementIds)||!piece.inventoryMovementIds.length)){alert('Confirma el descuento del artículo del inventario antes de cerrar la tarea.');return false;}
     if(piece.tipo==='pedido'&&(piece.estado!=='recibida'||!/^\d{4}-\d{2}-\d{2}$/.test(piece.fecha_recibida||''))){alert('Registra la fecha de recepción de todas las piezas por pedido antes de cerrar la tarea.');return false;}
     if(piece.tipo==='pedido'&&(!/^\d{4}-\d{2}-\d{2}$/.test(piece.fecha_pedido||'')||!String(piece.proveedor||'').trim()||!Number.isFinite(Number(piece.quantity))||Number(piece.quantity)<=0)){alert('Cada pieza por pedido necesita fecha, proveedor y cantidad válidos.');return false;}
-    if(piece.tipo==='pedido'&&(!Number.isSafeInteger(piece.unitPriceCents)||piece.unitPriceCents<0)){alert('Antes de cerrar, un usuario con permiso de costos debe registrar el precio unitario de cada pieza por pedido.');return false;}
+    if(piece.tipo==='pedido'&&maintenancePermission('inventario','costs','view')&&(!Number.isSafeInteger(piece.unitPriceCents)||piece.unitPriceCents<0)){alert('Antes de cerrar, un usuario con permiso de costos debe registrar el precio unitario de cada pieza por pedido.');return false;}
   }
   const resolution=await requestMaintenanceResolution(reg,task.nombre);if(!resolution)return false;
   const before=structuredClone(state[idx]);

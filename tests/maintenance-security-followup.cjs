@@ -108,6 +108,34 @@ function testClosingOrderWithoutRecordedCostIsBlocked(){
  assert.throws(()=>maintenanceParts.prepareClose(before,after,{uid:'fictional-user'},'2026-12-03T15:00:00.000Z'),/permiso de costos debe registrar el precio unitario/);
 }
 
+async function closeProjectedMaintenanceOrder(unitPriceCents){
+ const current=fictionalData(false);current.inventory={version:1,items:[],lots:[],movements:[],countSessions:[],reorderRequests:[],reorderEvents:[],aircraftExpenses:[]};
+ const piece=current.fleet.HP1819.mantenimiento[0].piezas[0];Object.assign(piece,{estado:'recibida',fecha_pedido:'2026-12-01',fecha_recibida:'2026-12-02',proveedor:'Proveedor ficticio',quantity:2});
+ if(unitPriceCents!==undefined)piece.unitPriceCents=unitPriceCents;else delete piece.unitPriceCents;
+ const policy=policyFor(fictionalData(false),account),projection=boxView(current,account,policy,'aeronaves');
+ assert.equal(Object.hasOwn(projection.data.fleet.HP1819.mantenimiento[0].piezas[0],'unitPriceCents'),false,'cost must remain hidden from the client');
+ let saved=null,serverError=null;
+ const context={
+  state:[structuredClone(projection.data.fleet.HP1819)],fleet:[{reg:'HP1819'}],aircraftDirty:new Set(),
+  structuredClone,Date,globalThis:null,maintenancePermission:()=>false,alert:()=>{},requestMaintenanceResolution:async()=> 'Trabajo ficticio completado',
+  panamaISO:()=> '2026-12-06',saveData:async(reg,aircraft)=>{const after=structuredClone(projection.data);after.fleet.HP1819=structuredClone(aircraft);try{saved=applyChanges(current,projection.data,after,policy,{...account,uid:'fictional-user',profile:{name:'Usuario ficticio'}});return true;}catch(error){serverError=error;return false;}},
+  window:{DraftRecovery:{capture(){},clear(){}}},showCloudError(){},refreshPanel(){},renderMaintList(){},renderBitacora(){},renderBitacoraPedidos(){},updateUndoButtons(){},updateSummary(){},setTimeout(){},document:{getElementById(){return null}}
+ };
+ context.globalThis=context;
+ const start=dashboard.indexOf('async function resolverTarea('),end=dashboard.indexOf('\nfunction renderBitacora(',start);
+ vm.runInNewContext(dashboard.slice(start,end),context);
+ return {closed:await context.resolverTarea(0,0),saved,serverError};
+}
+
+async function testHiddenPriceDoesNotBlockValidCloseButServerRejectsMissingPrice(){
+ const priced=await closeProjectedMaintenanceOrder(700);
+ assert.equal(priced.closed,true,'a hidden but already recorded price must not block the client close flow');
+ assert.equal(priced.saved.data.inventory.aircraftExpenses[0].costCents,1400,'server must use the stored price for accounting');
+ const unpriced=await closeProjectedMaintenanceOrder(undefined);
+ assert.equal(unpriced.closed,false,'server must refuse an order without a stored price');
+ assert.match(unpriced.serverError?.message||'',/permiso de costos debe registrar el precio unitario/);
+}
+
 async function testInventoryIssueUsesSameNormalizedNames(){
  const current={
   fleet:{HP1819:{mantenimiento:[{id:'task-inventory',nombre:'Tarea ficticia',resuelto:false,piezas:[{id:'piece-inventory',workflowVersion:1,nombre:'Filtro ficticio',tipo:'inventario',estado:'inventario',inventoryItemId:'item-fictional',quantity:2,fecha_consumo:'2026-12-04',deliveredBy:'  Ana Ficticia  ',receivedBy:'  Beto Ficticio  '}]}]}},
@@ -144,11 +172,13 @@ async function testInventoryIssueUsesSameNormalizedNames(){
  testLegacyModeChangeAssignsIdentifiers();
  await testNoCostEditorCanReceivePiece();
  testClosingOrderWithoutRecordedCostIsBlocked();
+ await testHiddenPriceDoesNotBlockValidCloseButServerRejectsMissingPrice();
  await testInventoryIssueUsesSameNormalizedNames();
  console.log('PASS: cost projection is default-deny and explicit access works');
  console.log('PASS: no-cost maintenance users can create pieces but cannot write costs');
  console.log('PASS: legacy pieces receive stable IDs and preserve accounting links');
  console.log('PASS: changing a legacy piece mode assigns stable task and piece IDs');
  console.log('PASS: no-cost users can receive an order; closing without a price stays blocked');
+ console.log('PASS: hidden existing price closes through server accounting; missing price is rejected');
  console.log('PASS: inventory issue names match the linked piece after normalization');
 })().catch(error=>{console.error(error);process.exitCode=1;});
