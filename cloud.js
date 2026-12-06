@@ -92,6 +92,7 @@ window.cloudWrite=async function(data){
   if(result.schoolSync?.school)data.school=result.schoolSync.school;
   if(result.pilotSync?.pilotos)data.pilotos=result.pilotSync.pilotos;
   if(result.inventorySync)data.inventory=result.inventorySync;
+  if(result.maintenanceSync)for(const [key,value]of Object.entries(result.maintenanceSync)){data.fleet[key]||={};if(value.mantenimiento)data.fleet[key].mantenimiento=value.mantenimiento;if(value.bitacora_pedidos)data.fleet[key].bitacora_pedidos=value.bitacora_pedidos;}
   if(result.itinerarySync)Object.assign(data,result.itinerarySync);
   window.ChangeHistory?.consume(motive);window.failedCloudData=null;lastCloudPayload=JSON.stringify(data);cloudVersion=result.revision;cloudOperation=result.operation;
   cloudBlocked=false;
@@ -155,6 +156,7 @@ function validateBackup(data){
  }
  const inventory=data.inventory??{version:1,items:[],lots:[],movements:[]};
  if(!inventory||typeof inventory!=='object'||Array.isArray(inventory)||inventory.version!==1||!Array.isArray(inventory.items)||!Array.isArray(inventory.lots)||!Array.isArray(inventory.movements))throw Error('El inventario del respaldo no es válido.');
+ inventory.aircraftExpenses??=[];if(!Array.isArray(inventory.aircraftExpenses))throw Error('La lista de gastos por aeronave del inventario no es válida.');
  return {fleet:data.fleet,pilotos:data.pilotos||[],itinerarios:data.itinerarios||[],undoFleet:data.undoFleet||{},school,inventory:structuredClone(inventory),...(data.itinerary?{itinerary:data.itinerary}:{})};
 }
 async function openDashboard(data){
@@ -162,16 +164,16 @@ async function openDashboard(data){
  window.DASHBOARD_READY=false;
  const historyScript=document.createElement('script');historyScript.src='functions/inspection-history.js?v=20261202-registro-dual-compat-1';
  await new Promise((resolve,reject)=>{historyScript.onload=()=>window.HPInspectionHistory?resolve():reject(Error('No se pudo preparar el historial de inspecciones. Recarga la página.'));historyScript.onerror=()=>reject(Error('No se pudo cargar el historial de inspecciones. Recarga la página.'));document.body.appendChild(historyScript);});
- const script=document.createElement('script');script.src='dashboard.js?v=20261205-grounded-reservation-2';
+ const script=document.createElement('script');script.src='dashboard.js?v=20261205-maintenance-parts-1';
  await new Promise((resolve,reject)=>{script.onload=()=>window.DASHBOARD_READY?resolve():reject(Error('El panel no terminó de cargar. Recarga la página; los datos guardados se conservan.'));script.onerror=()=>reject(Error('No se pudo cargar el panel. Recarga la página.'));document.body.appendChild(script);});
- const inventoryScript=document.createElement('script');inventoryScript.src='inventory-ui.js?v=20261205-grounded-reservation-2';
+ const inventoryScript=document.createElement('script');inventoryScript.src='inventory-ui.js?v=20261205-maintenance-parts-1';
  await new Promise((resolve,reject)=>{inventoryScript.onload=()=>window.InventoryUI?resolve():reject(Error('No se pudo preparar Inventario.'));inventoryScript.onerror=()=>reject(Error('No se pudo cargar Inventario.'));document.body.appendChild(inventoryScript);});
  window.InventoryUI.install({role:'Director'});
  window.STUDENTS_READY=false;
  const schoolScript=document.createElement('script');schoolScript.src='students.js?v=20261118-honorarios-scheduling-1';
  await new Promise((resolve,reject)=>{schoolScript.onload=()=>window.STUDENTS_READY?resolve():reject(Error('El panel de estudiantes no terminó de cargar. Recarga la página.'));schoolScript.onerror=()=>reject(Error('No se pudo cargar Estudiantes. Recarga la página.'));document.body.appendChild(schoolScript);});
  window.REGISTRO_READY=false;
- const registroScript=document.createElement('script');registroScript.src='registro.js?v=20261205-grounded-reservation-2';
+ const registroScript=document.createElement('script');registroScript.src='registro.js?v=20261205-maintenance-parts-1';
  await new Promise((resolve,reject)=>{registroScript.onload=()=>window.REGISTRO_READY?resolve():reject(Error('Registro no terminó de cargar. Recarga la página.'));registroScript.onerror=()=>reject(Error('No se pudo cargar Registro. Recarga la página.'));document.body.appendChild(registroScript);});
  const winnersScript=document.createElement('script');winnersScript.src='monthly-winners-ui.js?v=20261026-horas-fechas-1';await new Promise((resolve,reject)=>{winnersScript.onload=resolve;winnersScript.onerror=()=>reject(Error('No se pudo cargar Ganadores del mes.'));document.body.appendChild(winnersScript);});
  const pilotsScript=document.createElement('script');pilotsScript.src='pilots-ui.js?v=20261026-ortografia-1';await new Promise((resolve,reject)=>{pilotsScript.onload=resolve;pilotsScript.onerror=()=>reject(Error('No se pudo cargar Expediente de pilotos.'));document.body.appendChild(pilotsScript);});

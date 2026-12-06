@@ -98,6 +98,7 @@ window.HPInventoryGet=()=>structuredClone(previewData);
 window.HPInventoryCommit=async next=>{const saved=await commitPreview(next);if(!saved)throw Error('No se pudo guardar el inventario. Revisa la conexión e intenta de nuevo.');return true;};
 async function saveData(reg,data,options={}){
   const key=aircraftKey(reg),next=structuredClone(previewData);
+  if(options.inventory)next.inventory=structuredClone(options.inventory);
   const before=decodeAircraft(previewData.fleet[key]),after=decodeAircraft(data);
   appendVencimientoRecord(reg,before,after);
   if(JSON.stringify(before)!==JSON.stringify(after)){
@@ -771,6 +772,7 @@ function estadoPiezaBadge(estado) {
   if (estado === 'disponible') return '<span style="font-family:IBM Plex Mono,monospace;font-size:8px;padding:1px 6px;border-radius:8px;background:rgba(0,102,204,0.1);color:var(--accent)">DISPONIBLE</span>';
   if (estado === 'pedida') return '<span style="font-family:IBM Plex Mono,monospace;font-size:8px;padding:1px 6px;border-radius:8px;background:rgba(204,119,0,0.1);color:var(--warn)">PEDIDA</span>';
   if (estado === 'recibida') return '<span style="font-family:IBM Plex Mono,monospace;font-size:8px;padding:1px 6px;border-radius:8px;background:rgba(0,119,68,0.1);color:var(--ok)">RECIBIDA</span>';
+  if (estado === 'inventario') return '<span style="font-family:IBM Plex Mono,monospace;font-size:8px;padding:1px 6px;border-radius:8px;background:rgba(0,119,68,0.1);color:var(--ok)">INVENTARIO</span>';
   return '<span style="font-family:IBM Plex Mono,monospace;font-size:8px;padding:1px 6px;border-radius:8px;background:var(--dim);color:var(--muted)">PENDIENTE</span>';
 }
 
@@ -868,9 +870,56 @@ function diasEntregaVista(dias) {
   return dias === null || dias === undefined ? '—' : dias < 0 ? 'Revisar fechas' : dias + 'd';
 }
 
+function maintenancePermission(page,box,action='edit'){
+  const view=window.ROLE_VIEW;if(!view||view.role==='Director')return true;
+  return !!window.HPBoxes?.permissions(view.policy||{},page,box)?.[action];
+}
+function normalizeInventorySearch(value){return String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('es').trim();}
+function inventoryUnitNeedsReview(item){return Array.isArray(item?.unitHistory)&&item.unitHistory.some(change=>change?.kind!=='before-stock');}
+function inventoryBalanceIndex(inventory={}){
+  const usedByLot=new Map();
+  for(const move of inventory.movements||[])if(move.type==='issue'||move.type==='count-adjustment'&&move.adjustmentDirection==='decrease')usedByLot.set(move.lotId,(usedByLot.get(move.lotId)||0)+Number(move.quantity||0));
+  const availableByLot=new Map(),availableByItem=new Map();
+  for(const lot of inventory.lots||[]){const available=Math.max(0,Number(lot.quantity||0)-(usedByLot.get(lot.id)||0));availableByLot.set(lot.id,available);if(!['unserviceable','quarantine'].includes(lot.condition))availableByItem.set(lot.itemId,(availableByItem.get(lot.itemId)||0)+available);}
+  return {availableByLot,availableByItem};
+}
+
+function changePieceMode(idx,mi,pi,value){
+  const piece=state[idx]?.mantenimiento?.[mi]?.piezas?.[pi];if(!piece||piece.inventoryMovementIds?.length)return;
+  piece.workflowVersion=1;piece.tipo=value==='inventario'?'inventario':'pedido';
+  piece.estado=value==='recibido'?'recibida':value==='inventario'?'inventario':'pedida';
+  if(value==='inventario'){piece.inventorySearch=piece.inventoryItemLabel||'';piece.quantity??=1;piece.fecha_consumo||=panamaISO();}
+  renderMaintList(idx,state[idx].mantenimiento);renderSeguimiento(idx);
+}
+
+async function confirmInventoryPiece(idx,mi,pi){
+  const aircraft=fleet[idx],task=state[idx]?.mantenimiento?.[mi],piece=task?.piezas?.[pi];
+  if(!aircraft||!task||!piece||piece.tipo!=='inventario'||piece.inventoryMovementIds?.length)return false;
+  if(!maintenancePermission('inventario','issues')){alert('Tu cargo no tiene permiso para entregar artículos del inventario.');return false;}
+  const inv=previewData.inventory||{},balances=inventoryBalanceIndex(inv),item=(inv.items||[]).find(row=>row.id===piece.inventoryItemId),quantity=Number(piece.quantity),issueDate=isoFecha(piece.fecha_consumo),lots=(inv.lots||[]).filter(lot=>lot.itemId===piece.inventoryItemId&&!['unserviceable','quarantine'].includes(lot.condition)).map(lot=>({lot,available:balances.availableByLot.get(lot.id)||0})).filter(row=>row.available>1e-9).sort((a,b)=>String(a.lot.receivedAt||a.lot.createdAt||'').localeCompare(String(b.lot.receivedAt||b.lot.createdAt||''))||String(a.lot.lotNumber||'').localeCompare(String(b.lot.lotNumber||''),'es',{numeric:true}));
+  if(!item||item.active===false||item.needsReconciliation||inventoryUnitNeedsReview(item)){alert('Selecciona un producto activo y con unidad revisada.');return false;}
+  if(!Number.isFinite(quantity)||quantity<=0||!/^\d{4}-\d{2}-\d{2}$/.test(issueDate)||!piece.deliveredBy?.trim()||!piece.receivedBy?.trim()){alert('Completa cantidad, fecha, quién entrega y quién recibe.');return false;}
+  const stock=lots.reduce((sum,row)=>sum+row.available,0);if(quantity>stock+1e-9){alert(`Existencia insuficiente. Disponible: ${stock} ${item.unitLabel||item.unit||'unidad'}.`);return false;}
+  let remaining=quantity;const allocations=[];for(const row of lots){if(remaining<=1e-9)break;const amount=Math.min(remaining,row.available);allocations.push({...row,quantity:amount});remaining-=amount;}
+  const knownCost=allocations.every(row=>Number.isFinite(row.lot.unitCostCents)),totalCents=knownCost?allocations.reduce((sum,row)=>sum+Math.round(row.quantity*row.lot.unitCostCents),0):null;
+  const lotSummary=allocations.map(row=>`${row.lot.lotNumber||'Lote'} (${row.lot.supplier||'sin proveedor'}): ${row.quantity}`).join('\n');
+  const costSummary=totalCents==null||!maintenancePermission('inventario','costs','view')?'':'\nCosto estimado: USD '+(totalCents/100).toFixed(2);
+  const rememberPending=async()=>{const pending=structuredClone(previewData),key=aircraftKey(aircraft.reg),pendingAircraft=decodeAircraft(pending.fleet[key]||state[idx]);pendingAircraft.mantenimiento=structuredClone(state[idx].mantenimiento||[]);const pendingTask=pendingAircraft.mantenimiento.find(row=>row.id===task.id),pendingPiece=pendingTask?.piezas?.find(row=>row.id===piece.id);if(!pendingPiece)throw Error('La pieza ya no existe.');pendingPiece.inventoryMovementIds=[];pendingPiece.tipo='inventario';pendingPiece.estado='inventario';pending.fleet[key]=pendingAircraft;pending.inventory ||= {version:1,items:[],lots:[],movements:[],countSessions:[],reorderRequests:[],reorderEvents:[],aircraftExpenses:[]};await window.HPInventoryCommit(pending);state[idx].mantenimiento=structuredClone(pendingAircraft.mantenimiento);renderMaintList(idx,state[idx].mantenimiento);renderSeguimiento(idx);};
+  if(!window.confirm(`Se descontarán ${quantity} ${item.unitLabel||item.unit||'unidad'} de ${item.code} · ${item.description} para ${aircraft.reg} el ${issueDate}.\n${lotSummary}${costSummary}\n\n¿Confirmas el descuento?`)){try{await rememberPending();alert('No se descontó ninguna cantidad. La pieza quedó pendiente de confirmación y la tarea no se podrá cerrar hasta confirmar el descuento o cambiar el origen.');}catch(error){alert(error.message||'No se pudo guardar la pieza pendiente. No se descontó inventario.');}return false;}
+  const next=structuredClone(previewData);next.inventory ||= {version:1,items:[],lots:[],movements:[],countSessions:[],reorderRequests:[],reorderEvents:[]};next.inventory.movements ||= [];
+  const nextAircraft=decodeAircraft(next.fleet[aircraftKey(aircraft.reg)]||state[idx]);nextAircraft.mantenimiento=structuredClone(state[idx].mantenimiento||[]);const nextTask=(nextAircraft.mantenimiento||[]).find(row=>row.id===task.id);
+  if(!nextTask)throw Error('La tarea cambió. Actualiza la página.');
+  const nextPiece=(nextTask.piezas||[]).find(row=>row.id===piece.id);if(!nextPiece)throw Error('La pieza ya no existe.');
+  const movementIds=[];for(const allocation of allocations){const id=globalThis.crypto?.randomUUID?.()||`maintenance-issue-${Date.now()}-${movementIds.length}`;movementIds.push(id);next.inventory.movements.push({id,type:'issue',itemId:item.id,lotId:allocation.lot.id,quantity:allocation.quantity,aircraft:aircraft.reg,deliveredBy:piece.deliveredBy.trim(),receivedBy:piece.receivedBy.trim(),maintenanceReference:String(task.nombre||task.id).slice(0,180),maintenanceTaskId:String(task.id),maintenancePieceId:String(piece.id),maintenanceDate:issueDate});}
+  Object.assign(nextPiece,{workflowVersion:1,tipo:'inventario',estado:'inventario',inventoryMovementIds:movementIds,inventoryItemId:item.id,inventoryItemLabel:item.code+' · '+item.description,quantity,fecha_consumo:issueDate,unit:item.unitLabel||item.unit||'unidad'});next.fleet[aircraftKey(aircraft.reg)]=nextAircraft;
+  try{await window.HPInventoryCommit(next);state[idx].mantenimiento=structuredClone(nextAircraft.mantenimiento);state[idx].mantenimiento[mi]=structuredClone(nextTask);renderMaintList(idx,state[idx].mantenimiento);renderSeguimiento(idx);renderBitacoraPedidos(idx);updateUndoButtons();return true;}
+  catch(error){alert(error.message||'No se pudo descontar el inventario.');renderMaintList(idx,state[idx].mantenimiento);return false;}
+}
+
 function renderMaintList(idx, items) {
   const container = document.getElementById('maint-list-' + idx);
   if (!container) return;
+  const expanded=new Set([...container.querySelectorAll('[id^="piezas-"]')].filter(node=>node.style.display!=='none').map(node=>node.id));
   container.innerHTML = '';
   if (!items || !items.length) return;
   items.forEach((m, mi) => {
@@ -899,39 +948,58 @@ function renderMaintList(idx, items) {
     // Piezas section
     const piezasDiv = document.createElement('div');
     piezasDiv.id = 'piezas-' + idx + '-' + mi;
-    piezasDiv.style = 'display:none;margin-left:12px;margin-top:4px';
+    piezasDiv.style = `display:${expanded.has(piezasDiv.id)?'block':'none'};margin-left:12px;margin-top:4px`;
 
     piezas.forEach((p, pi) => {
       const pRow = document.createElement('div');
-      const isPedida = p.estado === 'pedida';
+      const mode=p.tipo==='inventario'||p.estado==='inventario'?'inventario':p.estado==='recibida'?'recibido':'pedido';
+      const isInventory=mode==='inventario';
+      const issued=Array.isArray(p.inventoryMovementIds)&&p.inventoryMovementIds.length>0;
+      const costEditable=maintenancePermission('inventario','costs');
+      const issueEditable=maintenancePermission('inventario','issues');
       pRow.style = 'padding:6px 0;border-bottom:1px solid var(--dim)';
-      const pedidaExtra = isPedida ? `
-        <div style="display:grid;grid-template-columns:${director ? '1fr 1fr 1fr auto' : '1fr 1fr auto'};gap:6px;align-items:end;padding-left:8px;margin-top:4px">
-          <div>
-            <div style="font-family:'IBM Plex Mono',monospace;font-size:8px;color:var(--muted);margin-bottom:2px">FECHA DE PEDIDO</div>
-            <input type="date" class="maint-input" value="${p.fecha_pedido||''}" style="font-size:10px;width:100%" onchange="${director ? `updatePendingOrderDate(${idx},${mi},${pi},this.value)` : `updatePieza(${idx},${mi},${pi},'fecha_pedido',this.value);renderSeguimiento(${idx})`}">
-          </div>
-          <div>
-            <div style="font-family:'IBM Plex Mono',monospace;font-size:8px;color:var(--muted);margin-bottom:2px">PROVEEDOR</div>
-            <input type="text" class="maint-input" placeholder="Proveedor" value="${p.proveedor||''}" style="font-size:10px;width:100%" onchange="updatePieza(${idx},${mi},${pi},'proveedor',this.value)">
-          </div>
-          ${director ? `<div>
-            <div style="font-family:'IBM Plex Mono',monospace;font-size:8px;color:var(--muted);margin-bottom:2px">FECHA RECIBIDO</div>
-            <input type="date" class="maint-input" id="received-date-${idx}-${mi}-${pi}" aria-label="Fecha real de recepción del pedido" value="${p.fecha_recibida||panamaISO()}" style="font-size:10px;width:100%">
-          </div>` : ''}
-          <button onclick="recibirPieza(${idx},${mi},${pi})" style="font-family:'IBM Plex Mono',monospace;font-size:9px;background:rgba(0,119,68,0.1);color:var(--ok);border:1px solid var(--ok);border-radius:8px;padding:4px 8px;cursor:pointer">✓ Recibido</button>
-        </div>` : '';
+      const orderFields = !isInventory ? `
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;align-items:end;padding-left:8px;margin-top:6px">
+          <label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">FECHA DEL PEDIDO<input type="date" class="maint-input" value="${escapeRecord(p.fecha_pedido||'')}" style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'fecha_pedido',this.value)"></label>
+          <label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">PROVEEDOR<input type="text" maxlength="180" class="maint-input" placeholder="Proveedor" value="${escapeRecord(p.proveedor||'')}" style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'proveedor',this.value)"></label>
+          <label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">CANTIDAD<input type="number" min="0.001" step="0.001" class="maint-input" value="${escapeRecord(p.quantity??1)}" style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'quantity',this.value)"></label>
+          <label data-permission-page="inventario" data-permission-box="costs" style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">PRECIO UNITARIO (USD)<input type="number" min="0" step="0.01" class="maint-input" value="${Number.isSafeInteger(p.unitPriceCents)?(p.unitPriceCents/100).toFixed(2):''}" ${costEditable?'':'disabled title="Requiere permiso de costos"'} style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'unitPriceCents',this.value)"></label>
+          ${p.estado==='recibida'?`<label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">FECHA DE RECEPCIÓN<input type="date" class="maint-input" value="${escapeRecord(p.fecha_recibida||'')}" style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'fecha_recibida',this.value)"></label>`:''}
+          <button type="button" onclick="recibirPieza(${idx},${mi},${pi})" style="font-family:'IBM Plex Mono',monospace;font-size:9px;background:rgba(0,119,68,0.1);color:var(--ok);border:1px solid var(--ok);border-radius:8px;padding:6px 8px;cursor:pointer">${p.estado==='recibida'?'Guardar recepción':'Guardar pedido'}</button>
+        </div>` : `
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;align-items:end;padding-left:8px;margin-top:6px">
+          <label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">BUSCAR EN INVENTARIO<input data-piece-inventory-search type="search" class="maint-input" placeholder="Código o nombre" value="${escapeRecord(p.inventorySearch||'')}" ${issueEditable&&!issued?'':'disabled'} style="font-size:10px;width:100%;margin-top:3px"></label>
+          <div data-piece-inventory-results style="grid-column:1/-1;display:flex;gap:4px;flex-wrap:wrap"></div>
+          <div style="font:10px 'IBM Plex Sans',sans-serif;color:var(--text)">${p.inventoryItemId?`Artículo: ${escapeRecord(p.inventoryItemLabel||'Seleccionado')}`:'Selecciona un artículo de la lista.'}</div>
+          <label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">CANTIDAD<input type="number" min="0.001" step="0.001" class="maint-input" value="${escapeRecord(p.quantity??1)}" ${issueEditable&&!issued?'':'disabled'} style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'quantity',this.value)"></label>
+          <label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">FECHA DE ENTREGA<input type="date" class="maint-input" value="${escapeRecord(p.fecha_consumo||panamaISO())}" ${issueEditable&&!issued?'':'disabled'} style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'fecha_consumo',this.value)"></label>
+          <label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">ENTREGÓ<input type="text" class="maint-input" placeholder="Nombre" value="${escapeRecord(p.deliveredBy||'')}" ${issueEditable&&!issued?'':'disabled'} style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'deliveredBy',this.value)"></label>
+          <label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">RECIBIÓ<input type="text" class="maint-input" placeholder="Nombre" value="${escapeRecord(p.receivedBy||'')}" ${issueEditable&&!issued?'':'disabled'} style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'receivedBy',this.value)"></label>
+          ${issued?`<span role="status" style="font-size:10px;color:var(--ok)">✓ Descuento confirmado · ${p.inventoryMovementIds.length} lote(s)</span>`:`<button type="button" data-piece-inventory-confirm ${issueEditable?'':'disabled title="Requiere permiso para asignar inventario"'} style="font-size:9px;background:var(--accent);color:white;border:1px solid var(--accent);border-radius:8px;padding:6px 8px;cursor:pointer">Confirmar y descontar</button>`}
+        </div>`;
       pRow.innerHTML = `
-        <div style="display:grid;grid-template-columns:1fr 100px auto;gap:6px;align-items:center">
-          <input type="text" class="maint-input" placeholder="Nombre de la pieza" value="${p.nombre||''}" style="font-size:10px" onchange="updatePieza(${idx},${mi},${pi},'nombre',this.value)">
-          <select onchange="updatePieza(${idx},${mi},${pi},'estado',this.value);renderMaintList(${idx},state[${idx}].mantenimiento);renderSeguimiento(${idx})" style="font-family:'IBM Plex Mono',monospace;font-size:9px;padding:3px 6px;border:1px solid var(--border);border-radius:8px;background:var(--panel2);color:var(--text)">
-            <option value="disponible" ${(p.estado||'disponible')==='disponible'?'selected':''}>Disponible</option>
-            <option value="pedida" ${p.estado==='pedida'?'selected':''}>Pedida</option>
-            <option value="recibida" ${p.estado==='recibida'?'selected':''}>Recibida</option>
+        <div style="display:grid;grid-template-columns:minmax(140px,1fr) minmax(140px,180px) auto;gap:6px;align-items:center">
+          <input type="text" maxlength="240" class="maint-input" placeholder="Nombre o descripción de la pieza" value="${escapeRecord(p.nombre||'')}" ${issued?'disabled':''} style="font-size:10px" onchange="updatePieza(${idx},${mi},${pi},'nombre',this.value)">
+          <select aria-label="Origen de la pieza" onchange="changePieceMode(${idx},${mi},${pi},this.value)" ${issued?'disabled':''} style="font-family:'IBM Plex Mono',monospace;font-size:9px;padding:5px 6px;border:1px solid var(--border);border-radius:8px;background:var(--panel2);color:var(--text)">
+            <option value="pedido" ${mode==='pedido'?'selected':''}>Por pedido</option>
+            <option value="recibido" ${mode==='recibido'?'selected':''}>Recibido</option>
+            <option value="inventario" ${mode==='inventario'?'selected':''}>En inventario</option>
           </select>
-          <button onclick="removePieza(${idx},${mi},${pi})" style="background:transparent;border:none;color:var(--danger);cursor:pointer;font-size:12px">✕</button>
-        </div>${pedidaExtra}
+          <button type="button" onclick="removePieza(${idx},${mi},${pi})" ${issued?'disabled title="La entrega confirmada no se puede borrar"':''} style="background:transparent;border:none;color:var(--danger);cursor:pointer;font-size:12px">✕</button>
+        </div>${orderFields}
       `;
+      if(isInventory){
+        const search=pRow.querySelector('[data-piece-inventory-search]'),results=pRow.querySelector('[data-piece-inventory-results]');
+        const updateResults=()=>{
+          const inv=previewData.inventory||{},query=normalizeInventorySearch(search?.value||''),balances=inventoryBalanceIndex(inv),catalog=Array.isArray(inv.items)?inv.items:[];
+          p.inventorySearch=search?.value||'';
+          const matches=catalog.filter(item=>item.active!==false&&!item.needsReconciliation&&!inventoryUnitNeedsReview(item)&&normalizeInventorySearch([item.code,item.description].join(' ')).includes(query)&&(balances.availableByItem.get(item.id)||0)>0).slice(0,12);
+          if(!results)return;results.replaceChildren();
+          for(const item of matches){const button=document.createElement('button');button.type='button';button.textContent=`${item.code} · ${item.description} · ${balances.availableByItem.get(item.id)} ${item.unitLabel||item.unit||'unidad'}`;button.style.cssText='font-size:9px;border:1px solid var(--border);border-radius:7px;padding:5px;background:var(--panel2);color:var(--text);cursor:pointer';button.onclick=()=>{p.inventoryItemId=item.id;p.inventoryItemLabel=item.code+' · '+item.description;p.nombre=p.nombre||item.description;p.inventorySearch=item.code+' · '+item.description;aircraftDirty.add(idx);updateUndoButtons();renderMaintList(idx,state[idx].mantenimiento);renderSeguimiento(idx);};results.appendChild(button);}
+        };
+        search?.addEventListener('input',updateResults);updateResults();
+        pRow.querySelector('[data-piece-inventory-confirm]')?.addEventListener('click',()=>confirmInventoryPiece(idx,mi,pi));
+      }
       piezasDiv.appendChild(pRow);
     });
 
@@ -953,12 +1021,18 @@ function togglePiezas(idx, mi) {
 
 function updatePieza(idx, mi, pi, key, val) {
   if (!state[idx].mantenimiento[mi].piezas) state[idx].mantenimiento[mi].piezas = [];
-  state[idx].mantenimiento[mi].piezas[pi][key] = val;
+  const piece=state[idx].mantenimiento[mi].piezas[pi];if(!piece)return;
+  if(['inventoryMovementIds','purchaseMovementId'].includes(key))return;
+  if(key==='unitPriceCents')piece[key]=String(val).trim()===''?null:Math.round(Number(val)*100);
+  else if(key==='quantity')piece[key]=String(val).trim()===''?null:Number(val);
+  else piece[key]=val;
 }
 
 function addPieza(idx, mi) {
+  state[idx].mantenimiento[mi].id ||= globalThis.crypto?.randomUUID?.()||`maintenance-task-${Date.now()}-${mi}`;
   if (!state[idx].mantenimiento[mi].piezas) state[idx].mantenimiento[mi].piezas = [];
-  state[idx].mantenimiento[mi].piezas.push({ nombre: '', estado: 'disponible' });
+  state[idx].mantenimiento[mi].piezas.push({ id:globalThis.crypto?.randomUUID?.()||`maintenance-piece-${Date.now()}-${mi}`,workflowVersion:1,nombre:'',tipo:'pedido',estado:'pedida',quantity:1,fecha_pedido:'',proveedor:'',unitPriceCents:null });
+  aircraftDirty.add(idx);updateUndoButtons();
   renderMaintList(idx, state[idx].mantenimiento);
   // Re-open piezas section
   setTimeout(() => {
@@ -968,8 +1042,10 @@ function addPieza(idx, mi) {
 }
 
 function removePieza(idx, mi, pi) {
+  if((state[idx].mantenimiento[mi].piezas[pi]?.inventoryMovementIds||[]).length||state[idx].mantenimiento[mi].piezas[pi]?.purchaseMovementId){alert('La pieza tiene un movimiento registrado; no se puede borrar.');return;}
   if (!window.confirm("¿Eliminar esta pieza del mantenimiento?")) return;
   state[idx].mantenimiento[mi].piezas.splice(pi, 1);
+  aircraftDirty.add(idx);updateUndoButtons();
   renderMaintList(idx, state[idx].mantenimiento);
 }
 
@@ -977,29 +1053,11 @@ async function recibirPieza(idx, mi, pi) {
   const pieza = state[idx].mantenimiento[mi].piezas[pi];
   if (!pieza) return;
   const previous = structuredClone(state[idx]);
-  const receivedDateInput = document.getElementById(`received-date-${idx}-${mi}-${pi}`);
-  const receivedDate = isDirectorView() ? receivedDateInput?.value : panamaISO();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(receivedDate || '')) {
-    alert('Selecciona la fecha en que llegó el pedido.');
-    return;
-  }
-  pieza.estado = 'recibida';
-  pieza.id ||= `pedido-${Date.now()}-${mi}-${pi}`;
-  pieza.fecha_recibida = receivedDate;
-  const dias = diasEntreFechas(pieza.fecha_pedido, pieza.fecha_recibida);
-  pieza.dias_entrega = dias;
-  // Add to bitacora_pedidos
-  if (!state[idx].bitacora_pedidos) state[idx].bitacora_pedidos = [];
-  state[idx].bitacora_pedidos.push({
-    id: pieza.id,
-    piezaId: pieza.id,
-    pieza: pieza.nombre,
-    tarea: state[idx].mantenimiento[mi].nombre,
-    proveedor: pieza.proveedor || '—',
-    fecha_pedido: pieza.fecha_pedido || '—',
-    fecha_recibida: pieza.fecha_recibida,
-    dias: dias
-  });
+  pieza.workflowVersion=1;pieza.tipo='pedido';
+  if(!String(pieza.nombre||'').trim()||!/^\d{4}-\d{2}-\d{2}$/.test(pieza.fecha_pedido||'')||!String(pieza.proveedor||'').trim()||!Number.isFinite(Number(pieza.quantity))||Number(pieza.quantity)<=0){alert('Completa el nombre de la pieza, la fecha del pedido, el proveedor y una cantidad válida.');return;}
+  if(maintenancePermission('inventario','costs','view')&&(!Number.isSafeInteger(pieza.unitPriceCents)||pieza.unitPriceCents<0)){alert('Ingresa el precio unitario de la pieza en USD.');return;}
+  if(pieza.estado==='recibida'&&!/^\d{4}-\d{2}-\d{2}$/.test(pieza.fecha_recibida||'')){alert('Indica la fecha real en que llegó la pieza.');return;}
+  pieza.estado ||= 'pedida';
   const saved = await savePanel(idx);
   if (!saved) state[idx] = previous;
   renderMaintList(idx, state[idx].mantenimiento);
@@ -1051,14 +1109,15 @@ function renderBitacoraPedidos(idx) {
   const ordered=newestLogEntries(items,['fecha_recibida','fecha_pedido']).map(({r,index:origIdx})=>({r,origIdx}));
   container.innerHTML = ordered.map(({r,origIdx}) => {
     const isLast = origIdx === items.length - 1;
+    const linked=!!r.expenseMovementId;
     return `<div style="display:grid;grid-template-columns:1fr 1fr 1fr 80px 80px 60px ${isLast?'30px':'30px'};gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)">
-      <span style="font-family:'IBM Plex Sans',sans-serif;font-size:11px;font-weight:700;color:var(--text)">${r.pieza}</span>
-      <span style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--muted)">${r.tarea||'—'}</span>
-      <span style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--text)">${r.proveedor}</span>
-      ${director ? `<input type="date" data-preserve-empty class="maint-input" aria-label="Fecha de creación del pedido" value="${r.fecha_pedido==='—'?'':r.fecha_pedido||''}" onchange="updateOrderLogDate(${idx},${origIdx},'fecha_pedido',this.value)" style="font-size:10px;min-width:0;width:100%">` : `<span style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--muted)">${fechaVista(r.fecha_pedido)}</span>`}
-      ${director ? `<input type="date" data-preserve-empty class="maint-input" aria-label="Fecha de recepción del pedido" value="${r.fecha_recibida||''}" onchange="updateOrderLogDate(${idx},${origIdx},'fecha_recibida',this.value)" style="font-size:10px;min-width:0;width:100%">` : `<span style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--ok)">${fechaVista(r.fecha_recibida)}</span>`}
+      <span style="font-family:'IBM Plex Sans',sans-serif;font-size:11px;font-weight:700;color:var(--text)">${escapeRecord(r.pieza)}</span>
+      <span style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--muted)">${escapeRecord(r.tarea||'—')}</span>
+      <span style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--text)">${escapeRecord(r.proveedor)}</span>
+      ${director&&!linked ? `<input type="date" data-preserve-empty class="maint-input" aria-label="Fecha de creación del pedido" value="${r.fecha_pedido==='—'?'':r.fecha_pedido||''}" onchange="updateOrderLogDate(${idx},${origIdx},'fecha_pedido',this.value)" style="font-size:10px;min-width:0;width:100%">` : `<span style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--muted)">${escapeRecord(fechaVista(r.fecha_pedido))}</span>`}
+      ${director&&!linked ? `<input type="date" data-preserve-empty class="maint-input" aria-label="Fecha de recepción del pedido" value="${r.fecha_recibida||''}" onchange="updateOrderLogDate(${idx},${origIdx},'fecha_recibida',this.value)" style="font-size:10px;min-width:0;width:100%">` : `<span style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--ok)">${escapeRecord(fechaVista(r.fecha_recibida))}</span>`}
       <span style="font-family:'Orbitron',monospace;font-size:10px;color:var(--accent);font-weight:700">${diasEntregaVista(diasEntreFechas(r.fecha_pedido, r.fecha_recibida))}</span>
-      ${isLast ? `<button onclick="eliminarBitacoraPedido(${idx},${origIdx})" style="background:transparent;border:none;color:var(--danger);cursor:pointer;font-size:12px;padding:0">✕</button>` : '<span></span>'}
+      ${isLast&&!linked ? `<button onclick="eliminarBitacoraPedido(${idx},${origIdx})" style="background:transparent;border:none;color:var(--danger);cursor:pointer;font-size:12px;padding:0">✕</button>` : isLast&&linked?'<span title="Pedido vinculado a un gasto contable; registro histórico protegido" aria-label="Registro histórico protegido">🔒</span>':'<span></span>'}
     </div>`;
   }).join('');
   setLogbookViewport(container);
@@ -1153,7 +1212,14 @@ function requestMaintenanceResolution(reg, taskName) {
 
 async function resolverTarea(idx, mi) {
   const task=state[idx]?.mantenimiento?.[mi];if(!task||task.resuelto)return false;
-  const reg=fleet[idx].reg,resolution=await requestMaintenanceResolution(reg,task.nombre);if(!resolution)return false;
+  const reg=fleet[idx].reg,pieces=Array.isArray(task.piezas)?task.piezas:[];
+  for(const piece of pieces.filter(row=>row?.workflowVersion===1)){
+    if(!String(piece.nombre||'').trim()){alert('Completa el nombre de cada pieza antes de cerrar la tarea.');return false;}
+    if(piece.tipo==='inventario'&&(!Array.isArray(piece.inventoryMovementIds)||!piece.inventoryMovementIds.length)){alert('Confirma el descuento del artículo del inventario antes de cerrar la tarea.');return false;}
+    if(piece.tipo==='pedido'&&(piece.estado!=='recibida'||!/^\d{4}-\d{2}-\d{2}$/.test(piece.fecha_recibida||''))){alert('Registra la fecha de recepción de todas las piezas por pedido antes de cerrar la tarea.');return false;}
+    if(piece.tipo==='pedido'&&(!/^\d{4}-\d{2}-\d{2}$/.test(piece.fecha_pedido||'')||!String(piece.proveedor||'').trim()||maintenancePermission('inventario','costs','view')&&(!Number.isSafeInteger(piece.unitPriceCents)||piece.unitPriceCents<0)||!Number.isFinite(Number(piece.quantity))||Number(piece.quantity)<=0)){alert('Cada pieza por pedido necesita fecha, proveedor, cantidad y precio válidos.');return false;}
+  }
+  const resolution=await requestMaintenanceResolution(reg,task.nombre);if(!resolution)return false;
   const before=structuredClone(state[idx]);
   const today=panamaISO();
   state[idx].mantenimiento[mi].resuelto=true;
@@ -1173,9 +1239,11 @@ async function resolverTarea(idx, mi) {
     if(msg){msg.textContent='✗ Error al guardar';msg.style.color='var(--danger)';msg.style.opacity='1';}
     return false;
   }
+  if(typeof previewData!=='undefined'&&previewData.fleet?.[aircraftKey(reg)])state[idx]=decodeAircraft(previewData.fleet[aircraftKey(reg)]);
   aircraftDirty.delete(idx);
   renderMaintList(idx, state[idx].mantenimiento);
   renderBitacora(idx, state[idx].mantenimiento);
+  if(typeof renderBitacoraPedidos==='function')renderBitacoraPedidos(idx);
   const msg=document.getElementById('save-msg-'+idx);
   if(msg){msg.textContent='✓ Guardado';msg.style.color='var(--ok)';msg.style.opacity='1';setTimeout(()=>msg.style.opacity='0',2500);}
   updateUndoButtons();
