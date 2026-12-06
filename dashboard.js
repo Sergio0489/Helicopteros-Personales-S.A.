@@ -1239,7 +1239,7 @@ async function resolverTarea(idx, mi) {
     if(msg){msg.textContent='✗ Error al guardar';msg.style.color='var(--danger)';msg.style.opacity='1';}
     return false;
   }
-  if(previewData.fleet?.[aircraftKey(reg)])state[idx]=decodeAircraft(previewData.fleet[aircraftKey(reg)]);
+  if(typeof previewData!=='undefined'&&previewData.fleet?.[aircraftKey(reg)])state[idx]=decodeAircraft(previewData.fleet[aircraftKey(reg)]);
   aircraftDirty.delete(idx);
   renderMaintList(idx, state[idx].mantenimiento);
   renderBitacora(idx, state[idx].mantenimiento);
