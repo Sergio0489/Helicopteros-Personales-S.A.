@@ -29,7 +29,7 @@ function testCostProjectionIsDefaultDeny(){
 }
 
 function testSecurityDashboardAssetUsesFreshCacheKey(){
- const cacheKey='20261206-p125-security-1';
+ const cacheKey='20261206-inventory-search-1';
  const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
  const cloud=fs.readFileSync(path.join(__dirname,'../cloud.js'),'utf8');
  const loader=fs.readFileSync(path.join(__dirname,'../role-main-view.js'),'utf8');
@@ -50,7 +50,7 @@ function testNoCostPermissionCanCreatePieceButCannotWriteCost(){
   updateUndoButtons(){},renderMaintList(){},setTimeout(){}
  };
  context.globalThis=context;
- const helperStart=dashboard.indexOf('function ensureMaintenanceIdentifiers('),helperEnd=dashboard.indexOf('\nfunction changePieceMode(',helperStart);
+ const helperStart=dashboard.indexOf('function normalizeInventorySearch('),helperEnd=dashboard.indexOf('\nfunction changePieceMode(',helperStart);
  const addStart=dashboard.indexOf('function addPieza('),addEnd=dashboard.indexOf('\nfunction removePieza(',addStart);
  vm.runInNewContext(dashboard.slice(helperStart,helperEnd)+'\n'+dashboard.slice(addStart,addEnd),context);
  context.addPieza(0,0);
@@ -98,17 +98,18 @@ function testLegacyModeChangeAssignsIdentifiers(){
 async function testNoCostEditorCanReceivePiece(){
  const alerts=[],context={
   state:[{mantenimiento:[{nombre:'Tarea ficticia',piezas:[{workflowVersion:1,nombre:'Pieza recibida',tipo:'pedido',estado:'recibida',fecha_pedido:'2026-12-01',fecha_recibida:'2026-12-02',proveedor:'Proveedor ficticio',quantity:1}]}]}],
+  previewData:{inventory:{items:[],lots:[],movements:[]}},
   aircraftDirty:new Set(),crypto:{randomUUID:()=> 'fictional-received-piece'},Date,structuredClone,globalThis:null,
   maintenancePermission:()=>false,alert:message=>alerts.push(message),savePanel:async()=>true,
   renderMaintList(){},renderSeguimiento(){},renderBitacoraPedidos(){}
  };
  context.globalThis=context;
- const helperStart=dashboard.indexOf('function ensureMaintenanceIdentifiers('),helperEnd=dashboard.indexOf('\nfunction changePieceMode(',helperStart);
+ const helperStart=dashboard.indexOf('function normalizeInventorySearch('),helperEnd=dashboard.indexOf('\nfunction changePieceMode(',helperStart);
  const receiveStart=dashboard.indexOf('async function recibirPieza('),receiveEnd=dashboard.indexOf('\nfunction setLogbookViewport(',receiveStart);
  vm.runInNewContext(dashboard.slice(helperStart,helperEnd)+'\n'+dashboard.slice(receiveStart,receiveEnd),context);
  await context.recibirPieza(0,0,0);
  const piece=context.state[0].mantenimiento[0].piezas[0];
- assert.equal(piece.estado,'recibida');assert.equal(piece.id,'fictional-received-piece');
+ assert.equal(piece.estado,'recibida');assert.equal(piece.id,'fictional-received-piece',alerts.join(' | '));
  assert.equal(Object.hasOwn(piece,'unitPriceCents'),false);
  assert.equal(alerts.length,0,'receiving the order should not require cost edit access');
 }
@@ -195,3 +196,4 @@ async function testInventoryIssueUsesSameNormalizedNames(){
  console.log('PASS: hidden existing price closes through server accounting; missing price is rejected');
  console.log('PASS: inventory issue names match the linked piece after normalization');
 })().catch(error=>{console.error(error);process.exitCode=1;});
+

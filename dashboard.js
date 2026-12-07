@@ -91,7 +91,7 @@ function updateUndoButtons(){
 async function commitPreview(next,onCommitted){
  try{window.HPCompany?.validateChanges(previewData,arguments[0]);window.HPSchoolInformation?.validateChanges(previewData,arguments[0]);PilotValidity.validateChanges(previewData,arguments[0]);window.HPSchoolCertificates?.validateChanges(previewData,arguments[0]);}catch(e){alert(e.message);return false;}
 
- try{await window.cloudWrite(next);const flightsChanged=JSON.stringify(previewData.itinerarios)!==JSON.stringify(next.itinerarios),pilotsChanged=JSON.stringify(previewData.pilotos||[])!==JSON.stringify(next.pilotos||[]);previewData=structuredClone(next);onCommitted?.();if(pilotsChanged){pilotosData.splice(0,pilotosData.length,...structuredClone(next.pilotos||[]));renderPilotos();window.PilotDossiers?.refresh();window.Registro?.refresh();}if(flightsChanged&&window.DASHBOARD_READY){flightsData=structuredClone(next.itinerarios||[]);renderDailySchedule();}return true;}
+ try{await window.cloudWrite(next);const flightsChanged=JSON.stringify(previewData.itinerarios)!==JSON.stringify(next.itinerarios),inventoryChanged=JSON.stringify(previewData.inventory||null)!==JSON.stringify(next.inventory||null),pilotsChanged=JSON.stringify(previewData.pilotos||[])!==JSON.stringify(next.pilotos||[]);previewData=structuredClone(next);onCommitted?.();if(inventoryChanged)try{window.InventoryUI?.refresh?.();}catch(error){window.showCloudError(Error('El inventario se guardó, pero no se pudo actualizar su vista: '+error.message));}if(pilotsChanged){pilotosData.splice(0,pilotosData.length,...structuredClone(next.pilotos||[]));renderPilotos();window.PilotDossiers?.refresh();window.Registro?.refresh();}if(flightsChanged&&window.DASHBOARD_READY){flightsData=structuredClone(next.itinerarios||[]);renderDailySchedule();}return true;}
  catch(e){if(window.ROLE_VIEW){pilotosData.splice(0,pilotosData.length,...structuredClone(previewData.pilotos||[]));flightsData=structuredClone(previewData.itinerarios||[]);renderPilotos();renderCalendar();if(calSelectedDate)renderDayFlights(calSelectedDate);}window.showCloudError(e);return false;}
 }
 window.HPInventoryGet=()=>structuredClone(previewData);
@@ -883,6 +883,36 @@ function inventoryBalanceIndex(inventory={}){
   for(const lot of inventory.lots||[]){const available=Math.max(0,Number(lot.quantity||0)-(usedByLot.get(lot.id)||0));availableByLot.set(lot.id,available);if(!['unserviceable','quarantine'].includes(lot.condition))availableByItem.set(lot.itemId,(availableByItem.get(lot.itemId)||0)+available);}
   return {availableByLot,availableByItem};
 }
+function maintenanceInventoryCodeKey(value){return String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/gi,'').toUpperCase();}
+function generatedMaintenanceInventoryCode(name,items){
+  const slug=normalizeInventorySearch(name).replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').toUpperCase()||'ARTICULO';
+  const base=('MNT-'+slug).slice(0,94),codes=new Set((items||[]).map(item=>maintenanceInventoryCodeKey(item.code)));
+  let candidate=base,suffix=2;
+  while(codes.has(maintenanceInventoryCodeKey(candidate))){const ending='-'+suffix++;candidate=base.slice(0,100-ending.length)+ending;}
+  return candidate;
+}
+function ensureMaintenanceCatalogItem(piece,inventory,{allowCreate=true}={}){
+  inventory.items ||= [];
+  const name=String(piece?.nombre||'').trim(),enteredCode=String(piece?.code||'').trim(),nameKey=normalizeInventorySearch(name),codeKey=maintenanceInventoryCodeKey(enteredCode);
+  const codeMatches=codeKey?inventory.items.filter(item=>maintenanceInventoryCodeKey(item.code)===codeKey):[];
+  if(codeMatches.length>1)throw Error('Ese código coincide con más de un artículo. Revisa el catálogo antes de guardar el pedido.');
+  let item=codeMatches[0]||null;
+  if(item&&nameKey&&nameKey!==normalizeInventorySearch(item.description))throw Error('El código indicado pertenece a “'+item.description+'”. Revisa el nombre o el código de la pieza.');
+  if(!item&&nameKey){
+    const nameMatches=inventory.items.filter(row=>normalizeInventorySearch(row.description)===nameKey);
+    if(nameMatches.length>1)throw Error('Hay varios artículos con ese nombre. Indica el código correcto para evitar duplicados.');
+    item=nameMatches[0]||null;
+  }
+  if(item){piece.code=item.code;piece.inventoryItemId=item.id;return {item,created:false};}
+  if(!allowCreate)return {item:null,created:false};
+  if(!maintenancePermission('inventario','catalog','edit'))throw Error('El artículo no existe en el inventario. Tu cargo necesita permiso para agregarlo al catálogo antes de guardar el pedido.');
+  if(!name)throw Error('Escribe el nombre del artículo antes de guardarlo en el inventario.');
+  const code=enteredCode||generatedMaintenanceInventoryCode(name,inventory.items);
+  if(inventory.items.some(row=>maintenanceInventoryCodeKey(row.code)===maintenanceInventoryCodeKey(code)))throw Error('Ya existe un artículo con ese código. Revisa el nombre y el código.');
+  item={id:globalThis.crypto?.randomUUID?.()||`maintenance-item-${Date.now()}-${inventory.items.length}`,code,description:name,unit:'pieza',unitLabel:'pieza',minimumStock:null,traceabilityMode:'none',active:true};
+  inventory.items.push(item);piece.code=item.code;piece.inventoryItemId=item.id;
+  return {item,created:true};
+}
 
 function ensureMaintenanceIdentifiers(task,piece,idx,mi,pi){
   const makeId=(kind,position)=>globalThis.crypto?.randomUUID?.()||`${kind}-${Date.now()}-${idx}-${mi}-${position}`;
@@ -968,19 +998,22 @@ function renderMaintList(idx, items) {
       const issued=Array.isArray(p.inventoryMovementIds)&&p.inventoryMovementIds.length>0;
       const costEditable=maintenancePermission('inventario','costs');
       const issueEditable=maintenancePermission('inventario','issues');
+      const catalogEditable=maintenancePermission('inventario','catalog');
       pRow.style = 'padding:6px 0;border-bottom:1px solid var(--dim)';
       const orderFields = !isInventory ? `
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;align-items:end;padding-left:8px;margin-top:6px">
+          <label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">CÓDIGO (opcional)<input type="text" maxlength="100" class="maint-input" placeholder="Código del artículo" value="${escapeRecord(p.code||'')}" style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'code',this.value)"></label>
           <label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">FECHA DEL PEDIDO<input type="date" class="maint-input" value="${escapeRecord(p.fecha_pedido||'')}" style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'fecha_pedido',this.value)"></label>
           <label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">PROVEEDOR<input type="text" maxlength="180" class="maint-input" placeholder="Proveedor" value="${escapeRecord(p.proveedor||'')}" style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'proveedor',this.value)"></label>
           <label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">CANTIDAD<input type="number" min="0.001" step="0.001" class="maint-input" value="${escapeRecord(p.quantity??1)}" style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'quantity',this.value)"></label>
           <label data-permission-page="inventario" data-permission-box="costs" style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">PRECIO UNITARIO (USD)<input type="number" min="0" step="0.01" class="maint-input" value="${Number.isSafeInteger(p.unitPriceCents)?(p.unitPriceCents/100).toFixed(2):''}" ${costEditable?'':'disabled title="Requiere permiso de costos"'} style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'unitPriceCents',this.value)"></label>
           ${p.estado==='recibida'?`<label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">FECHA DE RECEPCIÓN<input type="date" class="maint-input" value="${escapeRecord(p.fecha_recibida||'')}" style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'fecha_recibida',this.value)"></label>`:''}
+          <div style="grid-column:1/-1;font:10px 'IBM Plex Sans',sans-serif;color:var(--muted)">${catalogEditable?'Si no existe un artículo con ese código o nombre, se agregará al catálogo como pieza, sin stock.':'Si el artículo no existe, un usuario con permiso de catálogo deberá agregarlo para guardar el pedido.'}</div>
           <button type="button" onclick="recibirPieza(${idx},${mi},${pi})" style="font-family:'IBM Plex Mono',monospace;font-size:9px;background:rgba(0,119,68,0.1);color:var(--ok);border:1px solid var(--ok);border-radius:8px;padding:6px 8px;cursor:pointer">${p.estado==='recibida'?'Guardar recepción':'Guardar pedido'}</button>
         </div>` : `
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;align-items:end;padding-left:8px;margin-top:6px">
-          <label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">BUSCAR EN INVENTARIO<input data-piece-inventory-search type="search" class="maint-input" placeholder="Código o nombre" value="${escapeRecord(p.inventorySearch||'')}" ${issueEditable&&!issued?'':'disabled'} style="font-size:10px;width:100%;margin-top:3px"></label>
-          <div data-piece-inventory-results style="grid-column:1/-1;display:flex;gap:4px;flex-wrap:wrap"></div>
+          <div style="grid-column:1/-1;font:8px 'IBM Plex Mono',monospace;color:var(--muted)"><label for="piece-inventory-search-${idx}-${mi}-${pi}">BUSCAR EN INVENTARIO</label><span style="display:grid;grid-template-columns:minmax(0,1fr) 42px;gap:5px;margin-top:3px"><input id="piece-inventory-search-${idx}-${mi}-${pi}" data-piece-inventory-search type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="piece-inventory-options-${idx}-${mi}-${pi}" class="maint-input" placeholder="Escribe código o nombre" value="${escapeRecord(p.inventorySearch||p.inventoryItemLabel||'')}" ${issueEditable&&!issued?'':'disabled'} style="font-size:10px;width:100%;margin:0"><button type="button" data-piece-inventory-toggle aria-label="Mostrar todos los artículos del inventario" aria-expanded="false" ${issueEditable&&!issued?'':'disabled'} style="font-size:16px;border:1px solid var(--border);border-radius:8px;background:var(--panel2);color:var(--text);cursor:pointer">▾</button></span></div>
+          <div id="piece-inventory-options-${idx}-${mi}-${pi}" data-piece-inventory-results role="listbox" style="grid-column:1/-1;display:none;max-height:250px;overflow-y:auto;gap:4px;padding:5px;border:1px solid var(--border);border-radius:8px;background:var(--panel2)"></div>
           <div style="font:10px 'IBM Plex Sans',sans-serif;color:var(--text)">${p.inventoryItemId?`Artículo: ${escapeRecord(p.inventoryItemLabel||'Seleccionado')}`:'Selecciona un artículo de la lista.'}</div>
           <label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">CANTIDAD<input type="number" min="0.001" step="0.001" class="maint-input" value="${escapeRecord(p.quantity??1)}" ${issueEditable&&!issued?'':'disabled'} style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'quantity',this.value)"></label>
           <label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">FECHA DE ENTREGA<input type="date" class="maint-input" value="${escapeRecord(p.fecha_consumo||panamaISO())}" ${issueEditable&&!issued?'':'disabled'} style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'fecha_consumo',this.value)"></label>
@@ -1001,14 +1034,38 @@ function renderMaintList(idx, items) {
       `;
       if(isInventory){
         const search=pRow.querySelector('[data-piece-inventory-search]'),results=pRow.querySelector('[data-piece-inventory-results]');
-        const updateResults=()=>{
+        const toggle=pRow.querySelector('[data-piece-inventory-toggle]');
+        const updateResults=(open=true)=>{
           const inv=previewData.inventory||{},query=normalizeInventorySearch(search?.value||''),balances=inventoryBalanceIndex(inv),catalog=Array.isArray(inv.items)?inv.items:[];
           p.inventorySearch=search?.value||'';
-          const matches=catalog.filter(item=>item.active!==false&&!item.needsReconciliation&&!inventoryUnitNeedsReview(item)&&normalizeInventorySearch([item.code,item.description].join(' ')).includes(query)&&(balances.availableByItem.get(item.id)||0)>0).slice(0,12);
+          const matches=catalog.filter(item=>!query||normalizeInventorySearch([item.code,item.description].join(' ')).includes(query));
           if(!results)return;results.replaceChildren();
-          for(const item of matches){const button=document.createElement('button');button.type='button';button.textContent=`${item.code} · ${item.description} · ${balances.availableByItem.get(item.id)} ${item.unitLabel||item.unit||'unidad'}`;button.style.cssText='font-size:9px;border:1px solid var(--border);border-radius:7px;padding:5px;background:var(--panel2);color:var(--text);cursor:pointer';button.onclick=()=>{p.inventoryItemId=item.id;p.inventoryItemLabel=item.code+' · '+item.description;p.nombre=p.nombre||item.description;p.inventorySearch=item.code+' · '+item.description;aircraftDirty.add(idx);updateUndoButtons();renderMaintList(idx,state[idx].mantenimiento);renderSeguimiento(idx);};results.appendChild(button);}
+          if(!matches.length){const empty=document.createElement('div');empty.textContent=query?'No hay artículos que coincidan.':'El inventario no tiene artículos registrados.';empty.style.cssText='font-size:10px;color:var(--muted);padding:6px';results.appendChild(empty);}
+          for(const item of matches){
+            const available=balances.availableByItem.get(item.id)||0;
+            const unavailableReason=available<=0?'Sin existencia':item.active===false?'Inactivo':item.needsReconciliation?'Requiere conciliación':inventoryUnitNeedsReview(item)?'Unidad por revisar':'';
+            const disabled=!!unavailableReason||!issueEditable||issued;
+            const button=document.createElement('button');button.type='button';button.setAttribute('role','option');button.setAttribute('aria-disabled',String(disabled));button.disabled=disabled;
+            button.textContent=`${item.code} · ${item.description} · ${available} ${item.unitLabel||item.unit||'unidad'}${unavailableReason?' · '+unavailableReason:''}`;
+            button.title=unavailableReason||(!issueEditable?'Requiere permiso para asignar inventario':'');
+            button.style.cssText='display:block;width:100%;text-align:left;font-size:9px;border:1px solid var(--border);border-radius:7px;padding:7px;background:var(--panel);color:var(--text);cursor:pointer';
+            if(disabled)button.style.cssText+=';opacity:.58;cursor:not-allowed';
+            button.onclick=()=>{if(disabled)return;p.inventoryItemId=item.id;p.inventoryItemLabel=item.code+' · '+item.description;p.nombre=p.nombre||item.description;p.inventorySearch=p.inventoryItemLabel;aircraftDirty.add(idx);updateUndoButtons();renderMaintList(idx,state[idx].mantenimiento);renderSeguimiento(idx);};results.appendChild(button);
+          }
+          results.style.display=open?'grid':'none';
+          if(toggle){toggle.textContent=open?'▴':'▾';toggle.setAttribute('aria-label',open?'Ocultar artículos del inventario':'Mostrar todos los artículos del inventario');}
+          toggle?.setAttribute('aria-expanded',String(open));search?.setAttribute('aria-expanded',String(open));
         };
-        search?.addEventListener('input',updateResults);updateResults();
+        search?.addEventListener('input',()=>{
+          if(p.inventoryItemId){const selected=(previewData.inventory?.items||[]).find(item=>item.id===p.inventoryItemId),current=normalizeInventorySearch(search.value),allowed=[p.inventoryItemLabel,selected?.code,selected?.description].map(normalizeInventorySearch);if(!allowed.includes(current)){delete p.inventoryItemId;delete p.inventoryItemLabel;}}
+          updateResults(true);
+        });
+        toggle?.addEventListener('click',()=>{
+          const opening=results?.style.display==='none';
+          if(opening&&search)search.value='';
+          updateResults(opening);
+        });
+        updateResults(false);
         pRow.querySelector('[data-piece-inventory-confirm]')?.addEventListener('click',()=>confirmInventoryPiece(idx,mi,pi));
       }
       piezasDiv.appendChild(pRow);
@@ -1073,7 +1130,13 @@ async function recibirPieza(idx, mi, pi) {
   if(pieza.estado==='recibida'&&!/^\d{4}-\d{2}-\d{2}$/.test(pieza.fecha_recibida||'')){alert('Indica la fecha real en que llegó la pieza.');return;}
   ensureMaintenanceIdentifiers(state[idx].mantenimiento[mi],pieza,idx,mi,pi);
   pieza.estado ||= 'pedida';
-  const saved = await savePanel(idx);
+  let saveOptions={};
+  try{
+    const inventory=structuredClone(previewData.inventory||{version:1,items:[],lots:[],movements:[],countSessions:[],reorderRequests:[],reorderEvents:[],aircraftExpenses:[]});
+    const catalog=ensureMaintenanceCatalogItem(pieza,inventory,{allowCreate:pieza.estado!=='recibida'||Boolean(pieza.inventoryItemId)});
+    if(catalog.created)saveOptions={inventory};
+  }catch(error){state[idx]=previous;alert(error.message||'No se pudo vincular la pieza con el inventario.');renderMaintList(idx,state[idx].mantenimiento);renderSeguimiento(idx);return;}
+  const saved = await savePanel(idx,saveOptions);
   if (!saved) state[idx] = previous;
   renderMaintList(idx, state[idx].mantenimiento);
   renderSeguimiento(idx);
@@ -1883,7 +1946,7 @@ async function applyRecordChange(kind,idx,ri,f){
    showCloudError(Error('El registro se guardó, pero no se pudo actualizar la pantalla: '+e.message));return '';
  }
 }
-async function savePanelInternal(idx){
+async function savePanelInternal(idx,options={}){
   const dual=isDualTAC(fleet[idx].reg);
   // Detect user changes before recalculation can overwrite a persisted manual Hobbs reading.
   if(dual&&dualTACInputValues(idx).any)updateTAC(idx);
@@ -1921,7 +1984,7 @@ async function savePanelInternal(idx){
     if(delta===0){d.bitacora_horas ||= [];d.bitacora_horas.push({fecha,hora,hv:'0.00',tac_id:d.active_tac_id,acum:d.horas_acum_100||'0.00'});}
   }
   let ok=false,committed=false;
-  try{ok=await savePanelLegacy(idx,{onCommitted:()=>{committed=true;}});}
+  try{ok=await savePanelLegacy(idx,{...options,onCommitted:()=>{committed=true;options.onCommitted?.();}});}
   catch(error){showCloudError(error);}
   // A display error after confirmation must not roll back an already saved flight.
   if(committed&&!ok){state[idx]=decodeAircraft(previewData.fleet[aircraftKey(fleet[idx].reg)]);ok=true;const savedMessage=document.getElementById('save-msg-'+idx);if(savedMessage)savedMessage.textContent='✓ Guardado';}
@@ -3599,10 +3662,10 @@ updateUndoButtons();
 // Datos consultables copiados el 08/10/2026. Itinerarios históricos pendientes del respaldo JSON.
 
 let panelSavePending=false;
-async function savePanel(idx){
+async function savePanel(idx,options={}){
  if(panelSavePending)return false;
  panelSavePending=true;
- try{window.DraftRecovery?.capture('aircraft:'+fleet[idx].reg);const ok=await savePanelInternal(idx);if(ok)await window.DraftRecovery?.clear('aircraft:'+fleet[idx].reg);return ok;}catch(e){showCloudError(e);return false;}finally{panelSavePending=false;}
+ try{window.DraftRecovery?.capture('aircraft:'+fleet[idx].reg);const ok=await savePanelInternal(idx,options);if(ok)await window.DraftRecovery?.clear('aircraft:'+fleet[idx].reg);return ok;}catch(e){showCloudError(e);return false;}finally{panelSavePending=false;}
 }
 window.installAircraftDrafts=()=>{
  const install=()=>fleet.forEach((ac,idx)=>{
