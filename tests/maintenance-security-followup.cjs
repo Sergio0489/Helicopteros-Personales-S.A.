@@ -28,6 +28,17 @@ function testCostProjectionIsDefaultDeny(){
  assert.equal(visible.data.fleet.HP1819.mantenimiento[0].piezas[0].unitPriceCents,1234,'explicit cost view must preserve authorized costs');
 }
 
+function testSecurityDashboardAssetUsesFreshCacheKey(){
+ const cacheKey='20261206-p125-security-1';
+ const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
+ const cloud=fs.readFileSync(path.join(__dirname,'../cloud.js'),'utf8');
+ const loader=fs.readFileSync(path.join(__dirname,'../role-main-view.js'),'utf8');
+ assert.match(html,new RegExp(`cloud\\.js\\?v=${cacheKey}`));
+ assert.match(html,new RegExp(`role-main-view\\.js\\?v=${cacheKey}`));
+ assert.match(cloud,new RegExp(`dashboard\\.js\\?v=${cacheKey}`));
+ assert.match(loader,new RegExp(`'dashboard\\.js':'${cacheKey}'`));
+}
+
 function testNoCostPermissionCanCreatePieceButCannotWriteCost(){
  const base=fictionalData(false);base.fleet.HP1819.mantenimiento[0].piezas=[];
  const policy=policyFor(base,account);
@@ -166,6 +177,7 @@ async function testInventoryIssueUsesSameNormalizedNames(){
 }
 
 (async()=>{
+ testSecurityDashboardAssetUsesFreshCacheKey();
  testCostProjectionIsDefaultDeny();
  testNoCostPermissionCanCreatePieceButCannotWriteCost();
  testLegacyOrderGetsStableIdAndAccountingLink();
@@ -175,6 +187,7 @@ async function testInventoryIssueUsesSameNormalizedNames(){
  await testHiddenPriceDoesNotBlockValidCloseButServerRejectsMissingPrice();
  await testInventoryIssueUsesSameNormalizedNames();
  console.log('PASS: cost projection is default-deny and explicit access works');
+ console.log('PASS: maintenance security changes use fresh public asset cache keys');
  console.log('PASS: no-cost maintenance users can create pieces but cannot write costs');
  console.log('PASS: legacy pieces receive stable IDs and preserve accounting links');
  console.log('PASS: changing a legacy piece mode assigns stable task and piece IDs');
