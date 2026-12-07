@@ -164,7 +164,7 @@ async function openDashboard(data){
  window.DASHBOARD_READY=false;
  const historyScript=document.createElement('script');historyScript.src='functions/inspection-history.js?v=20261202-registro-dual-compat-1';
  await new Promise((resolve,reject)=>{historyScript.onload=()=>window.HPInspectionHistory?resolve():reject(Error('No se pudo preparar el historial de inspecciones. Recarga la página.'));historyScript.onerror=()=>reject(Error('No se pudo cargar el historial de inspecciones. Recarga la página.'));document.body.appendChild(historyScript);});
- const script=document.createElement('script');script.src='dashboard.js?v=20261205-maintenance-parts-1';
+ const script=document.createElement('script');script.src='dashboard.js?v=20261206-p125-security-1';
  await new Promise((resolve,reject)=>{script.onload=()=>window.DASHBOARD_READY?resolve():reject(Error('El panel no terminó de cargar. Recarga la página; los datos guardados se conservan.'));script.onerror=()=>reject(Error('No se pudo cargar el panel. Recarga la página.'));document.body.appendChild(script);});
  const inventoryScript=document.createElement('script');inventoryScript.src='inventory-ui.js?v=20261205-maintenance-parts-1';
  await new Promise((resolve,reject)=>{inventoryScript.onload=()=>window.InventoryUI?resolve():reject(Error('No se pudo preparar Inventario.'));inventoryScript.onerror=()=>reject(Error('No se pudo cargar Inventario.'));document.body.appendChild(inventoryScript);});
