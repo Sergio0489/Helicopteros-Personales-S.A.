@@ -5,7 +5,7 @@
  const safeJSON=v=>JSON.stringify(v).replace(/</g,'\\u003c');
  async function asset(path){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
-  try{const versions={'dashboard.js':'20261206-p125-security-1','inventory-ui.js':'20261205-maintenance-parts-1','functions/boxes.js':'20261203-inventory-ops-1','home-search-model.js':'20261203-inventory-ops-1','home-ui.js':'20261203-inventory-ops-1'};const assetVersion=versions[path];const r=await fetch(path+'?native=20261205-maintenance-parts-1'+(assetVersion?'&asset='+assetVersion:''),{signal:controller.signal});if(!r.ok)throw Error('No se pudo cargar '+path+'.');return await r.text();}
+  try{const versions={'dashboard.js':'20261206-p125-security-1','inventory-ui.js':'20261206-p125-security-1','functions/boxes.js':'20261203-inventory-ops-1','home-search-model.js':'20261203-inventory-ops-1','home-ui.js':'20261203-inventory-ops-1'};const assetVersion=versions[path];const r=await fetch(path+'?native=20261206-p125-security-1'+(assetVersion?'&asset='+assetVersion:''),{signal:controller.signal});if(!r.ok)throw Error('No se pudo cargar '+path+'.');return await r.text();}
   catch(e){if(e.name==='AbortError')throw Error('La carga del diseño tardó demasiado. Intenta actualizar.');throw e;}
   finally{clearTimeout(timer);}
  }
