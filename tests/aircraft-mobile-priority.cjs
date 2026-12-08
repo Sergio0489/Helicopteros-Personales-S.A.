@@ -9,7 +9,7 @@ const root=path.resolve(__dirname,'..');
 const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
 const dashboard=fs.readFileSync(path.join(root,'dashboard.js'),'utf8');
 const styles=[...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map(match=>match[1]).join('\n');
-const start=dashboard.indexOf('function arrangeAircraftCards(panel){');
+const start=dashboard.indexOf('function arrangeAircraftCards(panel) {');
 const end=dashboard.indexOf('\n\nfunction adjustedInspectionHours',start);
 assert(start>=0&&end>start,'Aircraft card arrangement must be available');
 const arrange=dashboard.slice(start,end);
