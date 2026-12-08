@@ -96,11 +96,11 @@ function testLegacyModeChangeAssignsIdentifiers(){
 }
 
 async function testNoCostEditorCanReceivePiece(){
- const alerts=[],context={
-  state:[{mantenimiento:[{nombre:'Tarea ficticia',piezas:[{workflowVersion:1,nombre:'Pieza recibida',tipo:'pedido',estado:'recibida',fecha_pedido:'2026-12-01',fecha_recibida:'2026-12-02',proveedor:'Proveedor ficticio',quantity:1}]}]}],
-  previewData:{inventory:{items:[],lots:[],movements:[]}},
+ const alerts=[],requestId='maintenance-order:fictional-received-piece',catalogItem={id:'fictional-item',code:'FLT-1',description:'Pieza ficticia',unit:'pieza',unitLabel:'pieza',active:true,minimumStock:0,traceabilityMode:'none'},orderPiece={id:'fictional-received-piece',workflowVersion:1,nombre:'Pieza recibida',code:'FLT-1',inventoryItemId:'fictional-item',inventoryRequestId:requestId,tipo:'pedido',estado:'recibida',fecha_pedido:'2026-12-01',fecha_recibida:'2026-12-02',proveedor:'Proveedor ficticio',quantity:1,deliveredBy:'Entrega ficticia',receivedBy:'Recepción ficticia'},task={id:'fictional-task',nombre:'Tarea ficticia',piezas:[orderPiece]},fleet=[{reg:'HP1819'}],inventory={items:[catalogItem],lots:[],movements:[],reorderRequests:[{id:requestId,itemId:catalogItem.id,quantity:1,reason:'Mantenimiento HP1819',source:'maintenance',aircraft:'HP1819',maintenanceTaskId:task.id,maintenancePieceId:orderPiece.id,orderDate:orderPiece.fecha_pedido}],reorderEvents:[{id:'fictional-order-event',requestId,type:'ordered',supplier:orderPiece.proveedor,reference:''}]},context={
+  state:[{mantenimiento:[task]}],fleet,
+  previewData:{inventory},
   aircraftDirty:new Set(),crypto:{randomUUID:()=> 'fictional-received-piece'},Date,structuredClone,globalThis:null,
-  maintenancePermission:()=>false,alert:message=>alerts.push(message),savePanel:async()=>true,
+  maintenancePermission:(page,box)=>box==='lots',alert:message=>alerts.push(message),savePanel:async()=>true,updateUndoButtons(){},
   renderMaintList(){},renderSeguimiento(){},renderBitacoraPedidos(){}
  };
  context.globalThis=context;
@@ -108,10 +108,14 @@ async function testNoCostEditorCanReceivePiece(){
  const receiveStart=dashboard.indexOf('async function recibirPieza('),receiveEnd=dashboard.indexOf('\nfunction setLogbookViewport(',receiveStart);
  vm.runInNewContext(dashboard.slice(helperStart,helperEnd)+'\n'+dashboard.slice(receiveStart,receiveEnd),context);
  await context.recibirPieza(0,0,0);
- const piece=context.state[0].mantenimiento[0].piezas[0];
- assert.equal(piece.estado,'recibida');assert.equal(piece.id,'fictional-received-piece',alerts.join(' | '));
- assert.equal(Object.hasOwn(piece,'unitPriceCents'),false);
- assert.equal(alerts.length,0,'receiving the order should not require cost edit access');
+ const savedPiece=context.state[0].mantenimiento[0].piezas[0];
+ assert.equal(savedPiece.estado,'recibida');assert.equal(savedPiece.id,'fictional-received-piece',alerts.join(' | '));
+ assert.equal(Object.hasOwn(savedPiece,'unitPriceCents'),false);
+ assert.equal(context.previewData.inventory.lots.length,0,'a receiver without cost access cannot create a valued lot');
+ const before={fleet:{HP1819:{mantenimiento:[{...task,piezas:[{...savedPiece,estado:'pedida'}]}],bitacora_pedidos:[]}},inventory};
+ const after={fleet:{HP1819:{mantenimiento:[{...task,piezas:[savedPiece]}],bitacora_pedidos:[]}},inventory};
+ maintenanceParts.protect(before,after);
+ assert.equal(alerts.length,0,'a receiver can record the date without being shown or changing cost');
 }
 
 function testClosingOrderWithoutRecordedCostIsBlocked(){
