@@ -19,6 +19,7 @@ function boxFor(path,root){
   if(key==='aircraftExpenses')return ['inventario',path.some(part=>['unitPriceCents','costCents'].includes(String(part)))?'costs':'issues'];
   if(key==='legacyImport')return ['inventario','migration'];
   if(path.some(part=>/ByUid$/.test(String(part))))return ['inventario','migration'];
+  if((key==='reorderRequests'||key==='reorderEvents')&&path.some(part=>String(part)==='unitPriceCents'))return ['inventario','costs'];
   if(key==='reorderRequests'||key==='reorderEvents')return ['inventario','lots'];
   if(key==='lots'&&path.some(part=>['totalCostCents','unitCostCents','unitPriceCents','batchTotalCents'].includes(String(part))))return ['inventario','costs'];
   if(key==='movements'&&path.some(part=>['costCents','unitCostCentsSnapshot'].includes(String(part))))return ['inventario','costs'];
@@ -129,7 +130,7 @@ function applyChanges(current,before,after,policy,account){
  const result=merge(root,before,after,[]);
  require('./inspection-records').protectDeletion(current,result,account);
  require('./inspection-resets').protect(current,result,account);
- require('./maintenance-parts').prepareClose(current,result,account,new Date().toISOString());
+ require('./maintenance-parts').prepareClose(current,result,account,new Date().toISOString(),{inventoryIssueAllowed:permissions(policy,'inventario','issues').edit});
  require('./maintenance-parts').protect(current,result);
  require('./inventory').protect(current,result,account);
  require('./honorarios').protect(current,result);
