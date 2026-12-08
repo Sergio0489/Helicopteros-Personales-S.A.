@@ -613,6 +613,26 @@
 @media(max-width:1000px){.workshop-row{grid-template-columns:1fr}}
 @media(max-width:600px){.workshop-row .workshop-task-row{grid-template-columns:repeat(2,minmax(0,1fr))!important}.workshop-row [id^="piezas-"] div[style*="grid-template-columns"]{grid-template-columns:minmax(0,1fr) auto!important}.workshop-row [id^="piezas-"] input:first-child{grid-column:1 / -1}}
 
+/* En móvil, muestra primero el estado y las tareas pendientes de taller. */
+@media(max-width:700px){
+ .aircraft-layout{display:flex;flex-direction:column;align-items:stretch;gap:12px}
+ .aircraft-layout>.workshop-row,.aircraft-layout>.orders-row{display:contents}
+ .aircraft-layout .card{width:100%;height:auto;min-height:0;flex:0 0 auto;box-sizing:border-box}
+ .aircraft-layout [data-section="status"]{order:1}
+ .aircraft-layout [data-section="pending"]{order:2}
+ .aircraft-layout [data-section="inspection"]{order:3}
+ .aircraft-layout [data-section="flight"]{order:4}
+ .aircraft-layout [data-section="venc"]{order:5}
+ .aircraft-layout [data-section="tac"]{order:6}
+ .aircraft-layout [data-section="inspections"]{order:7}
+ .aircraft-layout [data-section="maintenance"]{order:8}
+ .aircraft-layout [data-section="tracking"]{order:9}
+ .aircraft-layout [data-section="orders"]{order:10}
+ .aircraft-layout [data-section="hours-history"]{order:11}
+ .aircraft-layout [data-section="documents"]{order:12}
+}
+
+
 .aircraft-detail-header{display:flex;flex-direction:column;align-items:stretch;gap:12px;margin-bottom:20px;padding:20px;border:1px solid var(--border);border-radius:10px;background:var(--panel);text-align:center}
 .aircraft-heading{display:flex;flex-direction:column;align-items:center;gap:6px}
 .aircraft-detail-header .aircraft-reg{font-size:clamp(24px,3vw,34px);line-height:1.25}
