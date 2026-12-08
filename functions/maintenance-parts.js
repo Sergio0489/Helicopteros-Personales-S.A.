@@ -22,6 +22,10 @@ function issueForPiece(data,piece){
 function purchaseMovementFor(data,piece){
  return list(data?.inventory?.movements).find(move=>move.id===piece.purchaseMovementId);
 }
+function inventoryRequest(data,piece){return list(data?.inventory?.reorderRequests).find(row=>row.id===piece.inventoryRequestId);}
+function receivedLots(data,requestId){return list(data?.inventory?.lots).filter(lot=>lot.purchaseRequestId===requestId&&lot.source==='receipt');}
+function available(data,lot){return Number(lot.quantity||0)-list(data?.inventory?.movements).filter(move=>move.lotId===lot.id&&(move.type==='issue'||move.type==='count-adjustment'&&move.adjustmentDirection==='decrease')).reduce((sum,move)=>sum+Number(move.quantity||0),0);}
+function issueId(pieceId,index){return `mt-issue:${pieceId}:${index}`;}
 function expectedPurchase(row,piece,now,actor){
  const quantity=Number(piece.quantity),unitPriceCents=piece.unitPriceCents;
  return {
@@ -35,7 +39,7 @@ function expectedPurchase(row,piece,now,actor){
  };
 }
 
-function prepareClose(beforeData,afterData,account={},now=new Date().toISOString()){
+function prepareClose(beforeData,afterData,account={},now=new Date().toISOString(),options={}){
  const beforeTasks=taskIndex(beforeData),afterTasks=taskIndex(afterData);
  const expenses=list(afterData?.inventory?.aircraftExpenses);
  const expensesById=new Map(expenses.map(move=>[String(move.id),move]));
@@ -59,6 +63,22 @@ function prepareClose(beforeData,afterData,account={},now=new Date().toISOString
    if(!validDay(piece.fecha_pedido)||!textSupplier(piece.proveedor)||!Number.isFinite(quantity)||quantity<=0)throw Error('Cada pieza por pedido necesita fecha, proveedor y cantidad válidos.');
    if(!Number.isSafeInteger(unitPriceCents)||unitPriceCents<0)throw Error('Un usuario con permiso de costos debe registrar el precio unitario antes de cerrar la tarea.');
    if(piece.estado!=='recibida'||!validDay(piece.fecha_recibida))throw Error('Marca como recibidas todas las piezas pedidas e indica la fecha en que llegaron antes de cerrar la tarea.');
+   if(piece.inventoryRequestId){
+    if(options.inventoryIssueAllowed===false)throw Error('Tu cargo necesita permiso de entregas de inventario para cerrar esta tarea con una pieza recibida.');
+    if(!textSupplier(piece.deliveredBy)||!textSupplier(piece.receivedBy))throw Error('Indica quién entregó y quién recibió la pieza antes de cerrar la tarea.');
+    const request=inventoryRequest(afterData,piece),item=list(afterData?.inventory?.items).find(row=>row.id===request?.itemId),lots=receivedLots(afterData,piece.inventoryRequestId),quantity=Number(piece.quantity);
+    if(!request||request.source!=='maintenance'||request.maintenanceTaskId!==taskId||request.maintenancePieceId!==piece.id||request.itemId!==piece.inventoryItemId||Number(request.quantity)!==quantity||request.orderDate!==piece.fecha_pedido||request.aircraft!==aircraftLabel(row.registration)||!item)throw Error('El pedido no coincide con la pieza de mantenimiento. Actualiza la página antes de cerrar.');
+    if(!lots.length||Math.abs(lots.reduce((sum,lot)=>sum+Number(lot.quantity||0),0)-quantity)>1e-9||lots.some(lot=>lot.itemId!==item.id||lot.receivedAt!==piece.fecha_recibida||lot.supplier!==piece.proveedor||lot.unitPriceCents!==unitPriceCents||['unserviceable','quarantine'].includes(lot.condition)))throw Error('Registra en Inventario el lote recibido de esta pieza, con la misma fecha, proveedor, cantidad y precio, antes de cerrar la tarea.');
+    afterData.inventory ||= {version:1,items:[],lots:[],movements:[],countSessions:[],reorderRequests:[],reorderEvents:[],aircraftExpenses:[]};afterData.inventory.movements ||= [];const movements=afterData.inventory.movements;let remaining=quantity;const movementIds=[];
+    const allocations=lots.slice().sort((a,b)=>String(a.receivedAt||'').localeCompare(String(b.receivedAt||''))||String(a.id).localeCompare(String(b.id)));
+    for(const lot of allocations){const availableQuantity=Math.max(0,available(afterData,lot));if(availableQuantity<=1e-9)continue;const amount=Math.min(remaining,availableQuantity);if(amount<=1e-9)continue;const movementId=issueId(piece.id,movementIds.length);if(movements.some(move=>move.id===movementId))throw Error('La entrega de esta pieza ya existe. Actualiza la página antes de cerrar.');movementIds.push(movementId);movements.push({id:movementId,type:'issue',itemId:item.id,lotId:lot.id,quantity:amount,aircraft:aircraftLabel(row.registration),deliveredBy:String(piece.deliveredBy).trim(),receivedBy:String(piece.receivedBy).trim(),maintenanceReference:String(row.task.nombre||row.task.id||'').slice(0,180),maintenanceTaskId:taskId,maintenancePieceId:String(piece.id),maintenanceDate:piece.fecha_recibida});remaining-=amount;if(remaining<=1e-9)break;}
+    if(remaining>1e-9)throw Error('El lote recibido ya no tiene existencia suficiente. Revisa Inventario antes de cerrar la tarea.');
+    piece.tipo='inventario';piece.estado='inventario';piece.inventoryMovementIds=movementIds;piece.inventoryItemLabel=`${item.code} · ${item.description}`;piece.unit=item.unitLabel||item.unit||'unidad';piece.fecha_consumo=piece.fecha_recibida;
+    const orders=Array.isArray(row.aircraft.bitacora_pedidos)?row.aircraft.bitacora_pedidos:row.aircraft.bitacora_pedidos&&typeof row.aircraft.bitacora_pedidos==='object'?Object.values(row.aircraft.bitacora_pedidos):[];row.aircraft.bitacora_pedidos=orders;
+    const entry={id:piece.id,piezaId:piece.id,pieza:piece.nombre,tarea:row.task.nombre,proveedor:piece.proveedor,fecha_pedido:piece.fecha_pedido,fecha_recibida:piece.fecha_recibida,dias:null,quantity,currency:'USD',expenseMovementId:movementIds[0],inventoryMovementIds:movementIds};
+    const existingOrder=orders.findIndex(item=>item?.piezaId===piece.id);if(existingOrder<0)orders.push(entry);else orders[existingOrder]=entry;
+    continue;
+   }
    const movementId='maintenance-order:'+piece.id;
    const expected=expectedPurchase(row,piece,now,account),existing=expensesById.get(movementId);
    if(existing&&!same({...existing,recordedAt:now,recordedByUid:account.uid||'',recordedByName:String(account?.profile?.name||account?.name||'').slice(0,120)},expected))throw Error('El gasto de esta pieza ya existe con datos distintos. Actualiza la página antes de cerrar la tarea.');
@@ -80,12 +100,25 @@ function protect(beforeData,afterData){
  const beforePieces=pieceIndex(beforeData),afterPieces=pieceIndex(afterData),expenseMap=new Map(list(afterData?.inventory?.aircraftExpenses).map(move=>[String(move.id),move]));
  for(const [id,old] of beforePieces){
   const next=afterPieces.get(id);
-  if(!next){if(list(old.piece.inventoryMovementIds).length||old.piece.purchaseMovementId)throw Error('No se puede eliminar una pieza vinculada a un movimiento de inventario o contabilidad.');continue;}
+  if(!next){if(list(old.piece.inventoryMovementIds).length||old.piece.purchaseMovementId||old.piece.inventoryRequestId||old.piece.inventoryReceiptLotId)throw Error('No se puede eliminar una pieza vinculada a un pedido, lote o movimiento de inventario/contabilidad.');continue;}
   if(list(old.piece.inventoryMovementIds).length&&!same(old.piece.inventoryMovementIds,next.piece.inventoryMovementIds))throw Error('La entrega de inventario de una pieza es inmutable.');
   if(list(old.piece.inventoryMovementIds).length&&next.piece.tipo!=='inventario')throw Error('Una pieza descontada del inventario debe conservar su origen.');
   if(old.piece.purchaseMovementId&&old.piece.purchaseMovementId!==next.piece.purchaseMovementId)throw Error('El gasto de una pieza recibida es inmutable.');
+  if(old.piece.inventoryRequestId&&old.piece.inventoryRequestId!==next.piece.inventoryRequestId)throw Error('El pedido de una pieza no se puede desvincular del inventario.');
+  if(old.piece.inventoryReceiptLotId&&old.piece.inventoryReceiptLotId!==next.piece.inventoryReceiptLotId)throw Error('El lote recibido de una pieza es inmutable.');
  }
  for(const piece of afterPieces.values()){
+  if(piece.piece.inventoryRequestId){
+   const request=inventoryRequest(afterData,piece.piece),event=list(afterData?.inventory?.reorderEvents).find(row=>row.requestId===request?.id&&row.type==='ordered'),quantity=Number(piece.piece.quantity);
+   if(!request||request.source!=='maintenance'||request.maintenanceTaskId!==piece.taskId||request.maintenancePieceId!==String(piece.piece.id)||request.itemId!==piece.piece.inventoryItemId||Number(request.quantity)!==quantity||request.orderDate!==piece.piece.fecha_pedido||aircraftLabel(request.aircraft)!==aircraftLabel(piece.registration)||!event||event.supplier!==String(piece.piece.proveedor||'').trim()||request.unitPriceCents!=null&&request.unitPriceCents!==piece.piece.unitPriceCents)throw Error('El pedido de mantenimiento no coincide con la pieza, la aeronave o el proveedor.');
+   const lots=receivedLots(afterData,request.id),received=lots.reduce((sum,lot)=>sum+Number(lot.quantity||0),0);
+   if(piece.piece.inventoryReceiptLotId&&!lots.some(lot=>lot.id===piece.piece.inventoryReceiptLotId))throw Error('El lote recibido no pertenece al pedido de esta pieza.');
+   if((piece.piece.estado==='recibida'||piece.task.resuelto)&&(!validDay(piece.piece.fecha_recibida)||Math.abs(received-quantity)>1e-9||lots.some(lot=>lot.itemId!==request.itemId||lot.receivedAt!==piece.piece.fecha_recibida||lot.supplier!==piece.piece.proveedor||lot.unitPriceCents!==piece.piece.unitPriceCents)))throw Error('La pieza recibida debe tener un lote completo con la misma fecha, proveedor y precio.');
+    if(piece.task.resuelto){
+    const movements=issueForPiece(afterData,piece.piece),order=list(piece.aircraft.bitacora_pedidos).find(entry=>String(entry?.piezaId||'')===String(piece.piece.id));
+    if(piece.piece.tipo!=='inventario'||!movements.length||movements.some(move=>!lots.some(lot=>lot.id===move.lotId))||!order||order.expenseMovementId!==movements[0].id||!same(list(order.inventoryMovementIds),list(piece.piece.inventoryMovementIds))||order.pieza!==piece.piece.nombre||order.proveedor!==piece.piece.proveedor||order.fecha_pedido!==piece.piece.fecha_pedido||order.fecha_recibida!==piece.piece.fecha_recibida||Number(order.quantity)!==quantity)throw Error('El pedido recibido debe quedar en la bitácora y descontarse del inventario al cerrar la tarea.');
+   }
+  }
   const id=piece.piece.purchaseMovementId;
   if(id){const move=expenseMap.get(String(id));if(!move||move.type!=='aircraft-purchase'||String(move.maintenanceTaskId)!==piece.taskId||String(move.maintenancePieceId)!==String(piece.piece.id))throw Error('La pieza no está vinculada a su gasto contable.');}
   const linkedIssues=issueForPiece(afterData,piece.piece),allClaimedIssues=list(afterData?.inventory?.movements).filter(move=>String(move.maintenancePieceId||'')===String(piece.piece.id));

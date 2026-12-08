@@ -102,9 +102,17 @@ function protect(beforeData,afterData,account,now=new Date().toISOString()){
  const itemById=new Map(after.items.map(row=>[row.id,row]));
  const newReorderRequests=after.reorderRequests.filter(row=>!oldReorderRequests.has(row.id));
  const requestById=new Map(after.reorderRequests.map(row=>[row.id,row]));
+ const maintenanceRequestPieces=new Set();
  for(const request of newReorderRequests){
   if(!itemById.has(request.itemId)||!positive(request.quantity)||!text(request.reason||'Reposición por mínimo',180))throw Error('La solicitud de reposición necesita producto y cantidad válidos.');
   if(unitNeedsReview(itemById.get(request.itemId)))throw Error('No se puede crear una reposición hasta revisar las unidades históricas del producto.');
+  if(request.source!=null&&request.source!=='maintenance')throw Error('El origen de la solicitud no es válido.');
+  if(request.source==='maintenance'){
+   if(!id(request.maintenanceTaskId)||!id(request.maintenancePieceId)||!day(request.orderDate)||!text(request.aircraft,40)||request.unitPriceCents!=null&&(!Number.isSafeInteger(request.unitPriceCents)||request.unitPriceCents<0)||maintenanceRequestPieces.has(request.maintenancePieceId))throw Error('La solicitud de mantenimiento no contiene datos válidos.');
+   const aircraft=canonicalAircraft(request.aircraft,afterData),pieceRow=Object.entries(afterData?.fleet||{}).flatMap(([registration,aircraftData])=>list(aircraftData?.mantenimiento).flatMap(task=>list(task?.piezas).map(piece=>({registration,task,piece})))).find(row=>String(row.piece?.id||'')===request.maintenancePieceId),orderedEvent=after.reorderEvents.find(event=>event.requestId===request.id&&event.type==='ordered');
+   if(!aircraft||!pieceRow||pieceRow.piece.inventoryRequestId!==request.id||pieceRow.piece.tipo!=='pedido'||String(pieceRow.task.id||'')!==request.maintenanceTaskId||pieceRow.piece.inventoryItemId!==request.itemId||Number(pieceRow.piece.quantity)!==request.quantity||pieceRow.piece.fecha_pedido!==request.orderDate||key(pieceRow.registration.replace(/_/g,'-'))!==key(aircraft)||request.unitPriceCents!=null&&request.unitPriceCents!==pieceRow.piece.unitPriceCents||!orderedEvent||orderedEvent.supplier!==String(pieceRow.piece.proveedor||'').trim())throw Error('La solicitud de mantenimiento debe coincidir con una pieza y su proveedor en la aeronave.');
+   request.aircraft=aircraft;maintenanceRequestPieces.add(request.maintenancePieceId);
+  }
   request.reason=String(request.reason||'Reposición por mínimo').trim().slice(0,180);request.createdAt=now;request.createdByUid=account?.uid||'';request.createdByName=name;
  }
  const newReorderEvents=after.reorderEvents.filter(row=>!oldReorderEvents.has(row.id)),eventsByRequest=new Map();
@@ -170,7 +178,7 @@ function protect(beforeData,afterData,account,now=new Date().toISOString()){
  for(const item of after.items){
   if(unitNeedsReview(item))continue;
   const open=after.reorderRequests.filter(request=>request.itemId===item.id&&!newReorderEvents.some(event=>event.requestId===request.id&&event.type==='cancelled')&&eventsByRequest.get(request.id)?.at(-1)?.type!=='cancelled').filter(request=>after.lots.filter(lot=>lot.purchaseRequestId===request.id).reduce((sum,lot)=>sum+Number(lot.quantity||0),0)<request.quantity-1e-9);
-  if(open.length>1&&open.some(request=>newReorderRequests.some(created=>created.id===request.id)))throw Error('Ya existe una solicitud de reposición abierta para este producto.');
+  if(open.length>1&&open.some(request=>newReorderRequests.some(created=>created.id===request.id&&created.source!=='maintenance')))throw Error('Ya existe una solicitud de reposición abierta para este producto.');
  }
  const newAircraftExpenses=after.aircraftExpenses.filter(row=>!oldAircraftExpenses.has(row.id));
  for(const expense of newAircraftExpenses){
