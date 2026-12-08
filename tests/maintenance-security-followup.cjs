@@ -29,14 +29,16 @@ function testCostProjectionIsDefaultDeny(){
 }
 
 function testSecurityDashboardAssetUsesFreshCacheKey(){
- const cacheKey='20261206-inventory-search-1';
+ const cacheKey='20261208-maintenance-order-lot-1';
  const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
  const cloud=fs.readFileSync(path.join(__dirname,'../cloud.js'),'utf8');
  const loader=fs.readFileSync(path.join(__dirname,'../role-main-view.js'),'utf8');
  assert.match(html,new RegExp(`cloud\\.js\\?v=${cacheKey}`));
  assert.match(html,new RegExp(`role-main-view\\.js\\?v=${cacheKey}`));
  assert.match(cloud,new RegExp(`dashboard\\.js\\?v=${cacheKey}`));
+ assert.match(cloud,new RegExp(`inventory-ui\\.js\\?v=${cacheKey}`));
  assert.match(loader,new RegExp(`'dashboard\\.js':'${cacheKey}'`));
+ assert.match(loader,new RegExp(`'inventory-ui\\.js':'${cacheKey}'`));
 }
 
 function testNoCostPermissionCanCreatePieceButCannotWriteCost(){
