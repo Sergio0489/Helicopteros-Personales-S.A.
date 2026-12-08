@@ -33,7 +33,7 @@ function fixture(){
 }
 
 test('mobile aircraft view shows status and workshop tasks before other sections',async()=>{
- const browser=await chromium.launch({headless:true});
+ const browser=await chromium.launch({...(process.env.CHROME_BIN?{executablePath:process.env.CHROME_BIN}:{}),headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
  try{
   const page=await browser.newPage({viewport:{width:390,height:844}});
   await page.setContent(fixture());
