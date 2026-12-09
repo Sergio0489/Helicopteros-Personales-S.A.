@@ -48,8 +48,9 @@ test('catalog merge refreshes open aircraft maintenance state without discarding
   const sourceId = 'duplicate-6-600', target = { id: 'canonical-6-600', code: '6-600', description: 'LLANTAS 6-600' };
   const state = [{ draftNote: 'cambio local pendiente', mantenimiento: [{ id: 'task-1', nombre: 'Revisar llanta', piezas: [{ id: 'piece-1', inventoryItemId: sourceId, code: 'MNT-LLANTA-6-600', inventoryItemLabel: 'MNT-LLANTA-6-600 · Llanta 6-600' }] }] }];
   const renders = [];
+  const previewData = { inventory: { items: [target], lots: [], movements: [], reorderRequests: [], aircraftExpenses: [], countSessions: [] }, fleet: {}, undoFleet: { HP1186: [{ mantenimiento: [{ id: 'task-undo', piezas: [{ id: 'piece-undo', inventoryItemId: sourceId, code: 'MNT-LLANTA-6-600', inventoryItemLabel: 'MNT-LLANTA-6-600 · Llanta 6-600' }] }] }] } };
   const context = {
-    state, fleet: [{ reg: 'HP1186' }], window: { HPInventoryCatalog: productCatalog },
+    state, previewData, fleet: [{ reg: 'HP1186' }], window: { HPInventoryCatalog: productCatalog },
     aircraftKey: reg => reg.replace(/[^a-zA-Z0-9]/g, '_'), structuredClone,
     renderMaintList: idx => renders.push(`maintenance:${idx}`), renderSeguimiento: idx => renders.push(`followup:${idx}`),
     renderBitacoraPedidos: idx => renders.push(`orders:${idx}`), updateUndoButtons: () => renders.push('undo')
@@ -64,6 +65,10 @@ test('catalog merge refreshes open aircraft maintenance state without discarding
   assert.equal(savedPiece.inventoryItemId, target.id);
   assert.equal(savedPiece.code, target.code);
   assert.equal(savedPiece.inventoryItemLabel, '6-600 · LLANTAS 6-600');
+  const savedUndoPiece = previewData.undoFleet.HP1186[0].mantenimiento[0].piezas[0];
+  assert.equal(savedUndoPiece.inventoryItemId, target.id, 'local undo snapshots stay canonical after merging');
+  assert.equal(savedUndoPiece.code, target.code);
+  assert.equal(savedUndoPiece.inventoryItemLabel, '6-600 · LLANTAS 6-600');
   assert.equal(state[0].draftNote, 'cambio local pendiente', 'unrelated unsaved aircraft edits remain intact');
   assert.deepEqual(renders, ['maintenance:0', 'followup:0', 'orders:0', 'undo']);
 });
