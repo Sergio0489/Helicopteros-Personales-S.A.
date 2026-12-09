@@ -72,7 +72,7 @@ async function syncAccount(db,u,account,marker,readRoot){
  if(!synced.committed)throw Error('No se pudo sincronizar la identidad. Actualiza e intenta nuevamente.');
  return synced.snapshot.val();
 }
-exports.accountRegistration=onRequest({region:'us-central1',cors:['https://sergio0489.github.io'],minInstances:0,maxInstances:2,secrets:['HP_WIX_INTERESTS_CONFIG']},async(req,res)=>{
+exports.accountRegistration=onRequest({region:'us-central1',memory:'512MiB',cors:['https://sergio0489.github.io'],minInstances:0,maxInstances:2,secrets:['HP_WIX_INTERESTS_CONFIG']},async(req,res)=>{
  res.set('Cache-Control','no-store');if(req.method==='GET'){res.json({ready:true});return;}if(req.method!=='POST'){res.status(405).end();return;}
  try{
  const token=(req.headers.authorization||'').replace(/^Bearer /,'');if(!token){res.status(401).json({error:'Inicia sesión.'});return;}
