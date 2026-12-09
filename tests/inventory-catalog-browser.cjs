@@ -16,7 +16,7 @@ test('Inventory Director sees the red X, confirms a duplicate merge and keeps th
   await page.setContent('<!doctype html><html><head></head><body><div id="content-area"></div><div id="sidebar-tabs"></div></body></html>');
   await page.addScriptTag({path:path.resolve(__dirname,'../functions/inventory-catalog.js')});
   await page.addScriptTag({path:path.resolve(__dirname,'../inventory-ui.js')});
-  await page.evaluate(source=>{let current=structuredClone(source);window.HPInventoryGet=()=>current;window.HPInventoryCommit=async next=>{current=structuredClone(next);};window.InventoryUI.install({role:'Director'});},fixture);
+  await page.evaluate(source=>{Object.defineProperty(window.crypto,'randomUUID',{configurable:true,value:()=> 'fictional-catalog-event'});let current=structuredClone(source);window.HPInventoryGet=()=>current;window.HPInventoryCommit=async next=>{current=structuredClone(next);};window.InventoryUI.install({role:'Director'});},fixture);
   const duplicate=page.locator('[data-catalog-item-id="duplicate"]'),remove=duplicate.locator('[data-archive-item]');
   assert.equal(await remove.count(),1,'the Director can see the remove action');
   assert.equal(await remove.innerText(),'×');
@@ -33,7 +33,7 @@ test('Inventory Director sees the red X, confirms a duplicate merge and keeps th
   await restricted.setContent('<!doctype html><html><head></head><body><div id="content-area"></div><div id="sidebar-tabs"></div></body></html>');
   await restricted.addScriptTag({path:path.resolve(__dirname,'../functions/inventory-catalog.js')});
   await restricted.addScriptTag({path:path.resolve(__dirname,'../inventory-ui.js')});
-  await restricted.evaluate(source=>{window.ROLE_VIEW={policy:{}};window.HPBoxes={permissions:()=>({view:true,edit:true})};window.HPInventoryGet=()=>structuredClone(source);window.HPInventoryCommit=async()=>{};window.InventoryUI.install({role:'Mecánico'});},fixture);
+  await restricted.evaluate(source=>{Object.defineProperty(window.crypto,'randomUUID',{configurable:true,value:()=> 'fictional-catalog-event'});window.ROLE_VIEW={policy:{}};window.HPBoxes={permissions:()=>({view:true,edit:true})};window.HPInventoryGet=()=>structuredClone(source);window.HPInventoryCommit=async()=>{};window.InventoryUI.install({role:'Mecánico'});},fixture);
   assert.equal(await restricted.locator('[data-archive-item]').count(),0,'other roles never receive the catalog archive/merge button');
   await restricted.close();
  }finally{await browser.close();}
