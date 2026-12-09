@@ -113,7 +113,28 @@ function syncMergedCatalogMaintenanceState(next,beforeEventIds){
  if(updated)updateUndoButtons();
  return updated;
 }
-window.HPInventoryCommit=async next=>{const beforeEventIds=new Set((previewData.inventory?.catalogEvents||[]).map(event=>event?.id));const saved=await commitPreview(next);if(!saved)throw Error('No se pudo guardar el inventario. Revisa la conexión e intenta de nuevo.');syncMergedCatalogMaintenanceState(next,beforeEventIds);return true;};
+function syncLotDateCorrectionMaintenanceState(next,beforeCorrectionIds){
+ const events=Array.isArray(next?.inventory?.lotDateCorrections)?next.inventory.lotDateCorrections.filter(event=>!beforeCorrectionIds.has(event?.id)):[];
+ let updated=false;
+ for(const event of events){
+  const idx=fleet.findIndex(aircraft=>String(aircraft.reg||'').replace(/[^a-zA-Z0-9]/g,'_')===String(event.aircraft||'').replace(/[^a-zA-Z0-9]/g,'_'));
+  if(idx<0)continue;
+  const serverAircraft=decodeAircraft(next.fleet?.[aircraftKey(event.aircraft)]||{}),local=state[idx];if(!local)continue;
+  const sourceTask=(serverAircraft.mantenimiento||[]).find(task=>String(task.id||'')===String(event.taskId));
+  const localTask=(local.mantenimiento||[]).find(task=>String(task.id||'')===String(event.taskId));
+  const sourcePiece=sourceTask?.piezas?.find(piece=>String(piece.id||'')===String(event.pieceId));
+  const localPiece=localTask?.piezas?.find(piece=>String(piece.id||'')===String(event.pieceId));
+  if(!sourcePiece||!localPiece)continue;
+  for(const field of ['fecha_recibida','fecha_consumo','dias_entrega'])localPiece[field]=sourcePiece[field];
+  const sourceLog=(serverAircraft.bitacora_pedidos||[]).find(row=>String(row.piezaId||'')===String(event.pieceId));
+  const localLog=(local.bitacora_pedidos||[]).find(row=>String(row.piezaId||'')===String(event.pieceId));
+  if(sourceLog&&localLog)for(const field of ['fecha_recibida','dias'])localLog[field]=sourceLog[field];
+  renderMaintList(idx,local.mantenimiento);renderSeguimiento(idx);renderBitacoraPedidos(idx);updated=true;
+ }
+ if(updated)updateUndoButtons();
+ return updated;
+}
+window.HPInventoryCommit=async next=>{const beforeEventIds=new Set((previewData.inventory?.catalogEvents||[]).map(event=>event?.id)),beforeCorrectionIds=new Set((previewData.inventory?.lotDateCorrections||[]).map(event=>event?.id));const saved=await commitPreview(next);if(!saved)throw Error('No se pudo guardar el inventario. Revisa la conexión e intenta de nuevo.');syncMergedCatalogMaintenanceState(next,beforeEventIds);syncLotDateCorrectionMaintenanceState(next,beforeCorrectionIds);return true;};
 async function saveData(reg,data,options={}){
   const key=aircraftKey(reg),next=structuredClone(previewData);
   if(options.inventory)next.inventory=structuredClone(options.inventory);

@@ -13,7 +13,7 @@ const dashboard = fs.readFileSync(path.join(__dirname, '../dashboard.js'), 'utf8
 const account = { role: 'Mecánico', uid: 'fictional-user', profile: { name: 'Técnico ficticio' } };
 const item = { id: 'item-1', code: '6-600', description: 'LLANTAS 6-600', unit: 'pieza', unitLabel: 'pieza', active: true, minimumStock: 0, traceabilityMode: 'none', unitLabelHistory: [] };
 const requestId = 'maintenance-order:piece-1';
-const emptyInventory = () => ({ version: 1, items: [structuredClone(item)], lots: [], movements: [], countSessions: [], reorderRequests: [], reorderEvents: [], aircraftExpenses: [], catalogEvents: [] });
+const emptyInventory = () => ({ version: 1, items: [structuredClone(item)], lots: [], movements: [], countSessions: [], reorderRequests: [], reorderEvents: [], aircraftExpenses: [], catalogEvents: [], lotDateCorrections: [] });
 const fixture = () => ({
   fleet: { HP1186: { mantenimiento: [{ id: 'task-1', nombre: 'Revisión ficticia', resuelto: false, piezas: [] }], bitacora_pedidos: [] } },
   inventory: emptyInventory()
@@ -174,6 +174,65 @@ test('Director can merge a duplicate catalog item and keep the Mapiex request, r
   inventory.protect(after, staleRestore, director, '2026-12-09T19:00:00.000Z');
   assert.equal(staleRestore.fleet.HP1186.mantenimiento[0].piezas[0].inventoryItemId, target.id, 'a later restore cannot bring back the duplicate link');
   assert.equal(staleRestore.undoFleet.HP1186[0].mantenimiento[0].piezas[0].inventoryItemId, target.id, 'saved undo snapshots stay canonical too');
+});
+
+test('Director can auditably correct a closed Mapiex lot date and sync the linked maintenance log without changing stock or cost', () => {
+  const director = { role: 'Director', uid: 'fictional-director', profile: { name: 'Director ficticio' } };
+  const before = fixture(), requestId = 'maintenance-order:piece-mapiex', lotId = 'mapiex-lot';before.fleet={HP_880BL:before.fleet.HP1186};const task=before.fleet.HP_880BL.mantenimiento[0];
+  task.nombre = 'Llanta de nariz hueva';task.resuelto = true;
+  const piece = { id: 'piece-mapiex', workflowVersion: 1, nombre: 'Llanta 6-600', code: item.code, tipo: 'inventario', estado: 'inventario', inventoryRequestId: requestId, inventoryReceiptLotId: lotId, inventoryItemId: item.id, inventoryItemLabel: '6-600 · LLANTAS 6-600', inventoryMovementIds: ['issue-mapiex'], quantity: 1, unit: 'pieza', fecha_pedido: '2026-12-07', fecha_recibida: '2026-12-09', fecha_consumo: '2026-12-09', proveedor: 'Mapiex', unitPriceCents: 17500, deliveredBy: 'Mapiex', receivedBy: 'Kevin' };
+  task.piezas = [piece];
+  before.fleet.HP_880BL.bitacora_pedidos = [{ id: piece.id, piezaId: piece.id, pieza: piece.nombre, tarea: task.nombre, proveedor: piece.proveedor, fecha_pedido: piece.fecha_pedido, fecha_recibida: piece.fecha_recibida, dias: 2, quantity: 1, currency: 'USD', expenseMovementId: 'issue-mapiex', inventoryMovementIds: ['issue-mapiex'] }];
+  before.inventory.reorderRequests.push({ id: requestId, itemId: item.id, quantity: 1, reason: 'Mantenimiento HP880BL · Llanta de nariz hueva', source: 'maintenance', aircraft: 'HP-880BL', maintenanceTaskId: task.id, maintenancePieceId: piece.id, orderDate: piece.fecha_pedido, unitPriceCents: 17500 });
+  before.inventory.reorderEvents.push({ id: 'ordered-mapiex', requestId, type: 'ordered', supplier: 'Mapiex', reference: 'FICT-PO' });
+  before.inventory.lots.push({ id: lotId, itemId: item.id, source: 'receipt', batchId: 'mapiex-batch', batchTotalCents: 17500, receivedAt: '2026-12-09', supplier: 'Mapiex', lotNumber: 'LOTE-3BD487EF', quantity: 1, unitPriceCents: 17500, totalCostCents: 17500, unitCostCents: 17500, purchaseRequestId: requestId });
+  before.inventory.movements.push({ id: 'issue-mapiex', type: 'issue', itemId: item.id, lotId, quantity: 1, aircraft: 'HP-880BL', deliveredBy: 'Mapiex', receivedBy: 'Kevin', maintenanceReference: task.nombre, maintenanceTaskId: task.id, maintenancePieceId: piece.id, maintenanceDate: '2026-12-09', issuedAt: '2026-12-09T18:00:00.000Z', costCents: 17500, unitCostCentsSnapshot: 17500, currency: 'USD' });
+
+  const after = structuredClone(before);
+  after.inventory.lotDateCorrections.push({ id: 'date-correction-1', lotId, previousDate: '2026-12-09', newDate: '2026-12-07' });
+  inventory.applyLotDateCorrections(before, after, director, '2026-12-09T20:00:00.000Z');
+  maintenanceParts.protect(before, after);
+  inventory.protect(before, after, director, '2026-12-09T20:00:00.000Z');
+
+  const correctedLot = after.inventory.lots.find(row => row.id === lotId), correctedPiece = after.fleet.HP_880BL.mantenimiento[0].piezas[0], correctedOrder = after.fleet.HP_880BL.bitacora_pedidos[0], correctedIssue = after.inventory.movements.find(row => row.id === 'issue-mapiex'), correction = after.inventory.lotDateCorrections[0];
+  assert.equal(correctedLot.receivedAt, '2026-12-07');
+  assert.equal(correctedLot.quantity, 1);
+  assert.equal(correctedLot.supplier, 'Mapiex');
+  assert.equal(correctedLot.totalCostCents, 17500);
+  assert.equal(correctedPiece.fecha_recibida, '2026-12-07');
+  assert.equal(correctedPiece.fecha_consumo, '2026-12-07');
+  assert.equal(correctedPiece.deliveredBy, 'Mapiex');
+  assert.equal(correctedPiece.receivedBy, 'Kevin');
+  assert.equal(correctedOrder.fecha_recibida, '2026-12-07');
+  assert.equal(correctedOrder.dias, 0);
+  assert.equal(correctedIssue.maintenanceDate, '2026-12-07');
+  assert.equal(correctedIssue.lotId, lotId);
+  assert.equal(correctedIssue.costCents, 17500);
+  assert.equal(quantityAvailable(after), 0);
+  assert.equal(correction.previousDate, '2026-12-09');
+  assert.equal(correction.newDate, '2026-12-07');
+  assert.equal(correction.recordedByUid, director.uid);
+  assert.equal(correction.recordedByName, director.profile.name);
+});
+
+test('lot date correction rejects non-Directors, stale dates, and attempts to change quantity or price', () => {
+  const director = { role: 'Director', uid: 'fictional-director', profile: { name: 'Director ficticio' } };
+  const before = fixture(), requestId = 'maintenance-order:piece-mapiex', lotId = 'mapiex-lot';before.fleet={HP_880BL:before.fleet.HP1186};const task=before.fleet.HP_880BL.mantenimiento[0];
+  task.resuelto = true;task.piezas = [{ id: 'piece-mapiex', workflowVersion: 1, nombre: 'Llanta 6-600', tipo: 'inventario', estado: 'inventario', inventoryRequestId: requestId, inventoryReceiptLotId: lotId, inventoryItemId: item.id, inventoryMovementIds: ['issue-mapiex'], quantity: 1, fecha_pedido: '2026-12-07', fecha_recibida: '2026-12-09', fecha_consumo: '2026-12-09', proveedor: 'Mapiex', unitPriceCents: 17500, deliveredBy: 'Mapiex', receivedBy: 'Kevin' }];
+  before.fleet.HP_880BL.bitacora_pedidos = [{ piezaId: 'piece-mapiex', pieza: 'Llanta 6-600', tarea: task.nombre, proveedor: 'Mapiex', fecha_pedido: '2026-12-07', fecha_recibida: '2026-12-09', dias: 2, quantity: 1, expenseMovementId: 'issue-mapiex', inventoryMovementIds: ['issue-mapiex'] }];
+  before.inventory.reorderRequests.push({ id: requestId, itemId: item.id, quantity: 1, reason: 'Mantenimiento HP880BL', source: 'maintenance', aircraft: 'HP-880BL', maintenanceTaskId: task.id, maintenancePieceId: 'piece-mapiex', orderDate: '2026-12-07', unitPriceCents: 17500 });
+  before.inventory.reorderEvents.push({ id: 'ordered-mapiex', requestId, type: 'ordered', supplier: 'Mapiex', reference: 'FICT-PO' });
+  before.inventory.lots.push({ id: lotId, itemId: item.id, source: 'receipt', batchId: 'mapiex-batch', batchTotalCents: 17500, receivedAt: '2026-12-09', supplier: 'Mapiex', lotNumber: 'FICT-PO', quantity: 1, unitPriceCents: 17500, totalCostCents: 17500, unitCostCents: 17500, purchaseRequestId: requestId });
+  before.inventory.movements.push({ id: 'issue-mapiex', type: 'issue', itemId: item.id, lotId, quantity: 1, aircraft: 'HP-880BL', deliveredBy: 'Mapiex', receivedBy: 'Kevin', maintenanceReference: task.nombre, maintenanceTaskId: task.id, maintenancePieceId: 'piece-mapiex', maintenanceDate: '2026-12-09', costCents: 17500 });
+
+  const attempt = () => { const after = structuredClone(before);after.inventory.lotDateCorrections.push({ id: 'date-correction-1', lotId, previousDate: '2026-12-09', newDate: '2026-12-07' });return after; };
+  assert.throws(() => inventory.applyLotDateCorrections(before, attempt(), account, '2026-12-09T20:00:00.000Z'), /Solo el Director/i);
+  const stale = attempt();stale.inventory.lotDateCorrections[0].previousDate = '2026-12-08';
+  assert.throws(() => inventory.applyLotDateCorrections(before, stale, director, '2026-12-09T20:00:00.000Z'), /no es válida|cambió/i);
+  const altered = attempt();altered.inventory.lots[0].quantity = 2;
+  assert.throws(() => inventory.applyLotDateCorrections(before, altered, director, '2026-12-09T20:00:00.000Z'), /lote cambió/i);
+  const corrected = attempt();inventory.applyLotDateCorrections(before, corrected, director, '2026-12-09T20:00:00.000Z');corrected.inventory.lots[0].unitPriceCents = 1;
+  assert.throws(() => inventory.protect(before, corrected, director, '2026-12-09T20:00:00.000Z'), /solo puede cambiar la fecha/i);
 });
 
 test('server rejects a maintenance request that points at a new duplicate when a unique name match exists', () => {

@@ -16,6 +16,7 @@ function boxFor(path,root){
  if(top==='pilotos')return ['pilotos',['licencia','numeroLicencia','tipo','habilitaciones','licenseTypes','instructorRatings','instructorExpiry','rpaInstructor','rpaInstructorExpiry'].includes(field)?'licenses':['medico','medicoClase','charter','escuela','verificaciones'].includes(field)?'documents':'pilots'];
  if(top==='itinerarios')return ['itinerario','flights'];
  if(top==='inventory'){
+  if(key==='lotDateCorrections')return ['inventario','lots'];
   if(key==='aircraftExpenses')return ['inventario',path.some(part=>['unitPriceCents','costCents'].includes(String(part)))?'costs':'issues'];
   if(key==='legacyImport')return ['inventario','migration'];
   if(path.some(part=>/ByUid$/.test(String(part))))return ['inventario','migration'];
@@ -130,6 +131,7 @@ function applyChanges(current,before,after,policy,account){
  const result=merge(root,before,after,[]);
  require('./inspection-records').protectDeletion(current,result,account);
  require('./inspection-resets').protect(current,result,account);
+ require('./inventory').applyLotDateCorrections(current,result,account,new Date().toISOString());
  require('./maintenance-parts').prepareClose(current,result,account,new Date().toISOString(),{inventoryIssueAllowed:permissions(policy,'inventario','issues').edit});
  require('./maintenance-parts').protect(current,result);
  require('./inventory').protect(current,result,account);
