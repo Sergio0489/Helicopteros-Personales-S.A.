@@ -893,17 +893,13 @@ function generatedMaintenanceInventoryCode(name,items){
 }
 function ensureMaintenanceCatalogItem(piece,inventory,{allowCreate=true}={}){
   inventory.items ||= [];
-  const name=String(piece?.nombre||'').trim(),enteredCode=String(piece?.code||'').trim(),nameKey=normalizeInventorySearch(name),codeKey=maintenanceInventoryCodeKey(enteredCode);
-  const codeMatches=codeKey?inventory.items.filter(item=>maintenanceInventoryCodeKey(item.code)===codeKey):[];
-  if(codeMatches.length>1)throw Error('Ese código coincide con más de un artículo. Revisa el catálogo antes de guardar el pedido.');
-  let item=codeMatches[0]||null;
+  const name=String(piece?.nombre||'').trim(),enteredCode=String(piece?.code||'').trim();
+  if(!window.HPInventoryCatalog?.match)throw Error('No se pudo cargar la validación del catálogo. Recarga la página antes de guardar el pedido.');
+  const match=window.HPInventoryCatalog.match(inventory.items,enteredCode,name);
+  if(match.ambiguous)throw Error(match.matchedBy==='code'?'Ese código coincide con más de un artículo. Revisa el catálogo antes de guardar el pedido.':'Hay varios artículos con un nombre equivalente. Indica el código correcto para evitar duplicados.');
+  let item=match.item||null;
   // A unique catalog code is authoritative. Keep the requested name as entered
   // (it may be an invoice alias) and link the order to that existing catalog item.
-  if(!item&&nameKey){
-    const nameMatches=inventory.items.filter(row=>normalizeInventorySearch(row.description)===nameKey);
-    if(nameMatches.length>1)throw Error('Hay varios artículos con ese nombre. Indica el código correcto para evitar duplicados.');
-    item=nameMatches[0]||null;
-  }
   if(item){piece.code=item.code;piece.inventoryItemId=item.id;return {item,created:false};}
   if(!allowCreate)return {item:null,created:false};
   if(!maintenancePermission('inventario','catalog','edit'))throw Error('El artículo no existe en el inventario. Tu cargo necesita permiso para agregarlo al catálogo antes de guardar el pedido.');

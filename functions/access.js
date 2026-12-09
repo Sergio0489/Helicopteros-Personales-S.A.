@@ -85,7 +85,8 @@ function projectPage(data,account,policy,page){
  if(page==='inventario'){
   const inventory=data.inventory||{},items=arr(inventory.items),lots=arr(inventory.lots),movements=arr(inventory.movements);
   const canSeeCosts=policy.inventario?.boxes?.costs?.view===true,lotFields='id itemId source batchId lotNumber receivedAt supplier quantity receivedByName purchaseRequestId manufacturerLot condition expiresAt certificateReference'+(canSeeCosts?' batchTotalCents unitPriceCents totalCostCents unitCostCents':''),movementFields='id type itemId lotId code description quantity aircraft rawAircraft occurredAt issuedAt deliveredBy receivedBy maintenanceReference recordedAt recordedByName sourceSheet sourceRow'+(canSeeCosts?' costCents unitCostCentsSnapshot':''),expenseFields='id type itemId code description quantity unit aircraft supplier occurredAt maintenanceDate maintenanceReference maintenanceTaskId maintenancePieceId recordedAt recordedByName'+(canSeeCosts?' unitPriceCents costCents currency':'');
-  add('Catálogo de productos',items.map(item=>fields(item,'id code description unit active minimumStock traceabilityMode needsReconciliation reportedLegacyBalance stockCountedAt')));
+  add('Catálogo de productos',items.map(item=>fields(item,'id code description unit active minimumStock traceabilityMode needsReconciliation reportedLegacyBalance stockCountedAt mergedIntoItemId archivedAt archivedByName')));
+  add('Catálogo de productos',arr(inventory.catalogEvents).map(event=>fields(event,'id type sourceItemId targetItemId sourceCode sourceDescription targetCode targetDescription occurredAt recordedByName')));
   add('Entradas por lote',lots.map(lot=>fields(lot,lotFields)));
   const requestFields='id itemId quantity reason createdAt createdByName source aircraft maintenanceTaskId maintenancePieceId orderDate'+(canSeeCosts?' unitPriceCents':'');
   add('Entradas por lote',arr(inventory.reorderRequests).map(request=>fields(request,requestFields)));

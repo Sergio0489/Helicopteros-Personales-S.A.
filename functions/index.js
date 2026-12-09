@@ -251,7 +251,7 @@ exports.accountRegistration=onRequest({region:'us-central1',cors:['https://sergi
   let visibleInventory,maintenanceSync;
   if(['inventario','aeronaves'].includes(req.body.page)){
    const savedRoot=result.snapshot?.val?.();
-   if(savedRoot?.payload){const savedData=JSON.parse(savedRoot.payload),savedPolicy=policyFor(savedData,actorAccount),pageData=boxView(savedData,actorAccount,savedPolicy,req.body.page).data;visibleInventory=pageData.inventory;if(req.body.page==='aeronaves')maintenanceSync=Object.fromEntries(Object.entries(pageData.fleet||{}).map(([key,aircraft])=>[key,{mantenimiento:aircraft.mantenimiento||[],bitacora_pedidos:aircraft.bitacora_pedidos||[]}]));}
+   if(savedRoot?.payload){const savedData=JSON.parse(savedRoot.payload),savedPolicy=policyFor(savedData,actorAccount),pageData=boxView(savedData,actorAccount,savedPolicy,req.body.page).data;visibleInventory=pageData.inventory;const beforeCatalogIds=new Set((req.body.before?.inventory?.catalogEvents||[]).map(event=>event?.id)),mergedCatalogEvent=(req.body.after?.inventory?.catalogEvents||[]).some(event=>event?.type==='merged'&&!beforeCatalogIds.has(event?.id));if(req.body.page==='aeronaves'||req.body.page==='inventario'&&actorAccount.role==='Director'&&mergedCatalogEvent)maintenanceSync=Object.fromEntries(Object.entries(pageData.fleet||{}).map(([key,aircraft])=>[key,{mantenimiento:aircraft.mantenimiento||[],bitacora_pedidos:aircraft.bitacora_pedidos||[]}]));}
   }
   res.json({ok:true,operation,writes,...(visibleInventory?{inventory:visibleInventory}:{}),...(maintenanceSync?{maintenanceSync}:{})});return;
  }

@@ -6,13 +6,14 @@ const path = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
 const inventory = require('../functions/inventory');
+const productCatalog = require('../functions/inventory-catalog');
 const maintenanceParts = require('../functions/maintenance-parts');
 
 const dashboard = fs.readFileSync(path.join(__dirname, '../dashboard.js'), 'utf8');
 const account = { role: 'Mecánico', uid: 'fictional-user', profile: { name: 'Técnico ficticio' } };
 const item = { id: 'item-1', code: '6-600', description: 'LLANTAS 6-600', unit: 'pieza', unitLabel: 'pieza', active: true, minimumStock: 0, traceabilityMode: 'none', unitLabelHistory: [] };
 const requestId = 'maintenance-order:piece-1';
-const emptyInventory = () => ({ version: 1, items: [structuredClone(item)], lots: [], movements: [], countSessions: [], reorderRequests: [], reorderEvents: [], aircraftExpenses: [] });
+const emptyInventory = () => ({ version: 1, items: [structuredClone(item)], lots: [], movements: [], countSessions: [], reorderRequests: [], reorderEvents: [], aircraftExpenses: [], catalogEvents: [] });
 const fixture = () => ({
   fleet: { HP1186: { mantenimiento: [{ id: 'task-1', nombre: 'Revisión ficticia', resuelto: false, piezas: [] }], bitacora_pedidos: [] } },
   inventory: emptyInventory()
@@ -27,7 +28,7 @@ test('maintenance order links by unique code even when the entered name is an al
   const start = dashboard.indexOf('function normalizeInventorySearch(');
   const end = dashboard.indexOf('\nfunction ensureMaintenanceIdentifiers(', start);
   assert.ok(start >= 0 && end > start, 'maintenance catalog helper must be present');
-  const context = {};
+  const context = { window: { HPInventoryCatalog: productCatalog } };
   vm.runInNewContext(dashboard.slice(start, end), context);
   const piece = { nombre: 'LLANTA 6-600', code: '6-600' };
   const linked = context.ensureMaintenanceCatalogItem(piece, { items: [structuredClone(item)], lots: [] });
@@ -35,6 +36,12 @@ test('maintenance order links by unique code even when the entered name is an al
   assert.equal(linked.created, false);
   assert.equal(piece.inventoryItemId, item.id);
   assert.equal(piece.code, item.code);
+
+  const byName = { nombre: 'Llanta 6-600', code: '' };
+  const nameLinked = context.ensureMaintenanceCatalogItem(byName, { items: [structuredClone(item)], lots: [] });
+  assert.equal(nameLinked.item.id, item.id, 'singular/plural name variants must reuse the existing product');
+  assert.equal(nameLinked.created, false);
+  assert.equal(byName.code, item.code);
 });
 
 test('maintenance order keeps stock at zero until receipt, then logs and consumes its received lot on close', () => {
@@ -92,4 +99,82 @@ test('maintenance order keeps stock at zero until receipt, then logs and consume
   const denied = structuredClone(received);
   denied.fleet.HP1186.mantenimiento[0].resuelto = true;
   assert.throws(() => maintenanceParts.prepareClose(received, denied, account, '2026-12-08T16:00:00.000Z', { inventoryIssueAllowed: false }), /permiso de entregas de inventario/i);
+});
+
+test('Director can merge a duplicate catalog item and keep the Mapiex request, receipt lot, cost and fleet history linked', () => {
+  const director = { role: 'Director', uid: 'fictional-director', profile: { name: 'Directora ficticia' } };
+  const source = { id: 'duplicate-6-600', code: 'MNT-LLANTA-6-600', description: 'Llanta 6-600', unit: 'pieza', unitLabel: 'pieza', active: true, minimumStock: 0, traceabilityMode: 'none' };
+  const target = { ...structuredClone(item), id: 'canonical-6-600', minimumStock: 3 };
+  const before = fixture();
+  before.inventory.items = [target, source];
+  const requestId = 'maintenance-order:piece-mapiex';
+  before.inventory.reorderRequests.push({ id: requestId, itemId: source.id, quantity: 1, reason: 'Mantenimiento HP880BL', createdAt: '2026-12-07T15:00:00.000Z', createdByName: 'Técnico ficticio', source: 'maintenance', aircraft: 'HP1186', maintenanceTaskId: 'task-1', maintenancePieceId: 'piece-mapiex', orderDate: '2026-12-07', unitPriceCents: 17500 });
+  before.inventory.reorderEvents.push({ id: 'ordered-mapiex', requestId, type: 'ordered', supplier: 'Mapiex', reference: 'FICT-PO' });
+  before.inventory.lots.push({ id: 'mapiex-lot', itemId: source.id, source: 'receipt', batchId: 'mapiex-batch', batchTotalCents: 17500, receivedAt: '2026-12-09', supplier: 'Mapiex', lotNumber: 'FICT-PO', quantity: 1, unitPriceCents: 17500, totalCostCents: 17500, unitCostCents: 17500, purchaseRequestId: requestId });
+  const piece = { id: 'piece-mapiex', inventoryItemId: source.id, code: source.code, inventoryRequestId: requestId, nombre: source.description, tipo: 'pedido', estado: 'recibida', quantity: 1, fecha_pedido: '2026-12-07', fecha_recibida: '2026-12-09', proveedor: 'Mapiex', unitPriceCents: 17500 };
+  before.fleet.HP1186.mantenimiento[0].piezas = [structuredClone(piece)];
+  before.undoFleet = { HP1186: [{ mantenimiento: [{ id: 'task-1', piezas: [structuredClone(piece)] }] }] };
+  const after = structuredClone(before);
+  after.inventory.items.find(row => row.id === source.id).active = false;
+  after.inventory.items.find(row => row.id === source.id).mergedIntoItemId = target.id;
+  after.inventory.catalogEvents.push({ id: 'catalog-merge-mapiex', type: 'merged', sourceItemId: source.id, targetItemId: target.id });
+
+  inventory.protect(before, after, director, '2026-12-09T18:00:00.000Z');
+  const mergedRequest = after.inventory.reorderRequests.find(row => row.id === requestId);
+  const mergedLot = after.inventory.lots.find(row => row.id === 'mapiex-lot');
+  assert.equal(mergedRequest.itemId, target.id);
+  assert.equal(mergedLot.itemId, target.id);
+  assert.equal(mergedLot.quantity, 1);
+  assert.equal(mergedLot.receivedAt, '2026-12-09');
+  assert.equal(mergedLot.supplier, 'Mapiex');
+  assert.equal(mergedLot.totalCostCents, 17500);
+  assert.equal(after.inventory.items.find(row => row.id === source.id).mergedIntoItemId, target.id);
+  assert.equal(after.inventory.items.find(row => row.id === source.id).archivedByUid, director.uid);
+  assert.equal(after.inventory.catalogEvents[0].recordedByUid, director.uid);
+  assert.equal(after.fleet.HP1186.mantenimiento[0].piezas[0].inventoryItemId, target.id);
+  assert.equal(after.fleet.HP1186.mantenimiento[0].piezas[0].code, target.code);
+  assert.equal(after.undoFleet.HP1186[0].mantenimiento[0].piezas[0].inventoryItemId, target.id);
+  assert.equal(after.undoFleet.HP1186[0].mantenimiento[0].piezas[0].code, target.code);
+  assert.equal(after.inventory.items.find(row => row.id === target.id).minimumStock, 3);
+
+  const staleRestore = structuredClone(after);
+  staleRestore.fleet.HP1186.mantenimiento[0].piezas[0].inventoryItemId = source.id;
+  staleRestore.fleet.HP1186.mantenimiento[0].piezas[0].code = source.code;
+  staleRestore.undoFleet.HP1186[0].mantenimiento[0].piezas[0].inventoryItemId = source.id;
+  staleRestore.undoFleet.HP1186[0].mantenimiento[0].piezas[0].code = source.code;
+  inventory.protect(after, staleRestore, director, '2026-12-09T19:00:00.000Z');
+  assert.equal(staleRestore.fleet.HP1186.mantenimiento[0].piezas[0].inventoryItemId, target.id, 'a later restore cannot bring back the duplicate link');
+  assert.equal(staleRestore.undoFleet.HP1186[0].mantenimiento[0].piezas[0].inventoryItemId, target.id, 'saved undo snapshots stay canonical too');
+});
+
+test('server rejects a maintenance request that points at a new duplicate when a unique name match exists', () => {
+  const before = fixture();
+  const after = structuredClone(before), duplicate = { id: 'new-duplicate', code: 'MNT-LLANTA-6-600', description: 'Llanta 6-600', unit: 'pieza', unitLabel: 'pieza', active: true, traceabilityMode: 'none' }, requestId = 'maintenance-order:duplicate';
+  after.inventory.items.push(duplicate);
+  after.fleet.HP1186.mantenimiento[0].piezas.push({ id: 'piece-duplicate', inventoryItemId: duplicate.id, code: duplicate.code, inventoryRequestId: requestId, nombre: duplicate.description, tipo: 'pedido', estado: 'pedida', quantity: 1, fecha_pedido: '2026-12-09', proveedor: 'Mapiex', unitPriceCents: 17500 });
+  after.inventory.reorderRequests.push({ id: requestId, itemId: duplicate.id, quantity: 1, reason: 'Mantenimiento HP1186', source: 'maintenance', aircraft: 'HP1186', maintenanceTaskId: 'task-1', maintenancePieceId: 'piece-duplicate', orderDate: '2026-12-09', unitPriceCents: 17500 });
+  after.inventory.reorderEvents.push({ id: 'ordered-duplicate', requestId, type: 'ordered', supplier: 'Mapiex', reference: '' });
+  assert.throws(() => inventory.protect(before, after, account, '2026-12-09T18:00:00.000Z'), /vincularse al artículo existente/i);
+});
+
+test('catalog archive is Director-only and cannot hide a product with stock or an open order', () => {
+  const director = { role: 'Director', uid: 'fictional-director' };
+  const before = fixture(), after = structuredClone(before);
+  after.inventory.items[0].active = false;
+  after.inventory.catalogEvents.push({ id: 'catalog-archive', type: 'archived', sourceItemId: item.id });
+  assert.throws(() => inventory.protect(before, after, account, '2026-12-09T18:00:00.000Z'), /Solo el Director/i);
+
+  const stocked = fixture();stocked.inventory.lots.push({ id: 'stocked-lot', itemId: item.id, quantity: 1 });
+  const hideStock = structuredClone(stocked);hideStock.inventory.items[0].active = false;hideStock.inventory.catalogEvents.push({ id: 'catalog-archive-stock', type: 'archived', sourceItemId: item.id });
+  assert.throws(() => inventory.protect(stocked, hideStock, director, '2026-12-09T18:00:00.000Z'), /mantiene existencia/i);
+
+  const open = fixture();open.inventory.reorderRequests.push({ id: 'open-order', itemId: item.id, quantity: 1 });
+  const hideOpen = structuredClone(open);hideOpen.inventory.items[0].active = false;hideOpen.inventory.catalogEvents.push({ id: 'catalog-archive-open', type: 'archived', sourceItemId: item.id });
+  assert.throws(() => inventory.protect(open, hideOpen, director, '2026-12-09T18:00:00.000Z'), /pedido abierto/i);
+
+  const empty = fixture(), archive = structuredClone(empty);archive.inventory.items[0].active = false;archive.inventory.catalogEvents.push({ id: 'catalog-archive-empty', type: 'archived', sourceItemId: item.id });
+  inventory.protect(empty, archive, director, '2026-12-09T18:00:00.000Z');
+  assert.equal(archive.inventory.items[0].active, false);
+  assert.equal(archive.inventory.items[0].archivedByUid, director.uid);
+  assert.equal(archive.inventory.catalogEvents[0].type, 'archived');
 });
