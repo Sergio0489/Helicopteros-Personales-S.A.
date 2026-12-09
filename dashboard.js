@@ -95,7 +95,24 @@ async function commitPreview(next,onCommitted){
  catch(e){if(window.ROLE_VIEW){pilotosData.splice(0,pilotosData.length,...structuredClone(previewData.pilotos||[]));flightsData=structuredClone(previewData.itinerarios||[]);renderPilotos();renderCalendar();if(calSelectedDate)renderDayFlights(calSelectedDate);}window.showCloudError(e);return false;}
 }
 window.HPInventoryGet=()=>structuredClone(previewData);
-window.HPInventoryCommit=async next=>{const saved=await commitPreview(next);if(!saved)throw Error('No se pudo guardar el inventario. Revisa la conexión e intenta de nuevo.');return true;};
+function syncMergedCatalogMaintenanceState(next,beforeEventIds){
+ const events=Array.isArray(next?.inventory?.catalogEvents)?next.inventory.catalogEvents.filter(event=>event?.type==='merged'&&!beforeEventIds.has(event.id)):[];
+ if(!events.length||!window.HPInventoryCatalog?.repointReferences)return false;
+ let updated=false;
+ for(let idx=0;idx<fleet.length;idx++){
+  const reg=fleet[idx].reg,key=aircraftKey(reg),snapshot={fleet:{[key]:structuredClone(state[idx]||{})}};let changed=false;
+  for(const event of events){
+   const target=next.inventory.items.find(item=>item.id===event.targetItemId);if(!target)continue;
+   const before=JSON.stringify(snapshot.fleet[key].mantenimiento||[]);
+   window.HPInventoryCatalog.repointReferences(snapshot,event.sourceItemId,target);
+   changed ||= before!==JSON.stringify(snapshot.fleet[key].mantenimiento||[]);
+  }
+  if(changed){state[idx]=snapshot.fleet[key];renderMaintList(idx,state[idx].mantenimiento);renderSeguimiento(idx);renderBitacoraPedidos(idx);updated=true;}
+ }
+ if(updated)updateUndoButtons();
+ return updated;
+}
+window.HPInventoryCommit=async next=>{const beforeEventIds=new Set((previewData.inventory?.catalogEvents||[]).map(event=>event?.id));const saved=await commitPreview(next);if(!saved)throw Error('No se pudo guardar el inventario. Revisa la conexión e intenta de nuevo.');syncMergedCatalogMaintenanceState(next,beforeEventIds);return true;};
 async function saveData(reg,data,options={}){
   const key=aircraftKey(reg),next=structuredClone(previewData);
   if(options.inventory)next.inventory=structuredClone(options.inventory);

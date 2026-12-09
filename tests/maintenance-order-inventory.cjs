@@ -44,6 +44,30 @@ test('maintenance order links by unique code even when the entered name is an al
   assert.equal(byName.code, item.code);
 });
 
+test('catalog merge refreshes open aircraft maintenance state without discarding unrelated edits', () => {
+  const sourceId = 'duplicate-6-600', target = { id: 'canonical-6-600', code: '6-600', description: 'LLANTAS 6-600' };
+  const state = [{ draftNote: 'cambio local pendiente', mantenimiento: [{ id: 'task-1', nombre: 'Revisar llanta', piezas: [{ id: 'piece-1', inventoryItemId: sourceId, code: 'MNT-LLANTA-6-600', inventoryItemLabel: 'MNT-LLANTA-6-600 · Llanta 6-600' }] }] }];
+  const renders = [];
+  const context = {
+    state, fleet: [{ reg: 'HP1186' }], window: { HPInventoryCatalog: productCatalog },
+    aircraftKey: reg => reg.replace(/[^a-zA-Z0-9]/g, '_'), structuredClone,
+    renderMaintList: idx => renders.push(`maintenance:${idx}`), renderSeguimiento: idx => renders.push(`followup:${idx}`),
+    renderBitacoraPedidos: idx => renders.push(`orders:${idx}`), updateUndoButtons: () => renders.push('undo')
+  };
+  const start = dashboard.indexOf('function syncMergedCatalogMaintenanceState(');
+  const end = dashboard.indexOf('\nasync function saveData(', start);
+  assert.ok(start >= 0 && end > start, 'aircraft maintenance synchronization helper must be present');
+  vm.runInNewContext(dashboard.slice(start, end), context);
+  const next = { inventory: { items: [target], catalogEvents: [{ id: 'merge-1', type: 'merged', sourceItemId: sourceId, targetItemId: target.id }] } };
+  assert.equal(context.syncMergedCatalogMaintenanceState(next, new Set()), true);
+  const savedPiece = state[0].mantenimiento[0].piezas[0];
+  assert.equal(savedPiece.inventoryItemId, target.id);
+  assert.equal(savedPiece.code, target.code);
+  assert.equal(savedPiece.inventoryItemLabel, '6-600 · LLANTAS 6-600');
+  assert.equal(state[0].draftNote, 'cambio local pendiente', 'unrelated unsaved aircraft edits remain intact');
+  assert.deepEqual(renders, ['maintenance:0', 'followup:0', 'orders:0', 'undo']);
+});
+
 test('maintenance order keeps stock at zero until receipt, then logs and consumes its received lot on close', () => {
   const before = fixture();
   const ordered = structuredClone(before);
