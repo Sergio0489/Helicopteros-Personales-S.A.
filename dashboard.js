@@ -95,7 +95,25 @@ async function commitPreview(next,onCommitted){
  catch(e){if(window.ROLE_VIEW){pilotosData.splice(0,pilotosData.length,...structuredClone(previewData.pilotos||[]));flightsData=structuredClone(previewData.itinerarios||[]);renderPilotos();renderCalendar();if(calSelectedDate)renderDayFlights(calSelectedDate);}window.showCloudError(e);return false;}
 }
 window.HPInventoryGet=()=>structuredClone(previewData);
-window.HPInventoryCommit=async next=>{const saved=await commitPreview(next);if(!saved)throw Error('No se pudo guardar el inventario. Revisa la conexión e intenta de nuevo.');return true;};
+function syncMergedCatalogMaintenanceState(next,beforeEventIds){
+ const events=Array.isArray(next?.inventory?.catalogEvents)?next.inventory.catalogEvents.filter(event=>event?.type==='merged'&&!beforeEventIds.has(event.id)):[];
+ if(!events.length||!window.HPInventoryCatalog?.repointReferences)return false;
+ let updated=false;
+ for(let idx=0;idx<fleet.length;idx++){
+  const reg=fleet[idx].reg,key=aircraftKey(reg),snapshot={fleet:{[key]:structuredClone(state[idx]||{})}};let changed=false;
+  for(const event of events){
+   const target=next.inventory.items.find(item=>item.id===event.targetItemId);if(!target)continue;
+   window.HPInventoryCatalog.repointReferences(previewData,event.sourceItemId,target);
+   const before=JSON.stringify(snapshot.fleet[key].mantenimiento||[]);
+   window.HPInventoryCatalog.repointReferences(snapshot,event.sourceItemId,target);
+   changed ||= before!==JSON.stringify(snapshot.fleet[key].mantenimiento||[]);
+  }
+  if(changed){state[idx]=snapshot.fleet[key];renderMaintList(idx,state[idx].mantenimiento);renderSeguimiento(idx);renderBitacoraPedidos(idx);updated=true;}
+ }
+ if(updated)updateUndoButtons();
+ return updated;
+}
+window.HPInventoryCommit=async next=>{const beforeEventIds=new Set((previewData.inventory?.catalogEvents||[]).map(event=>event?.id));const saved=await commitPreview(next);if(!saved)throw Error('No se pudo guardar el inventario. Revisa la conexión e intenta de nuevo.');syncMergedCatalogMaintenanceState(next,beforeEventIds);return true;};
 async function saveData(reg,data,options={}){
   const key=aircraftKey(reg),next=structuredClone(previewData);
   if(options.inventory)next.inventory=structuredClone(options.inventory);
@@ -893,17 +911,13 @@ function generatedMaintenanceInventoryCode(name,items){
 }
 function ensureMaintenanceCatalogItem(piece,inventory,{allowCreate=true}={}){
   inventory.items ||= [];
-  const name=String(piece?.nombre||'').trim(),enteredCode=String(piece?.code||'').trim(),nameKey=normalizeInventorySearch(name),codeKey=maintenanceInventoryCodeKey(enteredCode);
-  const codeMatches=codeKey?inventory.items.filter(item=>maintenanceInventoryCodeKey(item.code)===codeKey):[];
-  if(codeMatches.length>1)throw Error('Ese código coincide con más de un artículo. Revisa el catálogo antes de guardar el pedido.');
-  let item=codeMatches[0]||null;
+  const name=String(piece?.nombre||'').trim(),enteredCode=String(piece?.code||'').trim();
+  if(!window.HPInventoryCatalog?.match)throw Error('No se pudo cargar la validación del catálogo. Recarga la página antes de guardar el pedido.');
+  const match=window.HPInventoryCatalog.match(inventory.items,enteredCode,name);
+  if(match.ambiguous)throw Error(match.matchedBy==='code'?'Ese código coincide con más de un artículo. Revisa el catálogo antes de guardar el pedido.':'Hay varios artículos con un nombre equivalente. Indica el código correcto para evitar duplicados.');
+  let item=match.item||null;
   // A unique catalog code is authoritative. Keep the requested name as entered
   // (it may be an invoice alias) and link the order to that existing catalog item.
-  if(!item&&nameKey){
-    const nameMatches=inventory.items.filter(row=>normalizeInventorySearch(row.description)===nameKey);
-    if(nameMatches.length>1)throw Error('Hay varios artículos con ese nombre. Indica el código correcto para evitar duplicados.');
-    item=nameMatches[0]||null;
-  }
   if(item){piece.code=item.code;piece.inventoryItemId=item.id;return {item,created:false};}
   if(!allowCreate)return {item:null,created:false};
   if(!maintenancePermission('inventario','catalog','edit'))throw Error('El artículo no existe en el inventario. Tu cargo necesita permiso para agregarlo al catálogo antes de guardar el pedido.');

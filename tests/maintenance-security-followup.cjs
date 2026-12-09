@@ -7,6 +7,7 @@ const {boxView}=require('../functions/box-view');
 const {policyFor}=require('../functions/access');
 const {applyChanges}=require('../functions/box-write');
 const maintenanceParts=require('../functions/maintenance-parts');
+const inventoryCatalog=require('../functions/inventory-catalog');
 
 const dashboard=fs.readFileSync(path.join(__dirname,'../dashboard.js'),'utf8');
 const account={role:'Mecánico',assignedAt:'fictional-assignment'};
@@ -29,7 +30,7 @@ function testCostProjectionIsDefaultDeny(){
 }
 
 function testSecurityDashboardAssetUsesFreshCacheKey(){
- const cacheKey='20261208-aircraft-mobile-priority-1';
+ const cacheKey='20261209-inventory-catalog-link-delete-1';
  const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
  const cloud=fs.readFileSync(path.join(__dirname,'../cloud.js'),'utf8');
  const loader=fs.readFileSync(path.join(__dirname,'../role-main-view.js'),'utf8');
@@ -100,6 +101,7 @@ function testLegacyModeChangeAssignsIdentifiers(){
 async function testNoCostEditorCanReceivePiece(){
  const alerts=[],requestId='maintenance-order:fictional-received-piece',catalogItem={id:'fictional-item',code:'FLT-1',description:'Pieza ficticia',unit:'pieza',unitLabel:'pieza',active:true,minimumStock:0,traceabilityMode:'none'},orderPiece={id:'fictional-received-piece',workflowVersion:1,nombre:'Pieza recibida',code:'FLT-1',inventoryItemId:'fictional-item',inventoryRequestId:requestId,tipo:'pedido',estado:'recibida',fecha_pedido:'2026-12-01',fecha_recibida:'2026-12-02',proveedor:'Proveedor ficticio',quantity:1,deliveredBy:'Entrega ficticia',receivedBy:'Recepción ficticia'},task={id:'fictional-task',nombre:'Tarea ficticia',piezas:[orderPiece]},fleet=[{reg:'HP1819'}],inventory={items:[catalogItem],lots:[],movements:[],reorderRequests:[{id:requestId,itemId:catalogItem.id,quantity:1,reason:'Mantenimiento HP1819',source:'maintenance',aircraft:'HP1819',maintenanceTaskId:task.id,maintenancePieceId:orderPiece.id,orderDate:orderPiece.fecha_pedido}],reorderEvents:[{id:'fictional-order-event',requestId,type:'ordered',supplier:orderPiece.proveedor,reference:''}]},context={
   state:[{mantenimiento:[task]}],fleet,
+  window:{HPInventoryCatalog:inventoryCatalog},
   previewData:{inventory},
   aircraftDirty:new Set(),crypto:{randomUUID:()=> 'fictional-received-piece'},Date,structuredClone,globalThis:null,
   maintenancePermission:(page,box)=>box==='lots',alert:message=>alerts.push(message),savePanel:async()=>true,updateUndoButtons(){},
