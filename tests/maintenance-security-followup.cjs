@@ -30,7 +30,7 @@ function testCostProjectionIsDefaultDeny(){
 }
 
 function testSecurityDashboardAssetUsesFreshCacheKey(){
- const cacheKey='20261209-inventory-catalog-link-delete-1';
+ const cacheKey='20261209-mapiex-lot-date-correction-1';
  const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
  const cloud=fs.readFileSync(path.join(__dirname,'../cloud.js'),'utf8');
  const loader=fs.readFileSync(path.join(__dirname,'../role-main-view.js'),'utf8');

@@ -3,7 +3,7 @@
 const list=value=>Array.isArray(value)?value:[];
 const copy=value=>JSON.parse(JSON.stringify(value));
 const productCatalog=require('./inventory-catalog');
-const empty=()=>({version:1,items:[],lots:[],movements:[],countSessions:[],reorderRequests:[],reorderEvents:[],aircraftExpenses:[],catalogEvents:[]});
+const empty=()=>({version:1,items:[],lots:[],movements:[],countSessions:[],reorderRequests:[],reorderEvents:[],aircraftExpenses:[],catalogEvents:[],lotDateCorrections:[]});
 const finite=value=>typeof value==='number'&&Number.isFinite(value);
 const positive=value=>finite(value)&&value>0;
 const text=(value,max=240)=>typeof value==='string'&&value.trim().length>0&&value.trim().length<=max;
@@ -27,9 +27,10 @@ function normalizeInventory(value){
  if(value.reorderEvents==null)value.reorderEvents=[];
  if(value.aircraftExpenses==null)value.aircraftExpenses=[];
  if(value.catalogEvents==null)value.catalogEvents=[];
- if(!Array.isArray(value.reorderRequests)||!Array.isArray(value.reorderEvents)||!Array.isArray(value.aircraftExpenses)||!Array.isArray(value.catalogEvents))throw Error('El historial de reposiciones o gastos de aeronave no es válido.');
+ if(value.lotDateCorrections==null)value.lotDateCorrections=[];
+ if(!Array.isArray(value.reorderRequests)||!Array.isArray(value.reorderEvents)||!Array.isArray(value.aircraftExpenses)||!Array.isArray(value.catalogEvents)||!Array.isArray(value.lotDateCorrections))throw Error('El historial de reposiciones o gastos de aeronave no es válido.');
  if(value.items.length>3000||value.lots.length>20000||value.movements.length>50000)throw Error('El inventario supera el límite de registros.');
- if(value.countSessions.length>20000||value.reorderRequests.length>20000||value.reorderEvents.length>50000||value.aircraftExpenses.length>50000||value.catalogEvents.length>20000)throw Error('El historial de inventario supera el límite de registros.');
+ if(value.countSessions.length>20000||value.reorderRequests.length>20000||value.reorderEvents.length>50000||value.aircraftExpenses.length>50000||value.catalogEvents.length>20000||value.lotDateCorrections.length>20000)throw Error('El historial de inventario supera el límite de registros.');
  return value;
 }
 function assertUniqueIds(rows,label){const ids=new Set();for(const row of rows){if(!row||typeof row!=='object'||!id(row.id)||ids.has(row.id))throw Error('Hay identificadores repetidos o no válidos en '+label+'.');ids.add(row.id);}return ids;}
@@ -41,10 +42,46 @@ function canonicalAircraft(value,data){
  const exact=aircraft.find(row=>key(row.label)===key(value));if(exact)return exact.label;
  const stripped=key(value).replace(/BL$/,'');const alias=aircraft.find(row=>key(row.label)===stripped);return alias?.label||null;
 }
+function applyLotDateCorrections(beforeData,afterData,account,now=new Date().toISOString()){
+ const before=normalizeInventory(beforeData?.inventory),after=normalizeInventory(afterData?.inventory),oldIds=assertUniqueIds(before.lotDateCorrections,'correcciones de fecha de lote');
+ assertUniqueIds(after.lotDateCorrections,'correcciones de fecha de lote');
+ for(const old of before.lotDateCorrections){const next=after.lotDateCorrections.find(row=>row.id===old.id);if(JSON.stringify(old)!==JSON.stringify(next))throw Error('El historial de correcciones de fecha de lote es inmutable.');}
+ const corrections=after.lotDateCorrections.filter(row=>!oldIds.has(row.id));
+ if(corrections.length>1)throw Error('Registra una sola corrección de fecha de lote por operación.');
+ if(!corrections.length)return afterData;
+ if(account?.role!=='Director')throw Error('Solo el Director puede corregir la fecha de un lote de mantenimiento.');
+ const correction=corrections[0],fields=['id','lotId','previousDate','newDate'];
+ if(Object.keys(correction).some(field=>!fields.includes(field))||Object.keys(correction).length!==fields.length||!id(correction.id)||!id(correction.lotId)||!day(correction.previousDate)||!day(correction.newDate)||correction.previousDate===correction.newDate)throw Error('La corrección de fecha de lote no es válida.');
+ const oldLot=before.lots.find(row=>row.id===correction.lotId),lot=after.lots.find(row=>row.id===correction.lotId);
+ if(!oldLot||!lot||JSON.stringify(oldLot)!==JSON.stringify(lot)||oldLot.source!=='receipt'||!oldLot.purchaseRequestId||oldLot.receivedAt!==correction.previousDate)throw Error('El lote cambió. Actualiza Inventario antes de corregir su fecha.');
+ const request=before.reorderRequests.find(row=>row.id===oldLot.purchaseRequestId),nextRequest=after.reorderRequests.find(row=>row.id===oldLot.purchaseRequestId);
+ if(!request||request.source!=='maintenance'||JSON.stringify(request)!==JSON.stringify(nextRequest)||before.lots.filter(row=>row.purchaseRequestId===request.id).length!==1||before.lots.filter(row=>row.batchId===oldLot.batchId).length!==1)throw Error('La corrección requiere un único lote recibido y vinculado a un pedido de mantenimiento.');
+ const matches=[];
+ for(const [registration,aircraft] of Object.entries(beforeData?.fleet||{}))for(const [taskIndex,task] of list(aircraft?.mantenimiento).entries())for(const [pieceIndex,piece] of list(task?.piezas).entries())if(String(piece?.id||'')===String(request.maintenancePieceId||''))matches.push({registration,aircraft,task,taskIndex,piece,pieceIndex});
+ if(matches.length!==1)throw Error('No se encontró una pieza única vinculada a este pedido.');
+ const match=matches[0],nextAircraft=afterData?.fleet?.[match.registration],nextTask=list(nextAircraft?.mantenimiento)[match.taskIndex],nextPiece=list(nextTask?.piezas)[match.pieceIndex];
+ if(!nextAircraft||!nextTask||!nextPiece||JSON.stringify(match.task)!==JSON.stringify(nextTask)||JSON.stringify(match.piece)!==JSON.stringify(nextPiece)||!nextTask.resuelto||nextPiece.tipo!=='inventario'||nextPiece.estado!=='inventario'||nextPiece.inventoryRequestId!==request.id||nextPiece.inventoryReceiptLotId!==oldLot.id||nextPiece.inventoryItemId!==request.itemId||Number(nextPiece.quantity)!==Number(oldLot.quantity)||nextPiece.fecha_recibida!==oldLot.receivedAt||nextPiece.fecha_consumo!==oldLot.receivedAt||nextPiece.proveedor!==oldLot.supplier||nextPiece.unitPriceCents!==oldLot.unitPriceCents)throw Error('El lote y la tarea cerrada no coinciden. Actualiza el Apps antes de corregir la fecha.');
+ const registrationLabel=registration=>String(registration||'').replace(/_/g,'-');
+ if(request.maintenanceTaskId!==String(nextTask.id)||request.maintenancePieceId!==String(nextPiece.id)||key(request.aircraft)!==key(registrationLabel(match.registration)))throw Error('El pedido no corresponde a esta aeronave y tarea.');
+ const beforeOrders=Array.isArray(match.aircraft.bitacora_pedidos)?match.aircraft.bitacora_pedidos:match.aircraft.bitacora_pedidos&&typeof match.aircraft.bitacora_pedidos==='object'?Object.values(match.aircraft.bitacora_pedidos):[];
+ const afterOrders=Array.isArray(nextAircraft.bitacora_pedidos)?nextAircraft.bitacora_pedidos:nextAircraft.bitacora_pedidos&&typeof nextAircraft.bitacora_pedidos==='object'?Object.values(nextAircraft.bitacora_pedidos):[];
+ const beforeOrderMatches=beforeOrders.filter(row=>String(row?.piezaId||'')===String(nextPiece.id)),afterOrderMatches=afterOrders.filter(row=>String(row?.piezaId||'')===String(nextPiece.id));
+ if(beforeOrderMatches.length!==1||afterOrderMatches.length!==1||JSON.stringify(beforeOrders)!==JSON.stringify(afterOrders)||beforeOrderMatches[0].fecha_recibida!==oldLot.receivedAt)throw Error('La bitácora del pedido no coincide. Actualiza el Apps antes de corregir la fecha.');
+ const movementIds=new Set(list(nextPiece.inventoryMovementIds).map(String)),issueMoves=before.movements.filter(move=>movementIds.has(String(move.id)));
+ if(!movementIds.size||issueMoves.length!==movementIds.size||issueMoves.some(move=>move.type!=='issue'||move.lotId!==oldLot.id||move.maintenancePieceId!==nextPiece.id||move.maintenanceTaskId!==nextTask.id||move.maintenanceDate!==oldLot.receivedAt)||Math.abs(issueMoves.reduce((sum,move)=>sum+Number(move.quantity||0),0)-Number(nextPiece.quantity))>1e-9)throw Error('La salida del lote no coincide con la pieza de mantenimiento. No se cambió nada.');
+ const nextIssueMoves=after.movements.filter(move=>movementIds.has(String(move.id)));
+ if(JSON.stringify(issueMoves)!==JSON.stringify(nextIssueMoves))throw Error('No edites movimientos junto con la corrección de fecha. Actualiza Inventario.');
+ const days=Math.round((Date.parse(correction.newDate+'T00:00:00Z')-Date.parse(String(nextPiece.fecha_pedido||'')+'T00:00:00Z'))/86400000);
+ lot.receivedAt=correction.newDate;nextPiece.fecha_recibida=correction.newDate;nextPiece.fecha_consumo=correction.newDate;nextPiece.dias_entrega=days;
+ const orderIndex=afterOrders.findIndex(row=>String(row?.piezaId||'')===String(nextPiece.id));afterOrders[orderIndex].fecha_recibida=correction.newDate;afterOrders[orderIndex].dias=days;
+ for(const move of nextIssueMoves)move.maintenanceDate=correction.newDate;
+ Object.assign(correction,{requestId:request.id,taskId:String(nextTask.id),pieceId:String(nextPiece.id),aircraft:registrationLabel(match.registration),occurredAt:now,recordedByUid:account?.uid||'',recordedByName:recordName(account)});
+ return afterData;
+}
 function protect(beforeData,afterData,account,now=new Date().toISOString()){
  const before=normalizeInventory(beforeData?.inventory),after=normalizeInventory(afterData?.inventory);
- const oldItems=assertUniqueIds(before.items,'productos'),oldLots=assertUniqueIds(before.lots,'lotes'),oldMovements=assertUniqueIds(before.movements,'movimientos'),oldCountSessions=assertUniqueIds(before.countSessions,'conteos'),oldReorderRequests=assertUniqueIds(before.reorderRequests,'solicitudes de reposición'),oldReorderEvents=assertUniqueIds(before.reorderEvents,'eventos de reposición'),oldAircraftExpenses=assertUniqueIds(before.aircraftExpenses,'gastos de aeronave'),oldCatalogEvents=assertUniqueIds(before.catalogEvents,'eventos del catálogo');
- assertUniqueIds(after.items,'productos');assertUniqueIds(after.lots,'lotes');assertUniqueIds(after.movements,'movimientos');assertUniqueIds(after.countSessions,'conteos');assertUniqueIds(after.reorderRequests,'solicitudes de reposición');assertUniqueIds(after.reorderEvents,'eventos de reposición');assertUniqueIds(after.aircraftExpenses,'gastos de aeronave');assertUniqueIds(after.catalogEvents,'eventos del catálogo');
+ const oldItems=assertUniqueIds(before.items,'productos'),oldLots=assertUniqueIds(before.lots,'lotes'),oldMovements=assertUniqueIds(before.movements,'movimientos'),oldCountSessions=assertUniqueIds(before.countSessions,'conteos'),oldReorderRequests=assertUniqueIds(before.reorderRequests,'solicitudes de reposición'),oldReorderEvents=assertUniqueIds(before.reorderEvents,'eventos de reposición'),oldAircraftExpenses=assertUniqueIds(before.aircraftExpenses,'gastos de aeronave'),oldCatalogEvents=assertUniqueIds(before.catalogEvents,'eventos del catálogo'),oldLotDateCorrections=assertUniqueIds(before.lotDateCorrections,'correcciones de fecha de lote');
+ assertUniqueIds(after.items,'productos');assertUniqueIds(after.lots,'lotes');assertUniqueIds(after.movements,'movimientos');assertUniqueIds(after.countSessions,'conteos');assertUniqueIds(after.reorderRequests,'solicitudes de reposición');assertUniqueIds(after.reorderEvents,'eventos de reposición');assertUniqueIds(after.aircraftExpenses,'gastos de aeronave');assertUniqueIds(after.catalogEvents,'eventos del catálogo');assertUniqueIds(after.lotDateCorrections,'correcciones de fecha de lote');
  const director=account?.role==='Director',name=recordName(account);
  const oldItemIds=new Set(before.items.map(row=>row.id)),oldLotById=new Map(before.lots.map(row=>[row.id,row])),oldMovementById=new Map(before.movements.map(row=>[row.id,row]));
  const newCatalogEvents=after.catalogEvents.filter(row=>!oldCatalogEvents.has(row.id)),catalogMappings=new Map(),catalogEventBySource=new Map();
@@ -55,6 +92,11 @@ function protect(beforeData,afterData,account,now=new Date().toISOString()){
  }
  if(before.catalogEvents.some(row=>!after.catalogEvents.some(next=>next.id===row.id)))throw Error('El historial de cambios del catálogo es inmutable.');
  for(const old of before.catalogEvents){const next=after.catalogEvents.find(row=>row.id===old.id);if(JSON.stringify(old)!==JSON.stringify(next))throw Error('El historial de cambios del catálogo es inmutable.');}
+ if(before.lotDateCorrections.some(row=>!after.lotDateCorrections.some(next=>next.id===row.id)))throw Error('El historial de correcciones de fecha de lote es inmutable.');
+ for(const old of before.lotDateCorrections){const next=after.lotDateCorrections.find(row=>row.id===old.id);if(JSON.stringify(old)!==JSON.stringify(next))throw Error('El historial de correcciones de fecha de lote es inmutable.');}
+ const newLotDateCorrections=after.lotDateCorrections.filter(row=>!oldLotDateCorrections.has(row.id)),lotDateCorrectionById=new Map(newLotDateCorrections.map(event=>[event.lotId,event]));
+ if(newLotDateCorrections.length>1)throw Error('Registra una sola corrección de fecha de lote por operación.');
+ for(const event of newLotDateCorrections){const fields=['id','lotId','previousDate','newDate','requestId','taskId','pieceId','aircraft','occurredAt','recordedByUid','recordedByName'],oldLot=before.lots.find(row=>row.id===event.lotId),nextLot=after.lots.find(row=>row.id===event.lotId);if(!director||Object.keys(event).some(field=>!fields.includes(field))||fields.some(field=>!Object.hasOwn(event,field))||!day(event.previousDate)||!day(event.newDate)||event.previousDate===event.newDate||!text(event.requestId,180)||!text(event.taskId,180)||!text(event.pieceId,180)||!text(event.aircraft,40)||typeof event.occurredAt!=='string'||Number.isNaN(Date.parse(event.occurredAt))||event.recordedByUid!==(account?.uid||'')||event.recordedByName!==name||oldLot?.receivedAt!==event.previousDate||nextLot?.receivedAt!==event.newDate||oldLot?.purchaseRequestId!==event.requestId||oldLot?.source!=='receipt')throw Error('La corrección de fecha no está autorizada o no coincide con el lote guardado.');}
  if(newCatalogEvents.length>1)throw Error('Registra una sola baja o unificación de producto por operación.');
  for(const event of newCatalogEvents){
   if(!director)throw Error('Solo el Director puede archivar o unificar productos.');
@@ -119,8 +161,8 @@ function protect(beforeData,afterData,account,now=new Date().toISOString()){
   if(unitNeedsReview(old)&&JSON.stringify(previousMinimum)!==JSON.stringify(nextMinimum))throw Error('No se puede cambiar el mínimo hasta revisar la unidad histórica del producto.');
   if(!director&&['legacy','sourceSheet','sourceRow','sourceSheets','sourceRows','sourceDescriptions','legacySources','needsReconciliation','reportedLegacyBalance','stockCountedAt','stockCountedByName','stockCountedByUid'].some(field=>JSON.stringify(old[field])!==JSON.stringify(next[field])))throw Error('Los datos de conciliación del archivo histórico no se pueden modificar.');
  }
- for(const old of before.lots){const next=after.lots.find(row=>row.id===old.id);if(!onlyRelinked(old,next))throw Error('Los datos de un lote guardado son inmutables. Registra un lote nuevo para corregir la información.');}
- for(const old of before.movements){const next=after.movements.find(row=>row.id===old.id);if(!onlyRelinked(old,next))throw Error('Los movimientos guardados son inmutables.');}
+ for(const old of before.lots){const next=after.lots.find(row=>row.id===old.id),correction=lotDateCorrectionById.get(old.id);if(!correction&&!onlyRelinked(old,next))throw Error('Los datos de un lote guardado son inmutables. Registra un lote nuevo para corregir la información.');if(correction){const expected=copy(old),targetId=catalogMappings.get(old.itemId);if(targetId)expected.itemId=targetId;expected.receivedAt=correction.newDate;if(JSON.stringify(expected)!==JSON.stringify(next))throw Error('La corrección solo puede cambiar la fecha de recepción del lote.');}}
+ for(const old of before.movements){const next=after.movements.find(row=>row.id===old.id),correction=newLotDateCorrections.find(event=>event.pieceId===old.maintenancePieceId&&old.lotId===event.lotId);if(!correction&&!onlyRelinked(old,next))throw Error('Los movimientos guardados son inmutables.');if(correction){const expected=copy(old),targetId=catalogMappings.get(old.itemId);if(targetId)expected.itemId=targetId;expected.maintenanceDate=correction.newDate;if(JSON.stringify(expected)!==JSON.stringify(next))throw Error('La corrección solo puede cambiar la fecha de los movimientos vinculados.');}}
  for(const old of before.countSessions){const next=after.countSessions.find(row=>row.id===old.id);if(JSON.stringify(old)===JSON.stringify(next))continue;const expected=copy(old);for(const entry of expected.entries||[]){const targetId=catalogMappings.get(entry.itemId);if(targetId)entry.itemId=targetId;}if(JSON.stringify(expected)!==JSON.stringify(next))throw Error('Los conteos físicos guardados son inmutables, salvo la referencia auditada de un producto unificado.');}
  for(const old of before.reorderRequests){const next=after.reorderRequests.find(row=>row.id===old.id);if(!onlyRelinked(old,next))throw Error('Las solicitudes de reposición guardadas son inmutables, salvo la referencia auditada de un producto unificado.');}
  for(const old of before.reorderEvents){const next=after.reorderEvents.find(row=>row.id===old.id);if(JSON.stringify(old)!==JSON.stringify(next))throw Error('Los eventos de reposición guardados son inmutables.');}
@@ -290,4 +332,4 @@ function protect(beforeData,afterData,account,now=new Date().toISOString()){
  return afterData;
 }
 
-module.exports={empty,normalizeInventory,canonicalAircraft,available,unitNeedsReview,protect};
+module.exports={empty,normalizeInventory,canonicalAircraft,available,unitNeedsReview,applyLotDateCorrections,protect};
