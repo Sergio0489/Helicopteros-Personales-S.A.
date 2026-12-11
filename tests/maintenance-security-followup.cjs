@@ -30,7 +30,7 @@ function testCostProjectionIsDefaultDeny(){
 }
 
 function testSecurityDashboardAssetUsesFreshCacheKey(){
- const cacheKey='20261209-mapiex-lot-date-correction-1';
+ const cacheKey='20261211-maintenance-partial-receipts-1';
  const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
  const cloud=fs.readFileSync(path.join(__dirname,'../cloud.js'),'utf8');
  const loader=fs.readFileSync(path.join(__dirname,'../role-main-view.js'),'utf8');
@@ -178,7 +178,7 @@ async function testInventoryIssueUsesSameNormalizedNames(){
  context.globalThis=context;
  const start=dashboard.indexOf('function ensureMaintenanceIdentifiers('),end=dashboard.indexOf('\nfunction renderMaintList(',start);
  vm.runInNewContext(dashboard.slice(start,end),context);
- assert.equal(await context.confirmInventoryPiece(0,0,0),true);
+ assert.equal(await context.confirmInventoryPiece(0,0,0),true,alerts.join(' | '));
  const savedPiece=committed.fleet.HP1819.mantenimiento[0].piezas[0],movement=committed.inventory.movements[0];
  assert.equal(savedPiece.deliveredBy,'Ana Ficticia');assert.equal(savedPiece.receivedBy,'Beto Ficticio');
  assert.equal(movement.deliveredBy,'Ana Ficticia');assert.equal(movement.receivedBy,'Beto Ficticio');

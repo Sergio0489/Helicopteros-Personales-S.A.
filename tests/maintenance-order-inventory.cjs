@@ -23,6 +23,45 @@ const quantityAvailable = data => data.inventory.lots
   .reduce((sum, lot) => sum + Number(lot.quantity || 0) - data.inventory.movements
     .filter(move => move.lotId === lot.id && (move.type === 'issue' || move.type === 'count-adjustment' && move.adjustmentDirection === 'decrease'))
     .reduce((used, move) => used + Number(move.quantity || 0), 0), 0);
+const splitOrderFixture = () => {
+  const data = fixture(), aircraft = data.fleet.HP1186;
+  data.fleet = { HPTEST1: aircraft };
+  data.inventory.items = [{ ...structuredClone(item), code: 'FILTER-TEST', description: 'Filtro ficticio' }];
+  const requestId = 'maintenance-order:piece-split';
+  aircraft.mantenimiento[0].nombre = 'Inspección ficticia de filtros';
+  aircraft.mantenimiento[0].piezas = [{
+    id: 'piece-split', workflowVersion: 1, nombre: 'Filtro de prueba', code: 'FILTER-TEST',
+    tipo: 'pedido', estado: 'pedida', inventoryRequestId: requestId, inventoryItemId: item.id,
+    quantity: 5, unit: 'pieza', fecha_pedido: '2026-12-07', proveedor: 'Proveedor ficticio', unitPriceCents: 10000
+  }];
+  data.inventory.reorderRequests.push({
+    id: requestId, itemId: item.id, quantity: 5, reason: 'Mantenimiento ficticio HPTEST1',
+    source: 'maintenance', aircraft: 'HPTEST1', maintenanceTaskId: 'task-1', maintenancePieceId: 'piece-split',
+    orderDate: '2026-12-07', unitPriceCents: 10000
+  });
+  data.inventory.reorderEvents.push({ id: 'ordered-split', requestId, type: 'ordered', supplier: 'Proveedor ficticio', reference: 'ORDEN-TEST' });
+  return data;
+};
+const splitReceiptLots = () => [
+  { id: 'lot-split-a', itemId: item.id, source: 'receipt', batchId: 'batch-split-a', batchTotalCents: 20000, receivedAt: '2026-12-10', supplier: 'Proveedor ficticio', lotNumber: 'LOTE-TEST-A', quantity: 2, unitPriceCents: 10000, totalCostCents: 20000, unitCostCents: 10000, purchaseRequestId: 'maintenance-order:piece-split' },
+  { id: 'lot-split-b', itemId: item.id, source: 'receipt', batchId: 'batch-split-b', batchTotalCents: 30000, receivedAt: '2026-12-11', supplier: 'Proveedor ficticio', lotNumber: 'LOTE-TEST-B', quantity: 3, unitPriceCents: 10000, totalCostCents: 30000, unitCostCents: 10000, purchaseRequestId: 'maintenance-order:piece-split' }
+];
+const splitClosedFixture = () => {
+  const data = splitOrderFixture(), aircraft = data.fleet.HPTEST1, task = aircraft.mantenimiento[0], piece = task.piezas[0], lots = splitReceiptLots();
+  task.resuelto = true;
+  Object.assign(piece, { tipo: 'inventario', estado: 'inventario', inventoryReceiptLotIds: lots.map(lot => lot.id), inventoryMovementIds: ['issue-split-a', 'issue-split-b'], fecha_recibida: '2026-12-11', fecha_consumo: '2026-12-11', deliveredBy: 'Técnico ficticio', receivedBy: 'Mecánico ficticio' });
+  data.inventory.lots.push(...lots);
+  const moves = lots.map((lot, index) => ({
+    id: `issue-split-${index ? 'b' : 'a'}`, type: 'issue', itemId: item.id, lotId: lot.id, quantity: lot.quantity,
+    aircraft: 'HPTEST1', deliveredBy: piece.deliveredBy, receivedBy: piece.receivedBy,
+    maintenanceReference: task.nombre, maintenanceTaskId: task.id, maintenancePieceId: piece.id,
+    maintenanceDate: lot.receivedAt, issuedAt: `${lot.receivedAt}T15:00:00.000Z`, costCents: lot.totalCostCents,
+    unitCostCentsSnapshot: lot.unitCostCents, currency: 'USD'
+  }));
+  data.inventory.movements.push(...moves);
+  aircraft.bitacora_pedidos = [{ id: piece.id, piezaId: piece.id, pieza: piece.nombre, tarea: task.nombre, proveedor: piece.proveedor, fecha_pedido: piece.fecha_pedido, fecha_recibida: piece.fecha_recibida, dias: 4, quantity: piece.quantity, currency: 'USD', expenseMovementId: moves[0].id, inventoryMovementIds: moves.map(move => move.id) }];
+  return data;
+};
 
 test('maintenance order links by unique code even when the entered name is an alias', () => {
   const start = dashboard.indexOf('function normalizeInventorySearch(');
@@ -42,6 +81,75 @@ test('maintenance order links by unique code even when the entered name is an al
   assert.equal(nameLinked.item.id, item.id, 'singular/plural name variants must reuse the existing product');
   assert.equal(nameLinked.created, false);
   assert.equal(byName.code, item.code);
+});
+
+test('confirming a missing catalog item creates it and saves the order and receipt together', async () => {
+  const helperStart = dashboard.indexOf('function normalizeInventorySearch(');
+  const helperEnd = dashboard.indexOf('\nfunction ensureMaintenanceIdentifiers(', helperStart);
+  const syncStart = dashboard.indexOf('function syncMaintenancePieceForm(');
+  const syncEnd = dashboard.indexOf('\nfunction changePieceMode(', syncStart);
+  const receiveStart = dashboard.indexOf('async function recibirPieza(');
+  const receiveEnd = dashboard.indexOf('\nfunction setLogbookViewport(', receiveStart);
+  assert.ok(helperStart >= 0 && helperEnd > helperStart && syncStart >= 0 && syncEnd > syncStart && receiveStart >= 0 && receiveEnd > receiveStart, 'catalog, form synchronization and receipt functions must be present');
+  const source = dashboard.slice(helperStart, helperEnd) + '\n' + dashboard.slice(syncStart, syncEnd) + '\n' + dashboard.slice(receiveStart, receiveEnd);
+  const makeContext = confirmation => {
+    const piece = {
+      id: 'piece-new-item', workflowVersion: 1, nombre: '', code: '',
+      tipo: 'pedido', estado: 'recibida', quantity: null, fecha_pedido: '', proveedor: '',
+      unitPriceCents: null, fecha_recibida: '', deliveredBy: '', receivedBy: ''
+    };
+    const fields = { nombre: 'Filtro ficticio nuevo', code: 'FILTER-NEW-TEST', fecha_pedido: '2026-12-10', proveedor: 'Proveedor ficticio', quantity: '1', unitPriceCents: '123.45', fecha_recibida: '2026-12-11', deliveredBy: 'Técnico ficticio', receivedBy: 'Mecánico ficticio' };
+    const formSelector = `[data-maintenance-piece-form="${[0, 0, 0].join('-')}"]`;
+    const state = [{ mantenimiento: [{ id: 'task-new-item', nombre: 'Cambio ficticio de filtro', resuelto: false, piezas: [piece] }], bitacora_pedidos: [] }];
+    let confirmations = 0, savedOptions = null;
+    const context = {
+      window: { HPInventoryCatalog: productCatalog, confirm: message => { confirmations++;assert.match(message,/Filtro ficticio nuevo/);return confirmation; } },
+      crypto: { randomUUID: () => 'synthetic-item-id' }, structuredClone,
+      document: { querySelector: selector => selector === formSelector ? { querySelector: field => { const match = field.match(/data-piece-field="([^"]+)"/);return match&&Object.hasOwn(fields,match[1])?{value:fields[match[1]]}:null; } } : null },
+      fleet: [{ reg: 'HPTEST1' }], state, previewData: { inventory: inventory.empty() },
+      maintenancePermission: () => true, ensureMaintenanceIdentifiers: () => {},
+      savePanel: async (_idx, options) => { savedOptions = options || null;return true; },
+      isoFecha: value => value || '', aircraftDirty: new Set(), updateUndoButtons: () => {},
+      renderMaintList: () => {}, renderSeguimiento: () => {}, renderBitacoraPedidos: () => {},
+      alert: message => { throw new Error(`unexpected alert: ${message}`); }
+    };
+    vm.runInNewContext(source, context);
+    return { context, state, get confirmations() { return confirmations; }, get savedOptions() { return savedOptions; } };
+  };
+
+  const cancelled = makeContext(false);
+  await cancelled.context.recibirPieza(0, 0, 0);
+  assert.equal(cancelled.confirmations, 1);
+  assert.equal(cancelled.savedOptions, null, 'declining creation saves nothing');
+  assert.equal(cancelled.state[0].mantenimiento[0].piezas[0].inventoryItemId, undefined);
+
+  const accepted = makeContext(true);
+  await accepted.context.recibirPieza(0, 0, 0);
+  assert.equal(accepted.confirmations, 1);
+  assert.ok(accepted.savedOptions?.inventory, 'the accepted path commits inventory with the aircraft record');
+  const empty = inventory.empty(), after = { fleet: { HPTEST1: structuredClone(accepted.state[0]) }, inventory: structuredClone(accepted.savedOptions.inventory) };
+  inventory.protect({ fleet: {}, inventory: empty }, after, { role: 'Director', uid: 'fictional-director', profile: { name: 'Director ficticio' } }, '2026-12-11T18:00:00.000Z');
+  maintenanceParts.protect({ fleet: {}, inventory: empty }, after);
+  assert.equal(after.inventory.items.length, 1);
+  assert.equal(after.inventory.items[0].code, 'FILTER-NEW-TEST');
+  assert.equal(after.inventory.reorderRequests.length, 1);
+  assert.equal(after.inventory.reorderEvents.length, 1);
+  assert.equal(after.inventory.lots.length, 1);
+  assert.equal(after.inventory.lots[0].quantity, 1);
+  assert.equal(after.inventory.lots[0].receivedAt, '2026-12-11');
+  assert.equal(after.inventory.lots[0].purchaseRequestId, after.inventory.reorderRequests[0].id);
+
+  const partial = structuredClone(after);
+  Object.assign(partial.inventory.lots[0], { quantity: 0.5, totalCostCents: 6173, batchTotalCents: 6173, unitCostCents: 12346 });
+  assert.throws(() => inventory.protect({ fleet: {}, inventory: empty }, partial, { role: 'Director', uid: 'fictional-director', profile: { name: 'Director ficticio' } }, '2026-12-11T18:00:00.000Z'), /Solo se puede marcar como pedido/,
+    'the atomic exception only allows a fully received maintenance request');
+
+  const genericBefore = emptyInventory(), generic = structuredClone(genericBefore);
+  generic.reorderRequests.push({ id: 'generic-request', itemId: item.id, quantity: 1, reason: 'Pedido ficticio' });
+  generic.reorderEvents.push({ id: 'generic-ordered', requestId: 'generic-request', type: 'ordered', supplier: 'Proveedor ficticio', reference: 'PO-TEST' });
+  generic.lots.push({ id: 'generic-lot', itemId: item.id, source: 'receipt', batchId: 'generic-batch', batchTotalCents: 1000, receivedAt: '2026-12-11', supplier: 'Proveedor ficticio', lotNumber: 'LOTE-GENERIC', quantity: 1, unitPriceCents: 1000, totalCostCents: 1000, purchaseRequestId: 'generic-request' });
+  assert.throws(() => inventory.protect({ fleet: {}, inventory: genericBefore }, { fleet: {}, inventory: generic }, { role: 'Director', uid: 'fictional-director', profile: { name: 'Director ficticio' } }, '2026-12-11T18:00:00.000Z'), /Solo se puede marcar como pedido/,
+    'ordinary replenishment requests cannot use the maintenance-only atomic exception');
 });
 
 test('catalog merge refreshes open aircraft maintenance state without discarding unrelated edits', () => {
@@ -130,6 +238,85 @@ test('maintenance order keeps stock at zero until receipt, then logs and consume
   assert.throws(() => maintenanceParts.prepareClose(received, denied, account, '2026-12-08T16:00:00.000Z', { inventoryIssueAllowed: false }), /permiso de entregas de inventario/i);
 });
 
+test('maintenance accepts two partial receipts with different dates and closes only after the full quantity arrives', () => {
+  const before = splitOrderFixture(), partial = structuredClone(before), firstLot = splitReceiptLots()[0];
+  partial.inventory.lots.push(firstLot);
+  Object.assign(partial.fleet.HPTEST1.mantenimiento[0].piezas[0], { inventoryReceiptLotIds: [firstLot.id], fecha_recibida: firstLot.receivedAt });
+  inventory.protect(before, partial, account, '2026-12-10T16:00:00.000Z');
+  maintenanceParts.protect(before, partial);
+  assert.equal(quantityAvailable(partial), 2);
+  const incompleteClose = structuredClone(partial);
+  incompleteClose.fleet.HPTEST1.mantenimiento[0].resuelto = true;
+  assert.throws(() => maintenanceParts.prepareClose(partial, incompleteClose, account, '2026-12-10T17:00:00.000Z', { inventoryIssueAllowed: true }), /Marca como recibidas/i);
+
+  const secondPartial = structuredClone(partial), secondLot = splitReceiptLots()[1];
+  secondPartial.inventory.lots.push(secondLot);
+  inventory.protect(partial, secondPartial, account, '2026-12-11T16:00:00.000Z');
+  maintenanceParts.protect(partial, secondPartial);
+  assert.equal(secondPartial.fleet.HPTEST1.mantenimiento[0].piezas[0].fecha_recibida, firstLot.receivedAt, 'an open piece may retain its previous summary until Maintenance links the new receipt');
+  assert.equal(quantityAvailable(secondPartial), 5);
+
+  const received = structuredClone(secondPartial), receivedPiece = received.fleet.HPTEST1.mantenimiento[0].piezas[0];
+  Object.assign(receivedPiece, { estado: 'recibida', inventoryReceiptLotIds: [firstLot.id, secondLot.id], fecha_recibida: secondLot.receivedAt, deliveredBy: 'Técnico ficticio', receivedBy: 'Mecánico ficticio' });
+  inventory.protect(secondPartial, received, account, '2026-12-11T17:00:00.000Z');
+  maintenanceParts.protect(secondPartial, received);
+
+  const closed = structuredClone(received);
+  closed.fleet.HPTEST1.mantenimiento[0].resuelto = true;
+  maintenanceParts.prepareClose(received, closed, account, '2026-12-11T18:00:00.000Z', { inventoryIssueAllowed: true });
+  inventory.protect(received, closed, account, '2026-12-11T18:00:00.000Z');
+  maintenanceParts.protect(received, closed);
+  const closedPiece = closed.fleet.HPTEST1.mantenimiento[0].piezas[0], moves = closed.inventory.movements;
+  assert.deepEqual(closedPiece.inventoryReceiptLotIds, [firstLot.id, secondLot.id]);
+  assert.equal(closedPiece.fecha_recibida, secondLot.receivedAt, 'the legacy summary date is the latest delivery');
+  assert.equal(quantityAvailable(closed), 0);
+  assert.equal(moves.length, 2);
+  assert.deepEqual(moves.map(move => [move.lotId, move.quantity, move.maintenanceDate]), [[firstLot.id, 2, firstLot.receivedAt], [secondLot.id, 3, secondLot.receivedAt]]);
+  assert.equal(moves.reduce((sum, move) => sum + move.costCents, 0), 50000);
+  assert.equal(closed.fleet.HPTEST1.bitacora_pedidos[0].fecha_recibida, secondLot.receivedAt);
+  assert.equal(closed.fleet.HPTEST1.bitacora_pedidos[0].inventoryMovementIds.length, 2);
+});
+
+test('a complete inventory receipt remains actionable until Maintenance syncs its lot IDs and latest date', () => {
+  const start = dashboard.indexOf('function maintenanceReceiptLots(');
+  const end = dashboard.indexOf('\nfunction ensureMaintenanceCatalogItem(', start);
+  assert.ok(start >= 0 && end > start, 'maintenance receipt synchronization helpers must be present');
+  const context = {};
+  vm.runInNewContext(dashboard.slice(start, end), context);
+  const lots = [
+    { id: 'lot-sync-a', quantity: 2, receivedAt: '2026-12-10' },
+    { id: 'lot-sync-b', quantity: 3, receivedAt: '2026-12-11' }
+  ];
+  const piece = { estado: 'recibida', quantity: 5, fecha_recibida: '2026-12-10', inventoryReceiptLotIds: ['lot-sync-a'] };
+  assert.equal(context.maintenanceReceiptIsSynchronized(piece, lots, 5), false, 'stale partial lot IDs and date must keep the receipt action visible');
+  assert.match(dashboard, /const orderReceiptSaved=orderSaved&&maintenanceReceiptIsSynchronized\(p,receivedLots,requestedQuantity\)/);
+  assert.match(dashboard, /const showOrderSaveButton=!orderReceiptSaved&&\(p\.estado==='recibida'\|\|!orderSaved\|\|orderCanSavePrice\)/);
+  context.setMaintenanceReceiptLots(piece, lots);
+  assert.equal(piece.fecha_recibida, '2026-12-11');
+  assert.equal(context.maintenanceReceiptIsSynchronized(piece, lots, 5), true, 'the action can close only after every lot and the latest date are linked');
+});
+
+test('maintenance records quarantined or unserviceable receipts but blocks installation and closure', () => {
+  for (const condition of ['quarantine', 'unserviceable']) {
+    const before = splitOrderFixture(), received = structuredClone(before), lot = {
+      ...splitReceiptLots()[0], id: `lot-${condition}`, quantity: 5, totalCostCents: 50000,
+      batchTotalCents: 50000, condition
+    };
+    received.inventory.lots.push(lot);
+    Object.assign(received.fleet.HPTEST1.mantenimiento[0].piezas[0], {
+      estado: 'recibida', inventoryReceiptLotIds: [lot.id], fecha_recibida: lot.receivedAt,
+      deliveredBy: 'Técnico ficticio', receivedBy: 'Mecánico ficticio'
+    });
+    inventory.protect(before, received, account, '2026-12-11T16:00:00.000Z');
+    maintenanceParts.protect(before, received);
+
+    const closed = structuredClone(received);
+    closed.fleet.HPTEST1.mantenimiento[0].resuelto = true;
+    assert.throws(() => maintenanceParts.prepareClose(received, closed, account, '2026-12-11T17:00:00.000Z', { inventoryIssueAllowed: true }), /cantidad completa|lote recibido/i, `${condition} receipt must not be installed or closed`);
+    assert.equal(closed.inventory.movements.length, 0, `${condition} lot must not create a consumption movement`);
+  }
+});
+
 test('Director can merge a duplicate catalog item and keep the Mapiex request, receipt lot, cost and fleet history linked', () => {
   const director = { role: 'Director', uid: 'fictional-director', profile: { name: 'Directora ficticia' } };
   const source = { id: 'duplicate-6-600', code: 'MNT-LLANTA-6-600', description: 'Llanta 6-600', unit: 'pieza', unitLabel: 'pieza', active: true, minimumStock: 0, traceabilityMode: 'none' };
@@ -213,6 +400,40 @@ test('Director can auditably correct a closed Mapiex lot date and sync the linke
   assert.equal(correction.newDate, '2026-12-07');
   assert.equal(correction.recordedByUid, director.uid);
   assert.equal(correction.recordedByName, director.profile.name);
+});
+
+test('Director can correct one lot date in a split maintenance receipt without changing the other lot or its cost', () => {
+  const director = { role: 'Director', uid: 'fictional-director', profile: { name: 'Directora ficticia' } };
+  const before = splitClosedFixture();
+  const correct = (lotId, previousDate, newDate, correctionId) => {
+    const after = structuredClone(before);
+    after.inventory.lotDateCorrections.push({ id: correctionId, lotId, previousDate, newDate });
+    inventory.applyLotDateCorrections(before, after, director, '2026-12-12T18:00:00.000Z');
+    maintenanceParts.protect(before, after);
+    inventory.protect(before, after, director, '2026-12-12T18:00:00.000Z');
+    return after;
+  };
+
+  const earlier = correct('lot-split-a', '2026-12-10', '2026-12-09', 'correction-split-a');
+  const earlierPiece = earlier.fleet.HPTEST1.mantenimiento[0].piezas[0];
+  assert.equal(earlier.inventory.lots.find(lot => lot.id === 'lot-split-a').receivedAt, '2026-12-09');
+  assert.equal(earlier.inventory.lots.find(lot => lot.id === 'lot-split-b').receivedAt, '2026-12-11');
+  assert.equal(earlierPiece.fecha_recibida, '2026-12-11', 'summary stays on the latest delivery');
+  assert.equal(earlier.fleet.HPTEST1.bitacora_pedidos[0].fecha_recibida, '2026-12-11');
+  assert.equal(earlier.inventory.movements.find(move => move.id === 'issue-split-a').maintenanceDate, '2026-12-09');
+  assert.equal(earlier.inventory.movements.find(move => move.id === 'issue-split-b').maintenanceDate, '2026-12-11');
+  assert.equal(earlier.inventory.lots.find(lot => lot.id === 'lot-split-a').quantity, 2);
+  assert.equal(earlier.inventory.lots.find(lot => lot.id === 'lot-split-a').totalCostCents, 20000);
+  assert.equal(earlier.inventory.lotDateCorrections[0].recordedByUid, director.uid);
+  assert.equal(quantityAvailable(earlier), 0);
+
+  const latest = correct('lot-split-b', '2026-12-11', '2026-12-12', 'correction-split-b');
+  assert.equal(latest.fleet.HPTEST1.mantenimiento[0].piezas[0].fecha_recibida, '2026-12-12');
+  assert.equal(latest.fleet.HPTEST1.bitacora_pedidos[0].fecha_recibida, '2026-12-12');
+  assert.equal(latest.inventory.movements.find(move => move.id === 'issue-split-a').maintenanceDate, '2026-12-10');
+  assert.equal(latest.inventory.movements.find(move => move.id === 'issue-split-b').maintenanceDate, '2026-12-12');
+  assert.equal(latest.inventory.movements.reduce((sum, move) => sum + move.costCents, 0), 50000);
+  assert.equal(quantityAvailable(latest), 0);
 });
 
 test('lot date correction rejects non-Directors, stale dates, and attempts to change quantity or price', () => {

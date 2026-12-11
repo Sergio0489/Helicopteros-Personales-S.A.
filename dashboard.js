@@ -930,7 +930,21 @@ function generatedMaintenanceInventoryCode(name,items){
   while(codes.has(maintenanceInventoryCodeKey(candidate))){const ending='-'+suffix++;candidate=base.slice(0,100-ending.length)+ending;}
   return candidate;
 }
-function ensureMaintenanceCatalogItem(piece,inventory,{allowCreate=true}={}){
+function maintenanceReceiptLots(inventory,requestId){return (inventory?.lots||[]).filter(lot=>lot.purchaseRequestId===requestId&&lot.source==='receipt').slice().sort((a,b)=>String(a.receivedAt||'').localeCompare(String(b.receivedAt||''))||String(a.id).localeCompare(String(b.id)));}
+function latestMaintenanceReceiptDate(lots){return (lots||[]).map(lot=>lot.receivedAt).filter(value=>/^\d{4}-\d{2}-\d{2}$/.test(value||'')).sort().at(-1)||'';}
+function maintenanceReceiptIsSynchronized(piece,lots,requestedQuantity){
+  if(!piece||piece.estado!=='recibida'||!Array.isArray(lots)||!lots.length)return false;
+  const quantity=Number(requestedQuantity),received=lots.reduce((sum,lot)=>sum+Number(lot.quantity||0),0);
+  if(!Number.isFinite(quantity)||Math.abs(received-quantity)>1e-9)return false;
+  const expected=lots.map(lot=>String(lot.id)).sort(),declared=(Array.isArray(piece.inventoryReceiptLotIds)?piece.inventoryReceiptLotIds:piece.inventoryReceiptLotId?[piece.inventoryReceiptLotId]:[]).map(String).sort();
+  return expected.length===declared.length&&expected.every((id,index)=>id===declared[index])&&piece.fecha_recibida===latestMaintenanceReceiptDate(lots);
+}
+function setMaintenanceReceiptLots(piece,lots){
+  const ids=(lots||[]).map(lot=>String(lot.id)),legacyId=String(piece.inventoryReceiptLotId||'');piece.inventoryReceiptLotIds=ids;
+  if(ids.length===1)piece.inventoryReceiptLotId=ids[0];else if(!ids.includes(legacyId))delete piece.inventoryReceiptLotId;
+  const latest=latestMaintenanceReceiptDate(lots);if(latest)piece.fecha_recibida=latest;
+}
+function ensureMaintenanceCatalogItem(piece,inventory,{allowCreate=true,confirmCreate=false}={}){
   inventory.items ||= [];
   const name=String(piece?.nombre||'').trim(),enteredCode=String(piece?.code||'').trim();
   if(!window.HPInventoryCatalog?.match)throw Error('No se pudo cargar la validación del catálogo. Recarga la página antes de guardar el pedido.');
@@ -943,6 +957,7 @@ function ensureMaintenanceCatalogItem(piece,inventory,{allowCreate=true}={}){
   if(!allowCreate)return {item:null,created:false};
   if(!maintenancePermission('inventario','catalog','edit'))throw Error('El artículo no existe en el inventario. Tu cargo necesita permiso para agregarlo al catálogo antes de guardar el pedido.');
   if(!name)throw Error('Escribe el nombre del artículo antes de guardarlo en el inventario.');
+  if(confirmCreate&&!window.confirm(`No existe “${name}”${enteredCode?' ('+enteredCode+')':''} en el catálogo. Si continúas, se creará el artículo sin saldo y se guardarán el pedido y la recepción con los datos ingresados. ¿Deseas continuar?`))return {item:null,created:false,cancelled:true};
   const code=enteredCode||generatedMaintenanceInventoryCode(name,inventory.items);
   if(inventory.items.some(row=>maintenanceInventoryCodeKey(row.code)===maintenanceInventoryCodeKey(code)))throw Error('Ya existe un artículo con ese código. Revisa el nombre y el código.');
   item={id:globalThis.crypto?.randomUUID?.()||`maintenance-item-${Date.now()}-${inventory.items.length}`,code,description:name,unit:'pieza',unitLabel:'pieza',minimumStock:null,traceabilityMode:'none',active:true};
@@ -955,6 +970,18 @@ function ensureMaintenanceIdentifiers(task,piece,idx,mi,pi){
   if(task&&(task.id==null||String(task.id).trim()===''))task.id=makeId('maintenance-task','task');
   if(piece&&(piece.id==null||String(piece.id).trim()===''))piece.id=makeId('maintenance-piece',pi);
   return {taskId:task?.id,pieceId:piece?.id};
+}
+
+function syncMaintenancePieceForm(piece,form){
+  if(!piece||!form)return piece;
+  for(const key of ['nombre','code','fecha_pedido','proveedor','quantity','unitPriceCents','fecha_recibida','deliveredBy','receivedBy']){
+    const input=form.querySelector(`[data-piece-field="${key}"]`);if(!input)continue;
+    const value=String(input.value??'');
+    if(key==='quantity')piece.quantity=value.trim()===''?null:Number(value);
+    else if(key==='unitPriceCents')piece.unitPriceCents=value.trim()===''?null:Math.round(Number(value)*100);
+    else piece[key]=value;
+  }
+  return piece;
 }
 
 function changePieceMode(idx,mi,pi,value){
@@ -1030,19 +1057,28 @@ function renderMaintList(idx, items) {
 
     piezas.forEach((p, pi) => {
       const pRow = document.createElement('div');
+      pRow.dataset.maintenancePieceForm=`${idx}-${mi}-${pi}`;
       const mode=p.tipo==='inventario'||p.estado==='inventario'?'inventario':p.estado==='recibida'?'recibido':'pedido';
       const isInventory=mode==='inventario';
       const issued=Array.isArray(p.inventoryMovementIds)&&p.inventoryMovementIds.length>0;
       const orderSaved=Boolean(p.inventoryRequestId);
       const savedRequest=(previewData.inventory?.reorderRequests||[]).find(row=>row.id===p.inventoryRequestId);
+      const receivedLots=orderSaved?maintenanceReceiptLots(previewData.inventory,savedRequest?.id):[];
+      const receivedQuantity=receivedLots.reduce((sum,lot)=>sum+Number(lot.quantity||0),0);
+      const requestedQuantity=Number(savedRequest?.quantity??p.quantity??0);
+      const receiptPartial=orderSaved&&receivedQuantity>1e-9&&receivedQuantity<requestedQuantity-1e-9;
+      const latestReceiptDate=latestMaintenanceReceiptDate(receivedLots);
+      const receiptDates=[...new Set(receivedLots.map(lot=>lot.receivedAt).filter(Boolean))].sort();
       const costEditable=maintenancePermission('inventario','costs');
       const issueEditable=maintenancePermission('inventario','issues');
       const catalogEditable=maintenancePermission('inventario','catalog');
       const orderCanSavePrice=orderSaved&&costEditable&&savedRequest?.unitPriceCents==null;
-      const orderReceiptSaved=orderSaved&&Boolean(p.inventoryReceiptLotId);
+      const orderReceiptSaved=orderSaved&&maintenanceReceiptIsSynchronized(p,receivedLots,requestedQuantity);
       const orderStatusMessage=!orderSaved
-        ?catalogEditable?'Si no existe un artículo con ese código o nombre, se agregará al catálogo como pieza, sin stock.':'Si el artículo no existe, un usuario con permiso de catálogo deberá agregarlo para guardar el pedido.'
-        :orderReceiptSaved?'✓ Pedido guardado en Inventario y lote recibido.'
+        ?catalogEditable?'Si el artículo no existe, al guardar podrás confirmar su creación; se agregará sin saldo y se registrará su lote recibido.':'Si el artículo no existe, un usuario con permiso de catálogo deberá agregarlo para guardar el pedido.'
+        :receiptPartial?`Recepción parcial: ${receivedQuantity} de ${requestedQuantity}; faltan ${Math.max(0,requestedQuantity-receivedQuantity)}. Fechas de lote: ${receiptDates.join(', ')}.`
+        :orderReceiptSaved?`✓ Pedido recibido en ${receivedLots.length} lote${receivedLots.length===1?'':'s'}. Fecha de última recepción: ${latestReceiptDate}.`
+        :receivedQuantity>=requestedQuantity-1e-9?`Recepción completa en Inventario. Selecciona “Recibido” y guarda la recepción para sincronizar ${receivedLots.length} lote${receivedLots.length===1?'':'s'} con Mantenimiento.`
         :p.estado==='recibida'&&!costEditable?'✓ Pedido guardado. Llegada anotada; falta que un usuario con permiso de costos registre el lote. El saldo sigue en 0.'
         :orderCanSavePrice?'✓ Pedido guardado en Inventario. Falta guardar el precio unitario antes de recibir el lote.'
         :'✓ Pedido guardado en Inventario. El saldo sigue en 0 hasta registrar la recepción del lote.';
@@ -1053,12 +1089,12 @@ function renderMaintList(idx, items) {
       pRow.style = 'padding:6px 0;border-bottom:1px solid var(--dim)';
       const orderFields = !isInventory ? `
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;align-items:end;padding-left:8px;margin-top:6px">
-          <label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">CÓDIGO (opcional)<input type="text" maxlength="100" class="maint-input" placeholder="Código del artículo" value="${escapeRecord(p.code||'')}" ${orderSaved?'disabled':''} style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'code',this.value)"></label>
-          <label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">FECHA DEL PEDIDO<input type="date" class="maint-input" value="${escapeRecord(p.fecha_pedido||'')}" ${orderSaved?'disabled':''} style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'fecha_pedido',this.value)"></label>
-          <label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">PROVEEDOR<input type="text" maxlength="180" class="maint-input" placeholder="Proveedor" value="${escapeRecord(p.proveedor||'')}" ${orderSaved?'disabled':''} style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'proveedor',this.value)"></label>
-          <label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">CANTIDAD<input type="number" min="0.001" step="0.001" class="maint-input" value="${escapeRecord(p.quantity??1)}" ${orderSaved?'disabled':''} style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'quantity',this.value)"></label>
-          <label data-permission-page="inventario" data-permission-box="costs" style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">PRECIO UNITARIO (USD)<input type="number" min="0" step="0.01" class="maint-input" value="${Number.isSafeInteger(p.unitPriceCents)?(p.unitPriceCents/100).toFixed(2):''}" ${costEditable&&(!orderSaved||savedRequest?.unitPriceCents==null)?'':'disabled title="Requiere permiso de costos o el precio del pedido ya está registrado"'} style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'unitPriceCents',this.value)"></label>
-          ${p.estado==='recibida'?`<label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">FECHA DE RECEPCIÓN<input type="date" class="maint-input" value="${escapeRecord(p.fecha_recibida||'')}" style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'fecha_recibida',this.value)"></label><label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">REFERENCIA / FACTURA<input type="text" maxlength="80" class="maint-input" value="${escapeRecord(p.purchaseReference||'')}" placeholder="Referencia del proveedor" style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'purchaseReference',this.value)"></label><label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">LOTE DEL FABRICANTE<input type="text" maxlength="120" class="maint-input" value="${escapeRecord(p.manufacturerLot||'')}" placeholder="Opcional" style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'manufacturerLot',this.value)"></label><label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">CONDICIÓN<select class="maint-input" onchange="updatePieza(${idx},${mi},${pi},'condition',this.value)"><option value="" ${!p.condition?'selected':''}>Sin informar</option><option value="serviceable" ${p.condition==='serviceable'?'selected':''}>Apta para servicio</option><option value="unserviceable" ${p.condition==='unserviceable'?'selected':''}>No utilizable</option><option value="quarantine" ${p.condition==='quarantine'?'selected':''}>Cuarentena</option></select></label><label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">VENCE<input type="date" class="maint-input" value="${escapeRecord(p.expiresAt||'')}" style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'expiresAt',this.value)"></label><label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">CERTIFICADO / REFERENCIA<input type="text" maxlength="180" class="maint-input" value="${escapeRecord(p.certificateReference||'')}" style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'certificateReference',this.value)"></label>`:''}
+          <label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">CÓDIGO (opcional)<input type="text" maxlength="100" data-piece-field="code" class="maint-input" placeholder="Código del artículo" value="${escapeRecord(p.code||'')}" ${orderSaved?'disabled':''} style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'code',this.value)"></label>
+          <label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">FECHA DEL PEDIDO<input type="date" data-piece-field="fecha_pedido" class="maint-input" value="${escapeRecord(p.fecha_pedido||'')}" ${orderSaved?'disabled':''} style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'fecha_pedido',this.value)"></label>
+          <label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">PROVEEDOR<input type="text" maxlength="180" data-piece-field="proveedor" class="maint-input" placeholder="Proveedor" value="${escapeRecord(p.proveedor||'')}" ${orderSaved?'disabled':''} style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'proveedor',this.value)"></label>
+          <label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">CANTIDAD<input type="number" min="0.001" step="0.001" data-piece-field="quantity" class="maint-input" value="${escapeRecord(p.quantity??1)}" ${orderSaved?'disabled':''} style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'quantity',this.value)"></label>
+          <label data-permission-page="inventario" data-permission-box="costs" style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">PRECIO UNITARIO (USD)<input type="number" min="0" step="0.01" data-piece-field="unitPriceCents" class="maint-input" value="${Number.isSafeInteger(p.unitPriceCents)?(p.unitPriceCents/100).toFixed(2):''}" ${costEditable&&(!orderSaved||savedRequest?.unitPriceCents==null)?'':'disabled title="Requiere permiso de costos o el precio del pedido ya está registrado"'} style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'unitPriceCents',this.value)"></label>
+          ${p.estado==='recibida'?`<label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">${receivedLots.length?'ÚLTIMA RECEPCIÓN':'FECHA DE RECEPCIÓN'}<input type="date" class="maint-input" value="${escapeRecord(latestReceiptDate||p.fecha_recibida||'')}" ${receivedLots.length?'disabled title="La fecha se toma de los lotes recibidos en Inventario"':''} style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'fecha_recibida',this.value)"></label><label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">REFERENCIA / FACTURA<input type="text" maxlength="80" class="maint-input" value="${escapeRecord(p.purchaseReference||'')}" placeholder="Referencia del proveedor" style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'purchaseReference',this.value)"></label><label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">LOTE DEL FABRICANTE<input type="text" maxlength="120" class="maint-input" value="${escapeRecord(p.manufacturerLot||'')}" placeholder="Opcional" style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'manufacturerLot',this.value)"></label><label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">CONDICIÓN<select class="maint-input" onchange="updatePieza(${idx},${mi},${pi},'condition',this.value)"><option value="" ${!p.condition?'selected':''}>Sin informar</option><option value="serviceable" ${p.condition==='serviceable'?'selected':''}>Apta para servicio</option><option value="unserviceable" ${p.condition==='unserviceable'?'selected':''}>No utilizable</option><option value="quarantine" ${p.condition==='quarantine'?'selected':''}>Cuarentena</option></select></label><label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">VENCE<input type="date" class="maint-input" value="${escapeRecord(p.expiresAt||'')}" style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'expiresAt',this.value)"></label><label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">CERTIFICADO / REFERENCIA<input type="text" maxlength="180" class="maint-input" value="${escapeRecord(p.certificateReference||'')}" style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'certificateReference',this.value)"></label>`:''}
           ${p.estado==='recibida'?`<label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">ENTREGÓ<input type="text" maxlength="120" class="maint-input" value="${escapeRecord(p.deliveredBy||'')}" placeholder="Nombre" style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'deliveredBy',this.value)"></label><label style="font:8px 'IBM Plex Mono',monospace;color:var(--muted)">RECIBIÓ<input type="text" maxlength="120" class="maint-input" value="${escapeRecord(p.receivedBy||'')}" placeholder="Nombre" style="font-size:10px;width:100%;margin-top:3px" onchange="updatePieza(${idx},${mi},${pi},'receivedBy',this.value)"></label>`:''}
           <div role="status" aria-live="polite" style="grid-column:1/-1;font:600 11px 'IBM Plex Sans',sans-serif;color:${orderSaved?'var(--ok)':'var(--muted)'};background:${orderSaved?'rgba(0,119,68,0.10)':'transparent'};border:${orderSaved?'1px solid rgba(0,119,68,0.45)':'0'};border-radius:8px;padding:${orderSaved?'7px 9px':'0'}">${orderStatusMessage}</div>
           ${orderSaveControl}
@@ -1075,7 +1111,7 @@ function renderMaintList(idx, items) {
         </div>`;
       pRow.innerHTML = `
         <div style="display:grid;grid-template-columns:minmax(140px,1fr) minmax(140px,180px) auto;gap:6px;align-items:center">
-          <input type="text" maxlength="240" class="maint-input" placeholder="Nombre o descripción de la pieza" value="${escapeRecord(p.nombre||'')}" ${issued||orderSaved?'disabled':''} style="font-size:10px" onchange="updatePieza(${idx},${mi},${pi},'nombre',this.value)">
+          <input type="text" maxlength="240" data-piece-field="nombre" class="maint-input" placeholder="Nombre o descripción de la pieza" value="${escapeRecord(p.nombre||'')}" ${issued||orderSaved?'disabled':''} style="font-size:10px" onchange="updatePieza(${idx},${mi},${pi},'nombre',this.value)">
           <select aria-label="Origen de la pieza" onchange="changePieceMode(${idx},${mi},${pi},this.value)" ${issued?'disabled':''} style="font-family:'IBM Plex Mono',monospace;font-size:9px;padding:5px 6px;border:1px solid var(--border);border-radius:8px;background:var(--panel2);color:var(--text)">
             <option value="pedido" ${mode==='pedido'?'selected':''}>Por pedido</option>
             <option value="recibido" ${mode==='recibido'?'selected':''}>Recibido</option>
@@ -1181,51 +1217,73 @@ function removePieza(idx, mi, pi) {
 async function recibirPieza(idx, mi, pi) {
   const aircraft=fleet[idx],task=state[idx]?.mantenimiento?.[mi],pieza=task?.piezas?.[pi];
   if (!pieza||!task||!aircraft) return;
+  const pieceForm=globalThis.document?.querySelector(`[data-maintenance-piece-form="${idx}-${mi}-${pi}"]`);
+  syncMaintenancePieceForm(pieza,pieceForm);
   const previous = structuredClone(state[idx]);
-  pieza.workflowVersion=1;pieza.tipo='pedido';
   if(!String(pieza.nombre||'').trim()||!/^\d{4}-\d{2}-\d{2}$/.test(pieza.fecha_pedido||'')||!String(pieza.proveedor||'').trim()||!Number.isFinite(Number(pieza.quantity))||Number(pieza.quantity)<=0){alert('Completa el nombre de la pieza, la fecha del pedido, el proveedor y una cantidad válida.');return;}
   if(!maintenancePermission('inventario','lots','edit')){alert('Tu cargo necesita permiso de Entradas por lote para registrar el pedido en Inventario.');return;}
-  if(maintenancePermission('inventario','costs','edit')&&(!Number.isSafeInteger(pieza.unitPriceCents)||pieza.unitPriceCents<0)){alert('Ingresa el precio unitario de la pieza en USD.');return;}
-  if(pieza.estado==='recibida'&&(!/^\d{4}-\d{2}-\d{2}$/.test(pieza.fecha_recibida||'')||!String(pieza.deliveredBy||'').trim()||!String(pieza.receivedBy||'').trim())){alert('Indica la fecha real de recepción, quién entregó y quién recibió la pieza.');return;}
+  const costsEditable=maintenancePermission('inventario','costs','edit');
+  if(costsEditable&&(!Number.isSafeInteger(pieza.unitPriceCents)||pieza.unitPriceCents<0)){alert('Ingresa el precio unitario de la pieza en USD.');return;}
+  if(pieza.estado==='recibida'&&!costsEditable&&(!/^\d{4}-\d{2}-\d{2}$/.test(pieza.fecha_recibida||'')||!String(pieza.deliveredBy||'').trim()||!String(pieza.receivedBy||'').trim())){alert('Indica la fecha de llegada y quién entregó y recibió la pieza.');return;}
   ensureMaintenanceIdentifiers(task,pieza,idx,mi,pi);
+  pieza.workflowVersion=1;pieza.tipo='pedido';
   pieza.estado ||= 'pedida';
   let saveOptions={};
+  let partialReceiptMessage='';
   try{
     const inventory=structuredClone(previewData.inventory||{version:1,items:[],lots:[],movements:[],countSessions:[],reorderRequests:[],reorderEvents:[],aircraftExpenses:[]});
     inventory.reorderRequests ||= [];inventory.reorderEvents ||= [];inventory.lots ||= [];inventory.movements ||= [];
-    const catalog=ensureMaintenanceCatalogItem(pieza,inventory,{allowCreate:pieza.estado!=='recibida'||Boolean(pieza.inventoryItemId)}),item=catalog.item;
-    if(!item)throw Error('No se encontró el artículo en Inventario; revisa el código o el nombre.');
     const requestId=pieza.inventoryRequestId||`maintenance-order:${pieza.id}`,request=inventory.reorderRequests.find(row=>row.id===requestId);
-    pieza.inventoryRequestId=requestId;pieza.inventoryItemId=item.id;
+    if(pieza.estado==='recibida'&&!costsEditable&&!request)throw Error('Primero guarda el pedido en Inventario. Para crear un artículo y registrar su lote en un solo paso se requiere permiso de costos.');
+    let item=null;
     if(request){
+      item=inventory.items.find(row=>row.id===request.itemId)||null;
+      if(!item)throw Error('El artículo del pedido ya no está en el catálogo. Actualiza Inventario antes de recibirlo.');
+      pieza.code=item.code;pieza.inventoryItemId=item.id;
       if(request.itemId!==item.id||Number(request.quantity)!==Number(pieza.quantity)||request.orderDate!==pieza.fecha_pedido||String(request.aircraft||'').replace(/_/g,'-')!==String(aircraft.reg||'').replace(/_/g,'-')||request.maintenanceTaskId!==String(task.id)||request.maintenancePieceId!==String(pieza.id))throw Error('El pedido guardado no coincide con estos datos. Actualiza la página y revisa el inventario.');
       if(request.unitPriceCents!=null&&request.unitPriceCents!==pieza.unitPriceCents)throw Error('El precio del pedido ya está guardado y no se puede cambiar.');
     }else{
-      if(pieza.estado==='recibida')throw Error('Guarda primero el pedido para que aparezca en Inventario. Después marca “Recibido” y registra la llegada.');
+      const catalog=ensureMaintenanceCatalogItem(pieza,inventory,{allowCreate:true,confirmCreate:true});
+      if(catalog.cancelled){state[idx]=previous;renderMaintList(idx,state[idx].mantenimiento);renderSeguimiento(idx);return;}
+      item=catalog.item;
+      if(!item)throw Error('No se encontró el artículo en Inventario; revisa el código o el nombre.');
+      pieza.inventoryRequestId=requestId;pieza.inventoryItemId=item.id;
       const newRequest={id:requestId,itemId:item.id,quantity:Number(pieza.quantity),reason:`Mantenimiento ${aircraft.reg} · ${String(task.nombre||'Taller').slice(0,100)}`.slice(0,180),source:'maintenance',aircraft:aircraft.reg,maintenanceTaskId:String(task.id),maintenancePieceId:String(pieza.id),orderDate:pieza.fecha_pedido};
       if(maintenancePermission('inventario','costs','edit')&&Number.isSafeInteger(pieza.unitPriceCents)&&pieza.unitPriceCents>=0)newRequest.unitPriceCents=pieza.unitPriceCents;
       inventory.reorderRequests.push(newRequest);
       inventory.reorderEvents.push({id:`mt-ordered:${pieza.id}`,requestId,type:'ordered',supplier:String(pieza.proveedor).trim(),reference:String(pieza.purchaseReference||'').trim()});
     }
-  if(pieza.estado==='recibida'&&!maintenancePermission('inventario','costs','edit')){
-      if(!request)throw Error('Guarda primero el pedido para que aparezca en Inventario.');
+    pieza.inventoryRequestId=requestId;pieza.inventoryItemId=item.id;
+    if(pieza.estado==='recibida'&&!costsEditable){
+      if(!request)throw Error('Primero guarda el pedido en Inventario.');
+      const received=maintenanceReceiptLots(inventory,requestId),receivedQty=received.reduce((sum,lot)=>sum+Number(lot.quantity||0),0),quantity=Number(pieza.quantity);
+      if(receivedQty>quantity+1e-9)throw Error('La cantidad recibida supera la cantidad del pedido. Actualiza Inventario.');
+      if(received.length){setMaintenanceReceiptLots(pieza,received);if(receivedQty<quantity-1e-9){pieza.estado='pedida';partialReceiptMessage=`Recepción parcial: ${receivedQty} de ${quantity}. Falta registrar ${Math.max(0,quantity-receivedQty)}.`;}}
       aircraftDirty.add(idx);updateUndoButtons();
       const saved=await savePanel(idx);
       if(!saved)state[idx]=previous;
-      renderMaintList(idx,state[idx].mantenimiento);renderSeguimiento(idx);renderBitacoraPedidos(idx);
+      renderMaintList(idx,state[idx].mantenimiento);renderSeguimiento(idx);renderBitacoraPedidos(idx);if(saved&&partialReceiptMessage)alert(partialReceiptMessage);
       return;
     }
     if(pieza.estado==='recibida'){
       if(!Number.isSafeInteger(pieza.unitPriceCents)||pieza.unitPriceCents<0)throw Error('Un usuario con permiso de costos debe registrar el precio unitario antes de recibir la pieza.');
-      const received=inventory.lots.filter(lot=>lot.purchaseRequestId===requestId),receivedQty=received.reduce((sum,lot)=>sum+Number(lot.quantity||0),0),quantity=Number(pieza.quantity);
+      const received=maintenanceReceiptLots(inventory,requestId),receivedQty=received.reduce((sum,lot)=>sum+Number(lot.quantity||0),0),quantity=Number(pieza.quantity);
       if(received.length){
-        if(Math.abs(receivedQty-quantity)>1e-9||received.some(lot=>lot.receivedAt!==pieza.fecha_recibida||lot.supplier!==pieza.proveedor||lot.unitPriceCents!==pieza.unitPriceCents))throw Error('Este pedido tiene una recepción parcial o con datos distintos. Completa o revisa el lote desde Inventario.');
-        pieza.inventoryReceiptLotId=received[0].id;
+        if(receivedQty>quantity+1e-9||received.some(lot=>!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(lot.receivedAt||'')||lot.itemId!==item.id||lot.supplier!==pieza.proveedor||lot.unitPriceCents!==pieza.unitPriceCents))throw Error('Las recepciones deben corresponder al artículo, proveedor y precio del pedido, con una fecha válida por lote.');
+        setMaintenanceReceiptLots(pieza,received);
+        if(receivedQty<quantity-1e-9){
+          pieza.estado='pedida';
+          partialReceiptMessage=`Recepción parcial guardada: ${receivedQty} de ${quantity}. Falta registrar ${Math.max(0,quantity-receivedQty)}.`;
+        }else{
+          pieza.estado='recibida';
+          if(!String(pieza.deliveredBy||'').trim()||!String(pieza.receivedBy||'').trim())throw Error('Indica quién entregó y quién recibió la pieza al asignarla a la aeronave.');
+        }
       }else{
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(pieza.fecha_recibida||'')||!String(pieza.deliveredBy||'').trim()||!String(pieza.receivedBy||'').trim())throw Error('Indica la fecha de recepción, quién entregó y quién recibió la pieza.');
         const totalCostCents=Math.round(quantity*pieza.unitPriceCents),batchId=`mt-batch:${pieza.id}`,manufacturerLot=String(pieza.manufacturerLot||'').trim()||null,condition=pieza.condition||null,expiresAt=isoFecha(pieza.expiresAt)||null,certificateReference=String(pieza.certificateReference||'').trim()||null;
         if(!Number.isSafeInteger(totalCostCents)||totalCostCents<0)throw Error('El precio y la cantidad superan el monto permitido.');
         if(item.traceabilityMode==='batch'&&(!manufacturerLot||!condition))throw Error('Este producto requiere número de lote del fabricante y condición de recepción.');
-        const lotId=`mt-lot:${pieza.id}`;inventory.lots.push({id:lotId,itemId:item.id,source:'receipt',batchId,batchTotalCents:totalCostCents,receivedAt:pieza.fecha_recibida,supplier:String(pieza.proveedor).trim(),lotNumber:String(pieza.purchaseReference||`MT-${pieza.id.slice(0,12)}`).slice(0,80),quantity,unitPriceCents:pieza.unitPriceCents,totalCostCents,purchaseRequestId:requestId,manufacturerLot,condition,expiresAt,certificateReference});pieza.inventoryReceiptLotId=lotId;
+        const lotId=`mt-lot:${pieza.id}`;inventory.lots.push({id:lotId,itemId:item.id,source:'receipt',batchId,batchTotalCents:totalCostCents,receivedAt:pieza.fecha_recibida,supplier:String(pieza.proveedor).trim(),lotNumber:String(pieza.purchaseReference||`MT-${pieza.id.slice(0,12)}`).slice(0,80),quantity,unitPriceCents:pieza.unitPriceCents,totalCostCents,purchaseRequestId:requestId,manufacturerLot,condition,expiresAt,certificateReference});setMaintenanceReceiptLots(pieza,[inventory.lots.at(-1)]);
       }
     }
     saveOptions={inventory};
@@ -1235,6 +1293,7 @@ async function recibirPieza(idx, mi, pi) {
   renderMaintList(idx, state[idx].mantenimiento);
   renderSeguimiento(idx);
   renderBitacoraPedidos(idx);
+  if(saved&&partialReceiptMessage)alert(partialReceiptMessage);
 }
 
 function setLogbookViewport(container,entries=Array.from(container?.children||[]),leadingHeight=0) {
