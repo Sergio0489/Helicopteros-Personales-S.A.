@@ -4,6 +4,16 @@ const M=require('./itinerary-model');
 const audit=require('./audit');
 const {normalize}=require('./boxes');
 const identityReview=require('./identity-review');
+let dashboardCache={db:null,operation:null,root:null};
+function rememberDashboard(db,root){dashboardCache={db,operation:root?.operation||null,root};}
+async function readDashboard(db){
+ // The payload contains full histories; read it again only after its operation marker changes.
+ const marker=(await db.ref('dashboard/operation').get()).val()||null;
+ let root;
+ if(dashboardCache.db===db&&dashboardCache.root&&dashboardCache.operation===marker)root=dashboardCache.root;
+ else{root=(await db.ref('dashboard').get()).val();rememberDashboard(db,root);}
+ return root;
+}
 function enable(data){
  if(data.itinerary?.version)return false;
  M.setup(data);
@@ -24,23 +34,23 @@ async function transaction(db,actor,reason,update){
   }catch(e){failure=e.message;return;}
  },undefined,false);
  if(failure||!result.committed)throw Error(failure||'No se pudo confirmar el guardado. Actualiza para comprobar el resultado.');
- return {root:result.snapshot.val(),outcome};
+ const root=result.snapshot.val();rememberDashboard(db,root);return {root,outcome};
 }
 async function handle(db,context,body){
  if(identityReview.pending(context.account))throw Error(identityReview.message);
  const actor={uid:context.user.uid,name:context.account?.profile?.name||context.user.displayName||context.user.email,role:context.director?'Director':context.account?.role};
  let root,outcome;
  if(body.action==='itinerary-calendar'){
-  root=(await db.ref('dashboard').get()).val();
+  root=await readDashboard(db);
   return M.calendar(JSON.parse(root?.payload||'{}'),context,body.year,new Date().toISOString());
  }
  if(body.action==='itinerary-notices'){
-  root=(await db.ref('dashboard').get()).val();const data=JSON.parse(root?.payload||'{}');
+  root=await readDashboard(db);const data=JSON.parse(root?.payload||'{}');
   return {version:1,notices:M.visibleNotices(data,context,new Date().toISOString()),alerts:context.director?M.operational(data,new Date().toISOString()):[]};
  }
  if(body.action==='itinerary-read'){
-  if(context.director){root=(await transaction(db,actor,'Activación del itinerario por bloques',data=>enable(data))).root;}
-  else root=(await db.ref('dashboard').get()).val();
+  if(context.director){root=await readDashboard(db);if(!root?.payload||!JSON.parse(root.payload).itinerary?.version)root=(await transaction(db,actor,'Activación del itinerario por bloques',data=>enable(data))).root;if(root)root={...root,itineraryEmailStatus:(await db.ref('dashboard/itineraryEmailStatus').get()).val()||{}};}
+  else root=await readDashboard(db);
  }else if(body.action==='itinerary-command'){
   if(JSON.stringify(body).length>75000)throw Error('La solicitud es demasiado grande.');
   const committed=await transaction(db,actor,'Itinerario: '+body.command,data=>{if(!data.itinerary?.version)throw Error('El director debe abrir primero el nuevo itinerario.');return M.apply(data,context,body,new Date().toISOString());});root=committed.root;outcome=committed.outcome;
