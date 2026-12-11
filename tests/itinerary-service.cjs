@@ -1,12 +1,16 @@
 const test=require('node:test'),assert=require('node:assert/strict'),S=require('../functions/itinerary-service'),M=require('../functions/itinerary-model');
 function database(data){
- let root={payload:JSON.stringify(data),operation:'original',revision:1},transactions=0;
+ let root={payload:JSON.stringify(data),operation:'original',revision:1},transactions=0,reads={marker:0,root:0,status:0};
  return {
-  get value(){return structuredClone(root);},get transactions(){return transactions;},
+  get value(){return structuredClone(root);},get transactions(){return transactions;},get reads(){return {...reads};},
+  setEmailStatus(value){root.itineraryEmailStatus=structuredClone(value);},
+  replacePayload(value,operation){root={...root,payload:JSON.stringify(value),operation,revision:root.revision+1};},
   ref(path){
+   if(path==='dashboard/operation')return {get:async()=>{reads.marker++;return {val:()=>root.operation};}};
+   if(path==='dashboard/itineraryEmailStatus')return {get:async()=>{reads.status++;return {val:()=>structuredClone(root.itineraryEmailStatus||null)};}};
    assert.equal(path,'dashboard');
    return {
-    get:async()=>({val:()=>structuredClone(root)}),
+    get:async()=>{reads.root++;return {val:()=>structuredClone(root)};},
     transaction:async cb=>{
      transactions++;assert.equal(cb(null),null,'cold transaction must retry');
      const next=cb(structuredClone(root));
@@ -22,6 +26,34 @@ test('annual calendar is read-only and returns dates and counts without personal
  const db=database({fleet:{},itinerarios:[{fecha:'2026-10-30',piloto:'Private name'},{fecha:'2026-12-01'},{fecha:'2027-01-01'}],pilotos:[],school:{}}),before=db.value;
  assert.deepEqual(await S.handle(db,actor,{action:'itinerary-calendar',year:'2026'}),{version:1,year:'2026',days:[{date:'2026-10-30',count:1},{date:'2026-12-01',count:1}]});
  assert.equal(db.transactions,0);assert.deepEqual(db.value,before);
+});
+test('read-only itinerary refreshes reuse the dashboard payload while delivery status stays fresh',async()=>{
+ const date='2030-01-02',data={fleet:{},itinerarios:[],pilotos:[],school:{},itinerary:{version:1,config:{},days:{},notices:[]}},db=database(data);
+ await S.handle(db,actor,{action:'itinerary-read',date});const initialReads=db.reads.root,initialTransactions=db.transactions;
+ db.setEmailStatus({'email-fixture-1':{id:'email-fixture-1',date,updatedAt:'2030-01-02T12:00:00.000Z',sentCount:1}});
+ const refreshed=await S.handle(db,actor,{action:'itinerary-read',date});
+ assert.equal(db.reads.root,initialReads,'an unchanged operation marker avoids downloading the full dashboard again');
+ assert.equal(db.transactions,initialTransactions,'an initialized read does not transact over the full dashboard');
+ assert.deepEqual(refreshed.emailStatus,[{id:'email-fixture-1',date,updatedAt:'2030-01-02T12:00:00.000Z',sentCount:1}]);
+ assert.equal(db.reads.marker,2);assert.equal(db.reads.status,2);
+});
+test('notice reads reuse the cached payload and invalidate it when the operation changes',async()=>{
+ const data={fleet:{},itinerarios:[],pilotos:[],school:{},itinerary:{version:1,config:{},days:{},notices:[]}},db=database(data);
+ await S.handle(db,actor,{action:'itinerary-notices'});await S.handle(db,actor,{action:'itinerary-notices'});
+ assert.equal(db.reads.root,1);
+ const updated=structuredClone(data),createdAt=new Date().toISOString();updated.itinerary.notices.push({id:'notice-fixture-1',kind:'publication',action:'published',date:'2030-01-02',createdAt});
+ db.replacePayload(updated,'fictional-operation-2');
+ const refreshed=await S.handle(db,actor,{action:'itinerary-notices'});
+ assert.equal(db.reads.root,2,'a changed marker reloads the authoritative dashboard');
+ assert.equal(refreshed.notices[0].id,'notice-fixture-1');
+});
+test('cached dashboard data still receives a fresh role-specific projection',async()=>{
+ const data={fleet:{},itinerarios:[],pilotos:[{id:'pilot-fixture-1',nombre:'Piloto Ficticio',email:'pilot@example.test',authUid:'pilot-uid'}],school:{accessConfiguration:{roles:{Piloto:{itinerario:{actions:{view:true},areas:{'Programación de vuelos':true}}}}}},itinerary:{version:1,config:{},days:{},notices:[]}},db=database(data);
+ db.setEmailStatus({'email-fixture-2':{id:'email-fixture-2',date:'2030-01-02',sentCount:1}});
+ const director=await S.handle(db,actor,{action:'itinerary-read',date:'2030-01-02'});
+ const pilot=await S.handle(db,{user:{uid:'pilot-uid',email:'pilot@example.test',emailVerified:true},account:{role:'Piloto',assignedAt:'yes',syncStatus:'matched',recordKind:'pilot',recordId:'pilot-fixture-1'},director:false},{action:'itinerary-read',date:'2030-01-02'});
+ assert.equal(director.emailStatus.length,1);assert.equal(pilot.rights.role,'pilot');assert.equal(pilot.emailStatus,undefined);
+ assert.equal(db.reads.root,1);assert.equal(db.reads.status,1,'only the Director reads the small email-status branch');
 });
 test('activation is idempotent, preserves permission boxes and existing flights',async()=>{const data={fleet:{},itinerarios:[{id:'keep',fecha:'2030-01-02'}],pilotos:[],school:{accessConfiguration:{roles:{Piloto:{itinerario:{actions:{view:true},areas:{Calendario:true},boxes:{flights:{view:true,edit:false}}}}}}}},db=database(data);const a=await S.handle(db,actor,{action:'itinerary-read',date:'2030-01-02'}),b=await S.handle(db,actor,{action:'itinerary-read',date:'2030-01-02'});assert.equal(a.operation,b.operation);const stored=JSON.parse(db.value.payload);assert.deepEqual(stored.itinerarios,data.itinerarios);const p=stored.school.accessConfiguration.roles.Piloto.itinerario;assert.equal(p.boxes.requests.edit,true);assert.equal(p.boxes.flights.edit,false);assert.equal(p.boxes.create.edit,false);});
 test('service validates in a transaction, journals save and rejects stale edits atomically',async()=>{const data={fleet:{HP_1784:{status:'operativo'}},pilotos:[{id:'p',nombre:'Piloto Prueba'}],itinerarios:[],school:{students:[{id:'service-student',name:'Estudiante Servicio'}]}},db=database(data),date=M.E.panamaClock(new Date()).tomorrow;await S.handle(db,actor,{action:'itinerary-read',date});const body={action:'itinerary-command',command:'flight',date,revision:0,actionId:'service-save-001',flight:{aircraft:'HP1784',pilot:'p',start:'06:30',end:'09:30',flightType:'privado',route:'MPMG - MPCE - MPMG',note:'Sin observaciones',studentId:'student:service-student',studentName:'Estudiante Servicio'}};await S.handle(db,actor,body);const saved=db.value;assert.equal(JSON.parse(saved.payload).itinerarios.length,1);assert.ok(saved.auditPending);await S.handle(db,actor,body);assert.deepEqual(db.value,saved);await assert.rejects(()=>S.handle(db,actor,{...body,actionId:'service-save-002'}),/cambió/);assert.deepEqual(db.value,saved);});

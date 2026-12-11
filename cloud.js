@@ -164,18 +164,18 @@ async function openDashboard(data){
  window.DASHBOARD_READY=false;
  const historyScript=document.createElement('script');historyScript.src='functions/inspection-history.js?v=20261202-registro-dual-compat-1';
  await new Promise((resolve,reject)=>{historyScript.onload=()=>window.HPInspectionHistory?resolve():reject(Error('No se pudo preparar el historial de inspecciones. Recarga la página.'));historyScript.onerror=()=>reject(Error('No se pudo cargar el historial de inspecciones. Recarga la página.'));document.body.appendChild(historyScript);});
- const catalogScript=document.createElement('script');catalogScript.src='functions/inventory-catalog.js?v=20261211-maintenance-partial-receipts-1';
+ const catalogScript=document.createElement('script');catalogScript.src='functions/inventory-catalog.js?v=20261211-realtime-egress-1';
  await new Promise((resolve,reject)=>{catalogScript.onload=()=>window.HPInventoryCatalog?resolve():reject(Error('No se pudo preparar la coincidencia de productos. Recarga la página.'));catalogScript.onerror=()=>reject(Error('No se pudo cargar la coincidencia de productos.'));document.body.appendChild(catalogScript);});
- const script=document.createElement('script');script.src='dashboard.js?v=20261211-maintenance-partial-receipts-1';
+ const script=document.createElement('script');script.src='dashboard.js?v=20261211-realtime-egress-1';
  await new Promise((resolve,reject)=>{script.onload=()=>window.DASHBOARD_READY?resolve():reject(Error('El panel no terminó de cargar. Recarga la página; los datos guardados se conservan.'));script.onerror=()=>reject(Error('No se pudo cargar el panel. Recarga la página.'));document.body.appendChild(script);});
- const inventoryScript=document.createElement('script');inventoryScript.src='inventory-ui.js?v=20261211-maintenance-partial-receipts-1';
+ const inventoryScript=document.createElement('script');inventoryScript.src='inventory-ui.js?v=20261211-realtime-egress-1';
  await new Promise((resolve,reject)=>{inventoryScript.onload=()=>window.InventoryUI?resolve():reject(Error('No se pudo preparar Inventario.'));inventoryScript.onerror=()=>reject(Error('No se pudo cargar Inventario.'));document.body.appendChild(inventoryScript);});
  window.InventoryUI.install({role:'Director'});
  window.STUDENTS_READY=false;
  const schoolScript=document.createElement('script');schoolScript.src='students.js?v=20261118-honorarios-scheduling-1';
  await new Promise((resolve,reject)=>{schoolScript.onload=()=>window.STUDENTS_READY?resolve():reject(Error('El panel de estudiantes no terminó de cargar. Recarga la página.'));schoolScript.onerror=()=>reject(Error('No se pudo cargar Estudiantes. Recarga la página.'));document.body.appendChild(schoolScript);});
  window.REGISTRO_READY=false;
- const registroScript=document.createElement('script');registroScript.src='registro.js?v=20261211-maintenance-partial-receipts-1';
+ const registroScript=document.createElement('script');registroScript.src='registro.js?v=20261211-realtime-egress-1';
  await new Promise((resolve,reject)=>{registroScript.onload=()=>window.REGISTRO_READY?resolve():reject(Error('Registro no terminó de cargar. Recarga la página.'));registroScript.onerror=()=>reject(Error('No se pudo cargar Registro. Recarga la página.'));document.body.appendChild(registroScript);});
  const winnersScript=document.createElement('script');winnersScript.src='monthly-winners-ui.js?v=20261026-horas-fechas-1';await new Promise((resolve,reject)=>{winnersScript.onload=resolve;winnersScript.onerror=()=>reject(Error('No se pudo cargar Ganadores del mes.'));document.body.appendChild(winnersScript);});
  const pilotsScript=document.createElement('script');pilotsScript.src='pilots-ui.js?v=20261026-ortografia-1';await new Promise((resolve,reject)=>{pilotsScript.onload=resolve;pilotsScript.onerror=()=>reject(Error('No se pudo cargar Expediente de pilotos.'));document.body.appendChild(pilotsScript);});
@@ -193,9 +193,15 @@ async function refreshCloud(){
  if(result.value){if(result.value.schemaVersion!==1||typeof result.value.payload!=='string')throw Error('Formato de base de datos no reconocido.');lastCloudPayload=result.value.payload;await openDashboard(JSON.parse(result.value.payload));}
  else{el('login-form').hidden=true;el('import-panel').hidden=false;el('access-logout').hidden=false;accessMessage('Tu acceso está listo. Falta importar el respaldo inicial.');}
 }
+async function dashboardOperationChanged(){
+ // Check the small revision field before downloading the full dashboard payload.
+ const marker=await cloudRequest('GET',null,null,{path:'/operation'});
+ return marker.value!==cloudOperation;
+}
 window.refreshAccountDossiers=async()=>{
  if(!appLoaded||!isDirectorUser())return true;
  if(cloudBusy||cloudBlocked||profileDirty||window.hasDraftChanges?.())return false;
+ if(!await dashboardOperationChanged())return true;
  const result=await cloudRequest('GET'),envelope=result.value;if(!envelope?.payload||envelope.operation===cloudOperation)return true;
  // Do not accept a new save marker while keeping stale flight/aircraft state.
  const data=validateBackup(JSON.parse(envelope.payload)),before=lastCloudPayload?validateBackup(JSON.parse(lastCloudPayload)):{};
@@ -206,6 +212,7 @@ window.refreshAccountDossiers=async()=>{
 };
 window.syncItineraryCloud=async()=>{
  if(!appLoaded||!isDirectorUser()||cloudBusy||cloudBlocked||profileDirty||window.hasDraftChanges?.())return false;
+ if(!await dashboardOperationChanged())return true;
  const result=await cloudRequest('GET'),envelope=result.value;if(!envelope?.payload||envelope.operation===cloudOperation)return true;
  const data=validateBackup(JSON.parse(envelope.payload)),before=lastCloudPayload?validateBackup(JSON.parse(lastCloudPayload)):{};
  if(cloudBusy||profileDirty||window.hasDraftChanges?.()||['fleet','pilotos','undoFleet'].some(k=>JSON.stringify(data[k])!==JSON.stringify(before[k])))return false;
