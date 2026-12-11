@@ -277,6 +277,46 @@ test('maintenance accepts two partial receipts with different dates and closes o
   assert.equal(closed.fleet.HPTEST1.bitacora_pedidos[0].inventoryMovementIds.length, 2);
 });
 
+test('a complete inventory receipt remains actionable until Maintenance syncs its lot IDs and latest date', () => {
+  const start = dashboard.indexOf('function maintenanceReceiptLots(');
+  const end = dashboard.indexOf('\nfunction ensureMaintenanceCatalogItem(', start);
+  assert.ok(start >= 0 && end > start, 'maintenance receipt synchronization helpers must be present');
+  const context = {};
+  vm.runInNewContext(dashboard.slice(start, end), context);
+  const lots = [
+    { id: 'lot-sync-a', quantity: 2, receivedAt: '2026-12-10' },
+    { id: 'lot-sync-b', quantity: 3, receivedAt: '2026-12-11' }
+  ];
+  const piece = { estado: 'recibida', quantity: 5, fecha_recibida: '2026-12-10', inventoryReceiptLotIds: ['lot-sync-a'] };
+  assert.equal(context.maintenanceReceiptIsSynchronized(piece, lots, 5), false, 'stale partial lot IDs and date must keep the receipt action visible');
+  assert.match(dashboard, /const orderReceiptSaved=orderSaved&&maintenanceReceiptIsSynchronized\(p,receivedLots,requestedQuantity\)/);
+  assert.match(dashboard, /const showOrderSaveButton=!orderReceiptSaved&&\(p\.estado==='recibida'\|\|!orderSaved\|\|orderCanSavePrice\)/);
+  context.setMaintenanceReceiptLots(piece, lots);
+  assert.equal(piece.fecha_recibida, '2026-12-11');
+  assert.equal(context.maintenanceReceiptIsSynchronized(piece, lots, 5), true, 'the action can close only after every lot and the latest date are linked');
+});
+
+test('maintenance records quarantined or unserviceable receipts but blocks installation and closure', () => {
+  for (const condition of ['quarantine', 'unserviceable']) {
+    const before = splitOrderFixture(), received = structuredClone(before), lot = {
+      ...splitReceiptLots()[0], id: `lot-${condition}`, quantity: 5, totalCostCents: 50000,
+      batchTotalCents: 50000, condition
+    };
+    received.inventory.lots.push(lot);
+    Object.assign(received.fleet.HPTEST1.mantenimiento[0].piezas[0], {
+      estado: 'recibida', inventoryReceiptLotIds: [lot.id], fecha_recibida: lot.receivedAt,
+      deliveredBy: 'Técnico ficticio', receivedBy: 'Mecánico ficticio'
+    });
+    inventory.protect(before, received, account, '2026-12-11T16:00:00.000Z');
+    maintenanceParts.protect(before, received);
+
+    const closed = structuredClone(received);
+    closed.fleet.HPTEST1.mantenimiento[0].resuelto = true;
+    assert.throws(() => maintenanceParts.prepareClose(received, closed, account, '2026-12-11T17:00:00.000Z', { inventoryIssueAllowed: true }), /cantidad completa|lote recibido/i, `${condition} receipt must not be installed or closed`);
+    assert.equal(closed.inventory.movements.length, 0, `${condition} lot must not create a consumption movement`);
+  }
+});
+
 test('Director can merge a duplicate catalog item and keep the Mapiex request, receipt lot, cost and fleet history linked', () => {
   const director = { role: 'Director', uid: 'fictional-director', profile: { name: 'Directora ficticia' } };
   const source = { id: 'duplicate-6-600', code: 'MNT-LLANTA-6-600', description: 'Llanta 6-600', unit: 'pieza', unitLabel: 'pieza', active: true, minimumStock: 0, traceabilityMode: 'none' };

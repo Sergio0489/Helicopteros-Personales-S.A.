@@ -932,6 +932,13 @@ function generatedMaintenanceInventoryCode(name,items){
 }
 function maintenanceReceiptLots(inventory,requestId){return (inventory?.lots||[]).filter(lot=>lot.purchaseRequestId===requestId&&lot.source==='receipt').slice().sort((a,b)=>String(a.receivedAt||'').localeCompare(String(b.receivedAt||''))||String(a.id).localeCompare(String(b.id)));}
 function latestMaintenanceReceiptDate(lots){return (lots||[]).map(lot=>lot.receivedAt).filter(value=>/^\d{4}-\d{2}-\d{2}$/.test(value||'')).sort().at(-1)||'';}
+function maintenanceReceiptIsSynchronized(piece,lots,requestedQuantity){
+  if(!piece||piece.estado!=='recibida'||!Array.isArray(lots)||!lots.length)return false;
+  const quantity=Number(requestedQuantity),received=lots.reduce((sum,lot)=>sum+Number(lot.quantity||0),0);
+  if(!Number.isFinite(quantity)||Math.abs(received-quantity)>1e-9)return false;
+  const expected=lots.map(lot=>String(lot.id)).sort(),declared=(Array.isArray(piece.inventoryReceiptLotIds)?piece.inventoryReceiptLotIds:piece.inventoryReceiptLotId?[piece.inventoryReceiptLotId]:[]).map(String).sort();
+  return expected.length===declared.length&&expected.every((id,index)=>id===declared[index])&&piece.fecha_recibida===latestMaintenanceReceiptDate(lots);
+}
 function setMaintenanceReceiptLots(piece,lots){
   const ids=(lots||[]).map(lot=>String(lot.id)),legacyId=String(piece.inventoryReceiptLotId||'');piece.inventoryReceiptLotIds=ids;
   if(ids.length===1)piece.inventoryReceiptLotId=ids[0];else if(!ids.includes(legacyId))delete piece.inventoryReceiptLotId;
@@ -1066,11 +1073,12 @@ function renderMaintList(idx, items) {
       const issueEditable=maintenancePermission('inventario','issues');
       const catalogEditable=maintenancePermission('inventario','catalog');
       const orderCanSavePrice=orderSaved&&costEditable&&savedRequest?.unitPriceCents==null;
-      const orderReceiptSaved=orderSaved&&receivedLots.length>0&&receivedQuantity>=requestedQuantity-1e-9;
+      const orderReceiptSaved=orderSaved&&maintenanceReceiptIsSynchronized(p,receivedLots,requestedQuantity);
       const orderStatusMessage=!orderSaved
         ?catalogEditable?'Si el artículo no existe, al guardar podrás confirmar su creación; se agregará sin saldo y se registrará su lote recibido.':'Si el artículo no existe, un usuario con permiso de catálogo deberá agregarlo para guardar el pedido.'
         :receiptPartial?`Recepción parcial: ${receivedQuantity} de ${requestedQuantity}; faltan ${Math.max(0,requestedQuantity-receivedQuantity)}. Fechas de lote: ${receiptDates.join(', ')}.`
         :orderReceiptSaved?`✓ Pedido recibido en ${receivedLots.length} lote${receivedLots.length===1?'':'s'}. Fecha de última recepción: ${latestReceiptDate}.`
+        :receivedQuantity>=requestedQuantity-1e-9?`Recepción completa en Inventario. Selecciona “Recibido” y guarda la recepción para sincronizar ${receivedLots.length} lote${receivedLots.length===1?'':'s'} con Mantenimiento.`
         :p.estado==='recibida'&&!costEditable?'✓ Pedido guardado. Llegada anotada; falta que un usuario con permiso de costos registre el lote. El saldo sigue en 0.'
         :orderCanSavePrice?'✓ Pedido guardado en Inventario. Falta guardar el precio unitario antes de recibir el lote.'
         :'✓ Pedido guardado en Inventario. El saldo sigue en 0 hasta registrar la recepción del lote.';
@@ -1261,7 +1269,7 @@ async function recibirPieza(idx, mi, pi) {
       if(!Number.isSafeInteger(pieza.unitPriceCents)||pieza.unitPriceCents<0)throw Error('Un usuario con permiso de costos debe registrar el precio unitario antes de recibir la pieza.');
       const received=maintenanceReceiptLots(inventory,requestId),receivedQty=received.reduce((sum,lot)=>sum+Number(lot.quantity||0),0),quantity=Number(pieza.quantity);
       if(received.length){
-        if(receivedQty>quantity+1e-9||received.some(lot=>!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(lot.receivedAt||'')||lot.itemId!==item.id||lot.supplier!==pieza.proveedor||lot.unitPriceCents!==pieza.unitPriceCents||['unserviceable','quarantine'].includes(lot.condition)))throw Error('Las recepciones deben corresponder al artículo, proveedor y precio del pedido, con una fecha válida por lote.');
+        if(receivedQty>quantity+1e-9||received.some(lot=>!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(lot.receivedAt||'')||lot.itemId!==item.id||lot.supplier!==pieza.proveedor||lot.unitPriceCents!==pieza.unitPriceCents))throw Error('Las recepciones deben corresponder al artículo, proveedor y precio del pedido, con una fecha válida por lote.');
         setMaintenanceReceiptLots(pieza,received);
         if(receivedQty<quantity-1e-9){
           pieza.estado='pedida';
