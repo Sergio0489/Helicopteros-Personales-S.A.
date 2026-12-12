@@ -4,17 +4,19 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const {createHash} = require('node:crypto');
 const H = require('./helpers/registro-dual-harness.cjs');
 
 // The complete production director-save handler, its guards, honoraria and audit
 // run locally. Only the Firebase SDK transport/auth adapters are in-memory fakes.
 // REGISTRO_SOURCE_ROOT selects both browser functions and server modules together.
-function server(initial) {
+function server(initial, options = {}) {
   const director = require(path.join(H.root, 'functions/role-ids.js')).DIRECTOR_UID;
-  const user = {uid: director, email: 'director@example.test', emailVerified: true, disabled: false};
+  const uid = options.uid || director, role = options.role || (uid === director ? 'Director' : 'Piloto');
+  const user = {uid, email: options.email || 'director@example.test', emailVerified: true, disabled: false};
   const store = {
-    dashboard: {schemaVersion: 1, operation: 'fictional-before', revision: 4, payload: JSON.stringify(initial)},
-    accountRequests: {[director]: {role: 'Director', assignedAt: '2026-01-01T00:00:00.000Z', profile: {name: 'Director Ficticio'}}},
+    dashboard: options.dashboard || {schemaVersion: 1, operation: 'fictional-before', revision: 4, payload: JSON.stringify(initial)},
+    accountRequests: {[director]: {role: 'Director', assignedAt: '2026-01-01T00:00:00.000Z', profile: {name: 'Director Ficticio'}}, ...(uid === director ? {} : {[uid]: {role, assignedAt: '2026-01-01T00:00:00.000Z', profile: {name: 'Usuario Ficticio'}}})},
   };
   const get = key => key.split('/').filter(Boolean).reduce((value, part) => value?.[part], store) ?? null;
   function put(key, value) {
@@ -43,8 +45,8 @@ function server(initial) {
       if (id === 'firebase-functions/v2/https') return {onRequest: (_options, handler) => handler};
       if (id === 'firebase-admin/app') return {initializeApp() {}};
       if (id === 'firebase-admin/auth') return {getAuth: () => ({
-        verifyIdToken: async token => { assert.equal(token, 'fictional-token'); return {uid: user.uid}; },
-        getUser: async uid => { assert.equal(uid, user.uid); return structuredClone(user); },
+        verifyIdToken: async token => { assert.equal(token, options.token || 'fictional-token'); return {uid: user.uid}; },
+        getUser: async requestedUid => { assert.equal(requestedUid, user.uid); return structuredClone(user); },
       })};
       if (id === 'firebase-admin/database') return {getDatabase: () => db};
       return require(id.startsWith('./') ? path.join(H.root, 'functions', id.slice(2)) : id);
@@ -55,11 +57,19 @@ function server(initial) {
     snapshot: () => structuredClone(store),
     operation: () => store.dashboard.operation,
     audit: () => Object.values(store.dashboard.auditPending || {}),
-    async save(payload, reason = 'Prueba de integración ficticia', operation = store.dashboard.operation) {
+    async save(payload, reason = 'Prueba de integración ficticia', operation = store.dashboard.operation, requestId = null) {
       let status = 200, body;
       const response = {set() {}, status(value) { status = value; return response; }, json(value) { body = value; }, end() {}};
-      await endpoints.accountRegistration({method: 'POST', headers: {authorization: 'Bearer fictional-token'},
-        body: {action: 'director-save', payload: JSON.stringify(payload), operation, reason}}, response);
+      const payloadText = JSON.stringify(payload), requestBody = {action: 'director-save', payload: payloadText, operation, reason};
+      if (requestId) { requestBody.requestId = requestId; requestBody.payloadHash = createHash('sha256').update(payloadText).digest('hex'); }
+      await endpoints.accountRegistration({method: 'POST', headers: {authorization: 'Bearer ' + (options.token || 'fictional-token')}, body: requestBody}, response);
+      return {status, body: structuredClone(body)};
+    },
+    async saveStatus(requestId, payloadHash, operation = store.dashboard.operation, token = options.token || 'fictional-token') {
+      let status = 200, body;
+      const response = {set() {}, status(value) { status = value; return response; }, json(value) { body = value; }, end() {}};
+      await endpoints.accountRegistration({method: 'POST', headers: {authorization: 'Bearer ' + token},
+        body: {action: 'director-save-status', requestId, payloadHash, operation}}, response);
       return {status, body: structuredClone(body)};
     },
   };
@@ -153,4 +163,62 @@ test('director-save accepts a legacy flight deletion before an inspection and au
   const changes = Object.values(db.audit()[0].chunks).flat();
   assert(changes.some(change => change.action === 'Eliminado' && change.path.includes('flight-a')));
   assert(changes.some(change => change.path.includes('bitacora_inspecciones') && change.path.endsWith('hour_offset') && change.before === 2 && change.after === 1));
+});
+
+
+test('an uncertain response is recovered idempotently without duplicating audit or revision', async () => {
+  const base = H.fixture(), db = server(base), requestId = '11111111-1111-4111-8111-111111111111';
+  const operation = db.operation(), submitted = H.createFlight(H.createHarness(), base);
+  const first = await db.save(submitted, 'Guardado ficticio con respuesta perdida', operation, requestId);
+  assert.equal(first.status, 200);
+  const committed = db.snapshot().dashboard;
+  const retry = await db.save(submitted, 'Guardado ficticio con respuesta perdida', operation, requestId);
+  assert.equal(retry.status, 200, JSON.stringify(retry.body));
+  assert.equal(retry.body.deduplicated, true);
+  assert.equal(retry.body.operation, committed.operation);
+  assert.equal(db.snapshot().dashboard.revision, committed.revision);
+  assert.equal(db.snapshot().dashboard.payload, committed.payload, 'the duplicate request leaves the committed snapshot untouched');
+  assert.equal(db.audit().length, 1, 'retry must not append a duplicate audit event');
+  const hash = createHash('sha256').update(JSON.stringify(submitted)).digest('hex');
+  assert.deepEqual((await db.saveStatus(requestId, hash, operation)).body,
+    {status: 'committed', operation: committed.operation, revision: committed.revision, savedAt: committed.directorSaveReceipts[require(path.join(H.root, 'functions/role-ids.js')).DIRECTOR_UID][requestId].savedAt});
+});
+
+test('a request id cannot be reused for different payload content', async () => {
+  const base = H.fixture(), db = server(base), requestId = '22222222-2222-4222-8222-222222222222';
+  const operation = db.operation(), submitted = H.createFlight(H.createHarness(), base);
+  assert.equal((await db.save(submitted, 'Guardado ficticio', operation, requestId)).status, 200);
+  const after = db.snapshot(), altered = structuredClone(submitted);
+  altered.fleet.HP_880BL.estatus_nota = 'Contenido diferente ficticio';
+  const retry = await db.save(altered, 'Guardado ficticio', operation, requestId);
+  assert.equal(retry.status, 409);
+  assert.match(retry.body.error, /identificador/);
+  assert.deepEqual(db.snapshot(), after);
+});
+
+test('save status is scoped to the authenticated director and cannot reveal another director receipt', async () => {
+  const base = H.fixture(), directorDb = server(base), requestId = '33333333-3333-4333-8333-333333333333';
+  const operation = directorDb.operation(), submitted = H.createFlight(H.createHarness(), base);
+  await directorDb.save(submitted, 'Guardado ficticio', operation, requestId);
+  const hash = createHash('sha256').update(JSON.stringify(submitted)).digest('hex');
+  const pilotDb = server(base, {uid: 'fictional-pilot', role: 'Piloto', token: 'fictional-pilot-token'});
+  const denied = await pilotDb.saveStatus(requestId, hash, operation);
+  assert.equal(denied.status, 403);
+  const otherDirectorDb = server(base, {uid: 'fictional-other-director', role: 'Director', token: 'other-director-token', dashboard: directorDb.snapshot().dashboard});
+  const isolated = await otherDirectorDb.saveStatus(requestId, hash, operation);
+  assert.equal(isolated.status, 200);
+  assert.equal(isolated.body.status, 'conflict');
+  assert.equal(isolated.body.operation, directorDb.operation());
+  assert.equal(Object.hasOwn(isolated.body, 'savedAt'), false);
+});
+
+test('status distinguishes safe retry from a stale base before resending', async () => {
+  const base = H.fixture(), db = server(base), firstId = '44444444-4444-4444-8444-444444444444';
+  const baseOperation = db.operation(), submitted = H.createFlight(H.createHarness(), base);
+  const hash = createHash('sha256').update(JSON.stringify(submitted)).digest('hex');
+  assert.equal((await db.saveStatus(firstId, hash, baseOperation)).body.status, 'not-committed');
+  await db.save(submitted, 'Guardado ficticio', baseOperation, firstId);
+  const savedOperation = db.operation(), secondId = '55555555-5555-4555-8555-555555555555';
+  assert.equal((await db.saveStatus(secondId, hash, baseOperation)).body.status, 'conflict');
+  assert.notEqual(savedOperation, baseOperation);
 });

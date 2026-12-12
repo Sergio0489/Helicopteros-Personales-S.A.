@@ -9,6 +9,7 @@ const {nativeView}=require('./native-view');
 const {boxView}=require('./box-view');
 const {applyChanges}=require('./box-write');
 const {randomUUID}=require('node:crypto');
+const saveRecovery=require('./director-save-recovery');
 const DIRECTOR=require('./role-ids').DIRECTOR_UID;
 const fields=['name','identity','birthDate','nationality','address','previousSchool','residentialPhone','phone','fatherName','motherName','emergencyName','emergencyPhone','funding','interests','notes','referredBy'];
 const identities=require('./identity-merge');
@@ -193,17 +194,64 @@ exports.accountRegistration=onRequest({region:'us-central1',memory:'512MiB',cors
  }
  if(String(action||'').startsWith('itinerary-practice-')){res.status(410).json({error:'El itinerario de práctica ya no está disponible.'});return;}
  if(String(action||'').startsWith('itinerary-')){res.json(await require('./itinerary-service').handle(db,{user,account:actorAccount,director:isDirector},req.body));return;}
+ if(action==='director-save-status'){
+  if(!isDirector){res.status(403).json({error:'Solo Directores.'});return;}
+  const request=saveRecovery.normalizeStatusRequest(req.body);
+  // Resolve only the tiny receipt and revision markers; do not download the dashboard payload.
+  const [receiptSnapshot,operationSnapshot,revisionSnapshot]=await Promise.all([
+   db.ref('dashboard/directorSaveReceipts/'+user.uid+'/'+request.requestId).get(),
+   db.ref('dashboard/operation').get(),db.ref('dashboard/revision').get(),
+  ]);
+  const root={operation:operationSnapshot.val(),revision:revisionSnapshot.val(),directorSaveReceipts:{[user.uid]:{[request.requestId]:receiptSnapshot.val()}}};
+  res.json(saveRecovery.status(root,user.uid,request));return;
+ }
  if(action==='director-save'){
   if(!isDirector){res.status(403).json({error:'Solo Directores.'});return;}
   if(typeof req.body.payload!=='string'||Buffer.byteLength(req.body.payload)>10000000)throw Error('Datos no válidos.');
+  const saveRequest=saveRecovery.parseRequest(req.body);
   let data=JSON.parse(req.body.payload);if(!data||typeof data!=='object'||!data.fleet)throw Error('Respaldo no válido.');
-  let failure='',serverSchoolSync=null,serverPilotSync=null,emailEvents=[];const operation=randomUUID(),now=new Date().toISOString();const saved=await db.ref('dashboard').transaction(root=>{failure='';serverSchoolSync=null;serverPilotSync=null;emailEvents=[];data=JSON.parse(req.body.payload);if(root===null&&req.body.operation!=null){failure='Los datos cambiaron. Actualiza antes de guardar.';return null;}if((root?.operation||null)!==(req.body.operation||null)){failure='Los datos cambiaron. Actualiza antes de guardar.';return;}try{const before=root?.payload?JSON.parse(root.payload):{},submittedSchool=JSON.stringify(data.school||null),submittedPilots=JSON.stringify(data.pilotos||[]),maintenanceActor={uid:user.uid,role:'Director',profile:{...actorAccount?.profile,name:actorAccount?.profile?.name||user.displayName||''}};require('./inspection-records').protectDeletion(before,data,{role:'Director',reason:req.body.reason});require('./inspection-resets').protect(before,data,{role:'Director'});require('./inventory').applyLotDateCorrections(before,data,maintenanceActor,now);require('./maintenance-parts').prepareClose(before,data,maintenanceActor,now,{inventoryIssueAllowed:true});require('./maintenance-parts').protect(before,data);require('./inventory').protect(before,data,{role:'Director',...maintenanceActor},now);require('./honorarios').protect(before,data);const pilotMigration=require('./pilot-identities').pilotIdentity(before,data);require('./honorarios').applyNewEntries(before,data,actor);identities.syncLinked(before,data);identities.assertUnique(before,data);require('./itinerary-model').protect(before,data,pilotMigration);require('./itinerary-model').reconcile(before,data,now,emailEvents);if(JSON.stringify(data.school||null)!==submittedSchool)serverSchoolSync=JSON.parse(JSON.stringify(data.school||{}));if(JSON.stringify(data.pilotos||[])!==submittedPilots)serverPilotSync=JSON.parse(JSON.stringify(data.pilotos||[]));}catch(e){failure=e.message;return;}const next=audit.attach(root,{...root,schemaVersion:1,payload:JSON.stringify(data),operation,revision:(root?.revision||0)+1,updatedAt:now,updatedBy:user.uid},actor,'dashboard',req.body.reason);return attachItineraryEmails(next,emailEvents);},undefined,false);
+  let failure='',serverSchoolSync=null,serverPilotSync=null,emailEvents=[],duplicateReceipt=null;
+  const operation=randomUUID(),now=new Date().toISOString();
+  const saved=await db.ref('dashboard').transaction(root=>{
+   failure='';serverSchoolSync=null;serverPilotSync=null;emailEvents=[];duplicateReceipt=null;
+   data=JSON.parse(req.body.payload);
+   if(saveRequest){
+    const existing=saveRecovery.matchingReceipt(root,user.uid,saveRequest);
+    if(existing===false){failure='Ese identificador ya corresponde a otro guardado.';return;}
+    if(existing){duplicateReceipt=existing;return;}
+   }
+   if(root===null&&req.body.operation!=null){failure='Los datos cambiaron. Actualiza antes de guardar.';return null;}
+   if((root?.operation||null)!==(req.body.operation||null)){failure='Los datos cambiaron. Actualiza antes de guardar.';return;}
+   try{
+    const before=root?.payload?JSON.parse(root.payload):{},submittedSchool=JSON.stringify(data.school||null),submittedPilots=JSON.stringify(data.pilotos||[]),maintenanceActor={uid:user.uid,role:'Director',profile:{...actorAccount?.profile,name:actorAccount?.profile?.name||user.displayName||''}};
+    require('./inspection-records').protectDeletion(before,data,{role:'Director',reason:req.body.reason});
+    require('./inspection-resets').protect(before,data,{role:'Director'});
+    require('./inventory').applyLotDateCorrections(before,data,maintenanceActor,now);
+    require('./maintenance-parts').prepareClose(before,data,maintenanceActor,now,{inventoryIssueAllowed:true});
+    require('./maintenance-parts').protect(before,data);
+    require('./inventory').protect(before,data,{role:'Director',...maintenanceActor},now);
+    require('./honorarios').protect(before,data);
+    const pilotMigration=require('./pilot-identities').pilotIdentity(before,data);
+    require('./honorarios').applyNewEntries(before,data,actor);
+    identities.syncLinked(before,data);identities.assertUnique(before,data);
+    require('./itinerary-model').protect(before,data,pilotMigration);
+    require('./itinerary-model').reconcile(before,data,now,emailEvents);
+    if(JSON.stringify(data.school||null)!==submittedSchool)serverSchoolSync=JSON.parse(JSON.stringify(data.school||{}));
+    if(JSON.stringify(data.pilotos||[])!==submittedPilots)serverPilotSync=JSON.parse(JSON.stringify(data.pilotos||[]));
+   }catch(e){failure=e.message;return;}
+   const revision=(root?.revision||0)+1;
+   let next=audit.attach(root,{...root,schemaVersion:1,payload:JSON.stringify(data),operation,revision,updatedAt:now,updatedBy:user.uid},actor,'dashboard',req.body.reason);
+   next=attachItineraryEmails(next,emailEvents);
+   if(saveRequest)next=saveRecovery.attachReceipt(next,user.uid,saveRequest,{operation,revision},now);
+   return next;
+  },undefined,false);
+  if(duplicateReceipt){res.json({ok:true,deduplicated:true,operation:duplicateReceipt.operation,revision:duplicateReceipt.revision});return;}
   if(!saved.committed||failure){res.status(409).json({error:failure||'No se pudo confirmar el guardado.'});return;}
-  const savedData=JSON.parse(saved.snapshot.val().payload),maintenanceSync=Object.fromEntries(Object.entries(savedData.fleet||{}).map(([key,aircraft])=>[key,{mantenimiento:aircraft.mantenimiento||[],bitacora_pedidos:aircraft.bitacora_pedidos||[]} ]));
-  res.json({ok:true,operation,revision:saved.snapshot.val().revision,...(serverSchoolSync?{schoolSync:{school:serverSchoolSync}}:{}),...(serverPilotSync?{pilotSync:{pilotos:serverPilotSync}}:{}),...(savedData.inventory?{inventorySync:savedData.inventory}:{}),maintenanceSync,...(savedData.itinerary?{itinerarySync:{itinerarios:savedData.itinerarios,itinerary:savedData.itinerary}}:{})});return;
+  const root=saved.snapshot.val(),savedData=JSON.parse(root.payload),maintenanceSync=Object.fromEntries(Object.entries(savedData.fleet||{}).map(([key,aircraft])=>[key,{mantenimiento:aircraft.mantenimiento||[],bitacora_pedidos:aircraft.bitacora_pedidos||[]} ]));
+  res.json({ok:true,operation:root.operation,revision:root.revision,...(serverSchoolSync?{schoolSync:{school:serverSchoolSync}}:{}),...(serverPilotSync?{pilotSync:{pilotos:serverPilotSync}}:{}),...(savedData.inventory?{inventorySync:savedData.inventory}:{}),maintenanceSync,...(savedData.itinerary?{itinerarySync:{itinerarios:savedData.itinerarios,itinerary:savedData.itinerary}}:{})});return;
  }
  if(action==='session'){res.json({director:isDirector,name:actorAccount?.profile?.name||user.displayName||''});return;}
- if(action==='permission-capabilities'){if(!isDirector){res.status(403).json({error:'Solo Directores.'});return;}res.json({version:8,itineraryBlocks:true,prospectRolePermissions:true,auditHistory:true,selfProfile:true,outputPermissions:true,schoolCertificates:true,pilotDossiers:true,boxEditing:true,aircraftSchedule:true,ownStatement:true,monthlyWinners:true});return;}
+ if(action==='permission-capabilities'){if(!isDirector){res.status(403).json({error:'Solo Directores.'});return;}res.json({version:9,saveRecovery:true,itineraryBlocks:true,prospectRolePermissions:true,auditHistory:true,selfProfile:true,outputPermissions:true,schoolCertificates:true,pilotDossiers:true,boxEditing:true,aircraftSchedule:true,ownStatement:true,monthlyWinners:true});return;}
  if(action==='self-profile'||action==='self-profile-save'){
   if(user.disabled){res.status(403).json({error:'La cuenta está deshabilitada.'});return;}
   let root=(await db.ref('dashboard').get()).val();

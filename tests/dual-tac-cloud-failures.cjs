@@ -4,15 +4,18 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const {webcrypto} = require('node:crypto');
 
 const sourceRoot = process.env.DASHBOARD_SOURCE_ROOT || path.resolve(__dirname, '..');
 const source = fs.readFileSync(path.join(sourceRoot, 'cloud.js'), 'utf8');
+const recoveryStart = source.indexOf('const pendingSaveKey=uid=>');
+const recoveryEnd = source.indexOf('function accessMessage(', recoveryStart);
 const helperStart = source.indexOf('function restoreCloudUiAfterWrite(){');
 const helperEnd = source.indexOf('function showCloudError(', helperStart);
 const start = source.indexOf('async function cloudRequest(');
 const end = source.indexOf('window.cloudResetInspectionBar=', start);
 assert.ok(helperStart >= 0 && helperEnd > helperStart && start >= 0 && end > start, 'load the real UI restore helper, request and cloud writers');
-const writerSource = source.slice(helperStart, helperEnd) + '\n' + source.slice(start, end);
+const writerSource = 'let saveRecoveryEnabled=false,pendingSaveNotice=\'\';\n' + source.slice(recoveryStart, recoveryEnd) + '\n' + source.slice(helperStart, helperEnd) + '\n' + source.slice(start, end);
 const clone = value => structuredClone(value);
 
 // Entirely fictional snapshots. Panel arithmetic is exercised in dual-tac-persisted-save.cjs.
@@ -64,50 +67,83 @@ function deferred() {
 }
 
 function cloudHarness(audited) {
-  const initial = initialSnapshot(), nodes = new Map(), attempts = [], errors = [], statuses = [];
-  const remote = { data: clone(initial), revision: 7, operation: 'fictional-initial', etag: 'fictional-etag-7', commits: 0 };
-  let fault = '', hold = null, sequence = 0;
+  const initial = initialSnapshot(), nodes = new Map(), attempts = [], errors = [], statuses = [], storage = new Map();
+  const remote = { data: clone(initial), revision: 7, operation: 'fictional-initial', etag: 'fictional-etag-7', commits: 0, receipt: null };
+  let fault = '', statusFault = false, hold = null, sequence = 0;
   const entered = deferred();
   const node = id => { if (!nodes.has(id)) nodes.set(id, {}); return nodes.get(id); };
   const response = (status, value, etag = remote.etag) => ({
     status, ok: status >= 200 && status < 300, json: async () => clone(value),
     headers: { get: name => name.toLowerCase() === 'etag' ? etag : null }
   });
-  async function persist(data, expected, operation) {
-    attempts.push({ data: clone(data), expected });
+  function error(message, status) { const result = Error(message); result.status = status; return result; }
+  async function persist(data, expected, request = {}) {
+    attempts.push({ data: clone(data), expected, requestId: request.requestId, payloadHash: request.payloadHash });
     entered.resolve();
     if (hold) await hold.promise;
-    if (fault === 'reject') throw Error('Fallo ficticio antes de persistir');
+    if (fault === 'reject' || fault === 'reject-once') {
+      if (fault === 'reject-once') fault = '';
+      throw error('Fallo ficticio antes de persistir', 500);
+    }
     if (expected !== (audited ? remote.operation : remote.etag)) {
-      if (audited) throw Error('Los datos cambiaron. Actualiza los datos.');
+      if (audited) throw error('Los datos cambiaron. Actualiza los datos.', 409);
       return response(412, {});
     }
     remote.data = clone(data); remote.revision++; remote.commits++;
-    remote.operation = operation || 'fictional-committed-' + remote.revision;
+    remote.operation = 'fictional-committed-' + remote.revision;
     remote.etag = 'fictional-etag-' + remote.revision;
-    if (fault === 'response-lost') throw Error('Fallo ficticio: respuesta perdida después de persistir');
+    if (audited && request.requestId) remote.receipt = {
+      requestId: request.requestId, payloadHash: request.payloadHash,
+      baseOperation: request.operation, operation: remote.operation, revision: remote.revision
+    };
+    if (fault === 'response-lost' || fault === 'response-lost-concurrent') {
+      if (fault === 'response-lost-concurrent') externalChange();
+      throw error('Fallo ficticio: respuesta perdida después de persistir', 500);
+    }
     return audited ? { operation: remote.operation, revision: remote.revision } : response(200, {}, remote.etag);
   }
+  function externalChange() {
+    remote.data.fleet.HP_880BL.estatus_nota = 'Cambio ficticio de otro equipo';
+    remote.revision++; remote.operation = 'fictional-external-' + remote.revision; remote.etag = 'fictional-external-etag';
+  }
+  const sessionStorage = {
+    getItem: key => storage.has(key) ? storage.get(key) : null,
+    setItem: (key, value) => storage.set(key, String(value)),
+    removeItem: key => storage.delete(key)
+  };
   const context = {
-    window: { FIREBASE_CONFIG: { databaseURL: 'https://fixture.invalid' } },
+    window: { FIREBASE_CONFIG: { databaseURL: 'https://fixture.invalid' }, sessionStorage },
     cloudBusy: false, cloudBlocked: false, cloudETag: remote.etag, cloudVersion: remote.revision,
-    cloudOperation: remote.operation, lastCloudPayload: JSON.stringify(initial),
+    cloudOperation: remote.operation, lastCloudPayload: JSON.stringify(initial), previewData: clone(initial),
     firebase: { auth: () => ({ currentUser: { uid: 'fictional-director', getIdToken: async () => 'fictional-token' } }) },
-    isDirectorUser: () => true, el: node,
+    isDirectorUser: () => true, el: node, validateBackup: value => value,
     setCloudStatus: message => statuses.push(message), showCloudError: error => errors.push(error.message),
-    structuredClone, URL, AbortController, setTimeout, clearTimeout,
-    crypto: { randomUUID: () => 'fictional-operation-' + (++sequence) },
-    AccountRegistration: { api: async (action, extra) => {
-      if (action === 'permission-capabilities') return { auditHistory: audited };
+    structuredClone, URL, AbortController, setTimeout, clearTimeout, TextEncoder, Uint8Array,
+    crypto: { randomUUID: () => '00000000-0000-4000-8000-' + String(++sequence).padStart(12, '0'), subtle: webcrypto.subtle },
+    AccountRegistration: { api: async (action, extra = {}) => {
+      if (action === 'permission-capabilities') return { auditHistory: audited, saveRecovery: audited };
+      if (action === 'director-save-status') {
+        if (statusFault) throw error('Fallo ficticio al confirmar el guardado', 0);
+        const receipt = remote.receipt;
+        if (receipt && receipt.requestId === extra.requestId && receipt.payloadHash === extra.payloadHash && receipt.baseOperation === extra.operation) {
+          statuses.push('committed'); return { status: 'committed', operation: receipt.operation, revision: receipt.revision };
+        }
+        const status = extra.operation === remote.operation ? 'not-committed' : 'conflict';
+        statuses.push(status); return { status, operation: remote.operation, revision: remote.revision };
+      }
       assert.equal(action, 'director-save');
-      return persist(JSON.parse(extra.payload), extra.operation);
+      return persist(JSON.parse(extra.payload), extra.operation, extra);
     } },
     fetch: async (_url, options) => {
+      if (options.method === 'GET') return response(200, {
+        schemaVersion: 1, revision: remote.revision, operation: remote.operation,
+        payload: JSON.stringify(remote.data)
+      }, remote.etag);
       assert.equal(audited, false, 'audited writer must not use the legacy PUT path');
       assert.equal(options.method, 'PUT');
       const envelope = JSON.parse(options.body);
       assert.equal(envelope.revision, context.cloudVersion + 1);
-      return persist(JSON.parse(envelope.payload), options.headers['if-match'], envelope.operation);
+      return persist(JSON.parse(envelope.payload), options.headers['if-match'], {requestId: envelope.operation});
     }
   };
   vm.createContext(context); vm.runInContext(writerSource, context, { filename: 'cloud.js:writer' });
@@ -115,19 +151,15 @@ function cloudHarness(audited) {
     initial, context, remote, attempts, errors, statuses, nodes,
     write: data => context.window.cloudWrite(data),
     fault: value => { fault = value; },
+    statusFault: value => { statusFault = value; },
     hold: () => { hold = deferred(); return { entered: entered.promise, release: () => hold.resolve() }; },
-    // Model loading a freshly read authoritative envelope before enabling another write.
-    // This is deliberately not a claim that the dashboard refresh UI itself is exercised.
     loadAuthoritative: () => {
       context.cloudETag = remote.etag; context.cloudVersion = remote.revision;
       context.cloudOperation = remote.operation; context.lastCloudPayload = JSON.stringify(remote.data);
       context.cloudBlocked = false;
       return clone(remote.data);
     },
-    externalChange: () => {
-      remote.data.fleet.HP_880BL.estatus_nota = 'Cambio ficticio de otro equipo';
-      remote.revision++; remote.operation = 'fictional-external'; remote.etag = 'fictional-external-etag';
-    }
+    externalChange
   };
 }
 
@@ -147,14 +179,18 @@ for (const audited of [true, false]) {
   test(`${mode}: rejection preserves all saved data, blocks blind retry, and permits one retry after reload`, async () => {
     const h = cloudHarness(audited), next = savedFlight(h.initial);
     h.fault('reject');
-    await assert.rejects(h.write(next), /antes de persistir/);
+    await assert.rejects(h.write(next), audited ? /todavía no se guardó/ : /antes de persistir/);
     assert.deepEqual(h.remote.data, h.initial); assert.equal(h.remote.commits, 0);
     assert.deepEqual(h.context.window.failedCloudData, next);
-    assert.equal(h.context.cloudBlocked, true); assert.equal(h.context.cloudBusy, false);
+    assert.equal(h.context.cloudBusy, false);
+    assert.equal(h.context.cloudBlocked, !audited);
     assert.equal(h.context.lastCloudPayload, JSON.stringify(h.initial));
-    await assert.rejects(h.write(next), /Actualiza los datos/);
-    assert.equal(h.attempts.length, 1, 'a blocked retry does not reach persistence');
-    assert.deepEqual(h.loadAuthoritative(), h.initial);
+    if (audited) assert.equal(h.attempts.length, 2, 'one automatic retry reuses the same idempotency key');
+    else {
+      await assert.rejects(h.write(next), /Actualiza los datos/);
+      assert.equal(h.attempts.length, 1, 'a blocked retry does not reach persistence');
+      assert.deepEqual(h.loadAuthoritative(), h.initial);
+    }
     h.fault(''); assert.equal(await h.write(next), true);
     assert.equal(h.remote.commits, 1); assert.deepEqual(h.remote.data, next);
     assert.equal(h.context.window.failedCloudData, null);
@@ -163,14 +199,18 @@ for (const audited of [true, false]) {
   test(`${mode}: a lost acknowledgment cannot cause a second commit after the saved snapshot is reloaded`, async () => {
     const h = cloudHarness(audited), next = savedFlight(h.initial);
     h.fault('response-lost');
-    await assert.rejects(h.write(next), /respuesta perdida/);
+    if (audited) assert.equal(await h.write(next), true);
+    else await assert.rejects(h.write(next), /respuesta perdida/);
     assert.equal(h.remote.commits, 1); assert.deepEqual(h.remote.data, next);
-    assert.equal(h.context.cloudBlocked, true); assert.deepEqual(h.context.window.failedCloudData, next);
-    await assert.rejects(h.write(next), /Actualiza los datos/);
-    assert.equal(h.attempts.length, 1);
-    const fresh = h.loadAuthoritative();
-    h.fault(''); assert.equal(await h.write(fresh), true);
-    assert.equal(h.attempts.length, 1); assert.equal(h.remote.commits, 1);
+    assert.equal(h.context.cloudBlocked, !audited);
+    if (audited) assert.equal(h.context.window.failedCloudData, null); else assert.deepEqual(h.context.window.failedCloudData, next);
+    assert.equal(h.attempts.length, 1, 'a confirmed save is not replayed');
+    if (!audited) {
+      await assert.rejects(h.write(next), /Actualiza los datos/);
+      const fresh = h.loadAuthoritative();
+      h.fault(''); assert.equal(await h.write(fresh), true);
+      assert.equal(h.attempts.length, 1); assert.equal(h.remote.commits, 1);
+    }
     for (const key of ['bitacora_tac', 'bitacora_horas', 'bitacora_vencimientos']) {
       assert.equal(h.remote.data.fleet.HP_880BL[key].length, 1, key + ' must not duplicate');
     }
@@ -201,3 +241,51 @@ for (const audited of [true, false]) {
     assert.equal(h.context.cloudBusy, false);
   });
 }
+
+
+test('audited: a definite pre-commit failure gets one safe retry with the same request id and payload hash', async () => {
+  const h = cloudHarness(true), next = savedFlight(h.initial);
+  h.fault('reject-once');
+  assert.equal(await h.write(next), true);
+  assert.equal(h.attempts.length, 2);
+  assert.equal(h.attempts[0].requestId, h.attempts[1].requestId);
+  assert.equal(h.attempts[0].payloadHash, h.attempts[1].payloadHash);
+  assert.equal(h.remote.commits, 1);
+  assert.deepEqual(h.remote.data, next);
+  assert.equal(h.context.cloudBlocked, false);
+  assert(h.statuses.includes('not-committed'));
+});
+
+test('audited: confirming an earlier commit never overwrites a later concurrent snapshot', async () => {
+  const h = cloudHarness(true), next = savedFlight(h.initial);
+  h.fault('response-lost-concurrent');
+  await assert.rejects(h.write(next), /El guardado se confirmó; después se guardaron cambios más recientes/);
+  assert.equal(h.attempts.length, 1, 'the saved payload was not resent');
+  assert.equal(h.remote.commits, 1);
+  assert.equal(h.remote.data.fleet.HP_880BL.estatus_nota, 'Cambio ficticio de otro equipo');
+  assert.equal(h.context.cloudBlocked, true);
+  assert.equal(h.context.cloudOperation, h.remote.operation);
+  assert.equal(h.context.window.failedCloudData, null);
+  await assert.rejects(h.write(next), /Actualiza los datos/);
+  assert.equal(h.attempts.length, 1);
+});
+
+test('audited: unavailable status service preserves the draft and refuses a blind replay', async () => {
+  const h = cloudHarness(true), next = savedFlight(h.initial);
+  h.fault('response-lost'); h.statusFault(true);
+  await assert.rejects(h.write(next), /No pude confirmar el resultado del guardado/);
+  assert.equal(h.attempts.length, 1);
+  assert.equal(h.remote.commits, 1);
+  assert.equal(h.context.cloudBlocked, true);
+  assert.deepEqual(h.context.window.failedCloudData, next);
+});
+
+test('audited: a reloaded pending request can be confirmed without replaying its payload', async () => {
+  const h = cloudHarness(true), next = savedFlight(h.initial), requestId = 'abcdefab-cdef-4abc-8def-abcdefabcdef';
+  const payload = JSON.stringify(next), payloadHash = Array.from(new Uint8Array(await webcrypto.subtle.digest('SHA-256', new TextEncoder().encode(payload))), b => b.toString(16).padStart(2, '0')).join('');
+  h.remote.data = clone(next); h.remote.revision++; h.remote.operation = 'fictional-committed-reload'; h.remote.receipt = {requestId, payloadHash, baseOperation: 'fictional-initial', operation: h.remote.operation, revision: h.remote.revision};
+  h.context.window.sessionStorage.setItem('hp.director-save-pending.v1:fictional-director', JSON.stringify({uid: 'fictional-director', requestId, payloadHash, baseOperation: 'fictional-initial'}));
+  assert.equal(await h.context.recoverPendingSaveOnLoad('fictional-director'), true);
+  assert.equal(h.context.window.sessionStorage.getItem('hp.director-save-pending.v1:fictional-director'), null);
+  assert.equal(h.attempts.length, 0);
+});
