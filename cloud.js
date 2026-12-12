@@ -16,8 +16,60 @@ window.getPaymentReceivers=()=>{
 };
 
 let cloudETag=null,cloudVersion=0,cloudBusy=false,cloudBlocked=false,appLoaded=false,importData=null;
-let lastCloudPayload=null,cloudOperation=null;
+let lastCloudPayload=null,cloudOperation=null,pendingSaveNotice='',saveRecoveryEnabled=false;
 const el=id=>document.getElementById(id);
+const pendingSaveKey=uid=>'hp.director-save-pending.v1:'+uid;
+let inMemoryPendingSave=null;
+function readPendingSave(uid){
+ try{const stored=window.sessionStorage?.getItem(pendingSaveKey(uid));if(stored)return JSON.parse(stored);}catch{}
+ return inMemoryPendingSave?.uid===uid?inMemoryPendingSave:null;
+}
+function storePendingSave(record){
+ inMemoryPendingSave=record;try{window.sessionStorage?.setItem(pendingSaveKey(record.uid),JSON.stringify(record));}catch{}
+}
+function clearPendingSave(record){
+ if(!record||inMemoryPendingSave?.requestId===record.requestId)inMemoryPendingSave=null;
+ try{const stored=JSON.parse(window.sessionStorage?.getItem(pendingSaveKey(record?.uid))||'null');if(!record||stored?.requestId===record.requestId)window.sessionStorage?.removeItem(pendingSaveKey(record.uid));}catch{}
+}
+async function hashPayload(payload){
+ const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(payload));
+ return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+}
+function outcomeError(message,outcome){const error=Error(message);error.saveOutcome=outcome;return error;}
+function uncertainSaveError(error){return error?.status===0||!Number.isFinite(error?.status)||error.status>=500;}
+function replaceSnapshot(target,source){for(const key of Object.keys(target))delete target[key];Object.assign(target,structuredClone(source));}
+async function confirmCommittedSave(data,pending,operation,motive){
+ let latest;try{latest=await cloudRequest('GET');}catch(error){window.failedCloudData=null;cloudBlocked=true;throw outcomeError('El guardado quedó confirmado en Firebase, pero no pude actualizar la vista. Recarga la página antes de continuar.','confirmed-needs-refresh');}
+ const envelope=latest.value;
+ if(!latest.etag||!envelope?.payload||typeof envelope.payload!=='string'){
+  window.failedCloudData=null;cloudBlocked=true;throw outcomeError('El guardado quedó confirmado en Firebase, pero no pude cargar la versión actual. Recarga la página antes de continuar.','confirmed-needs-refresh');
+ }
+ const fresh=validateBackup(JSON.parse(envelope.payload));
+ cloudETag=latest.etag;cloudVersion=envelope.revision||0;cloudOperation=envelope.operation||null;lastCloudPayload=envelope.payload;previewData=structuredClone(fresh);
+ window.failedCloudData=null;clearPendingSave(pending);window.ChangeHistory?.consume(motive);
+ if(envelope.operation!==operation){
+  cloudBlocked=true;pendingSaveNotice='El guardado se confirmó; después se guardaron cambios más recientes. Recarga para verlos antes de continuar.';
+  throw outcomeError(pendingSaveNotice,'confirmed-concurrent');
+ }
+ replaceSnapshot(data,fresh);cloudBlocked=false;
+ setCloudStatus('Guardado confirmado y datos actuales cargados desde Firebase.');
+ return true;
+}
+async function recoverPendingSaveOnLoad(uid){
+ const pending=readPendingSave(uid);if(!pending)return false;
+ if(typeof pending.requestId!=='string'||typeof pending.payloadHash!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(pending.requestId)||!/^([0-9a-f]{64})$/i.test(pending.payloadHash)){
+  clearPendingSave(pending);pendingSaveNotice='Se descartó una referencia de guardado local no válida.';return false;
+ }
+ try{
+  const state=await AccountRegistration.api('director-save-status',{requestId:pending.requestId,payloadHash:pending.payloadHash,operation:pending.baseOperation??null});
+  if(state.status==='committed'){clearPendingSave(pending);pendingSaveNotice='Guardado anterior confirmado; se cargarán los datos actuales.';return true;}
+  if(state.status==='not-committed'){pendingSaveNotice='El intento anterior no llegó a Firebase. Revisa el borrador recuperado y vuelve a guardarlo.';return false;}
+  if(state.status==='conflict'){clearPendingSave(pending);pendingSaveNotice='Había cambios guardados después del intento anterior. Se cargará la versión actual; revisa el borrador recuperado.';return false;}
+  throw Error('Respuesta de confirmación no reconocida.');
+ }catch{
+  cloudBlocked=true;pendingSaveNotice='No pude confirmar un guardado anterior. Recarga cuando vuelva la conexión antes de hacer otro cambio.';return false;
+ }
+}
 function accessMessage(text){el('access-message').textContent=text;}
 function setCloudStatus(text){
  const warning=cloudBlocked||/no se pudo|denegado|otro equipo|antes de guardar|error|unavailable/i.test(text);
@@ -78,7 +130,7 @@ const legacyCloudWrite=async function(data){
 };
 let historyBackendReady=null;
 window.cloudWrite=async function(data){
- if(historyBackendReady===null){const capabilities=await AccountRegistration.api('permission-capabilities');historyBackendReady=capabilities.auditHistory===true;}
+ if(historyBackendReady===null){const capabilities=await AccountRegistration.api('permission-capabilities');historyBackendReady=capabilities.auditHistory===true;saveRecoveryEnabled=capabilities.saveRecovery===true;}
  if(!historyBackendReady)return legacyCloudWrite(data);
  if(cloudBusy)throw Error('Espera a que termine el guardado actual.');
  if(cloudBlocked||!cloudETag)throw Error('Actualiza los datos antes de guardar para evitar sobrescribir cambios.');
@@ -86,20 +138,51 @@ window.cloudWrite=async function(data){
  if(payload===lastCloudPayload){setCloudStatus('✓ Sin cambios pendientes');return true;}
  cloudBusy=true;el('dashboard-app').inert=true;el('cloud-busy').hidden=false;
  setCloudStatus('Guardando en Firebase…');
- const motive=window.ChangeHistory?.getReason()||'';
+ const motive=window.ChangeHistory?.getReason()||'',user=firebase.auth().currentUser;
+ let pending=null;
  try{
-  const result=await AccountRegistration.api('director-save',{payload,operation:cloudOperation,reason:motive});
+  let result;
+  if(saveRecoveryEnabled){
+   const payloadHash=await hashPayload(payload),saved=readPendingSave(user.uid);
+   pending=saved?.payloadHash===payloadHash&&saved?.baseOperation===(cloudOperation||null)?saved:{uid:user.uid,requestId:crypto.randomUUID(),payloadHash,baseOperation:cloudOperation||null,createdAt:new Date().toISOString()};
+   storePendingSave(pending);
+   const request={payload,operation:pending.baseOperation,reason:motive,requestId:pending.requestId,payloadHash:pending.payloadHash};
+   try{result=await AccountRegistration.api('director-save',request);}
+   catch(firstError){
+    if(!uncertainSaveError(firstError))throw firstError;
+    let state;
+    try{state=await AccountRegistration.api('director-save-status',{requestId:pending.requestId,payloadHash:pending.payloadHash,operation:pending.baseOperation});}
+    catch{throw outcomeError('No pude confirmar el resultado del guardado. Conservé el borrador y bloqueé nuevos guardados para proteger los datos. Recarga cuando vuelva la conexión.','unknown');}
+    if(state.status==='committed')return await confirmCommittedSave(data,pending,state.operation,motive);
+    if(state.status==='conflict')throw outcomeError('La versión cambió durante el guardado. No reenvié los datos; recarga para revisar la versión actual.','conflict');
+    if(state.status!=='not-committed')throw outcomeError('No pude confirmar el resultado del guardado. Conservé el borrador y bloqueé nuevos guardados.','unknown');
+    try{result=await AccountRegistration.api('director-save',request);}
+    catch(retryError){
+     let retryState;try{retryState=await AccountRegistration.api('director-save-status',{requestId:pending.requestId,payloadHash:pending.payloadHash,operation:pending.baseOperation});}
+     catch{throw outcomeError('El resultado sigue sin confirmarse. Conservé el borrador y bloqueé nuevos guardados para proteger los datos.','unknown');}
+     if(retryState.status==='committed')return await confirmCommittedSave(data,pending,retryState.operation,motive);
+     if(retryState.status==='not-committed')throw outcomeError('Firebase confirmó que este cambio todavía no se guardó. El borrador sigue disponible; puedes corregirlo o volver a intentar.','not-committed');
+     throw outcomeError('La versión cambió durante el guardado. No reenvié los datos; recarga para revisar la versión actual.','conflict');
+    }
+   }
+   if(result.deduplicated)return await confirmCommittedSave(data,pending,result.operation,motive);
+   clearPendingSave(pending);
+  }else result=await AccountRegistration.api('director-save',{payload,operation:cloudOperation,reason:motive});
   if(result.schoolSync?.school)data.school=result.schoolSync.school;
   if(result.pilotSync?.pilotos)data.pilotos=result.pilotSync.pilotos;
   if(result.inventorySync)data.inventory=result.inventorySync;
   if(result.maintenanceSync)for(const [key,value]of Object.entries(result.maintenanceSync)){data.fleet[key]||={};if(value.mantenimiento)data.fleet[key].mantenimiento=value.mantenimiento;if(value.bitacora_pedidos)data.fleet[key].bitacora_pedidos=value.bitacora_pedidos;}
   if(result.itinerarySync)Object.assign(data,result.itinerarySync);
   window.ChangeHistory?.consume(motive);window.failedCloudData=null;lastCloudPayload=JSON.stringify(data);cloudVersion=result.revision;cloudOperation=result.operation;
-  cloudBlocked=false;
-  setCloudStatus(cloudBlocked?'Guardado confirmado. Actualiza antes de seguir editando.':'✓ Guardado en Firebase');
-  return true;
- }catch(error){window.failedCloudData=structuredClone(data);cloudBlocked=true;showCloudError(error);throw error;}
- finally{cloudBusy=false;restoreCloudUiAfterWrite();}
+  cloudBlocked=false;setCloudStatus('✓ Guardado en Firebase');return true;
+ }catch(error){
+  if(error.saveOutcome==='not-committed'){
+   window.failedCloudData=structuredClone(data);cloudBlocked=false;setCloudStatus('No se confirmó el guardado; el borrador sigue disponible para volver a intentar.');throw error;
+  }
+  if(error.saveOutcome==='confirmed-concurrent'||error.saveOutcome==='confirmed-needs-refresh')window.failedCloudData=null;
+  else window.failedCloudData=structuredClone(data);
+  cloudBlocked=true;showCloudError(error);throw error;
+ }finally{cloudBusy=false;restoreCloudUiAfterWrite();}
 };
 const draftCloudWrite=window.cloudWrite;
 window.cloudWrite=async data=>{await window.DraftRecovery?.beforeSave();try{const result=await draftCloudWrite(data);window.DraftRecovery?.saved();return result;}catch(error){window.DraftRecovery?.error(error.message);throw error;}};
@@ -185,13 +268,17 @@ async function openDashboard(data){
  window.HPItineraryUI?.install({onChange:()=>window.syncItineraryCloud?.()});window.HonorariosUI?.install();window.AccountRegistration?.installUsersPage();window.Prospects?.install();window.ChangeHistory?.install();window.HomeUI?.installDirector();window.PageMemory?.installDirector();
  const sidebar=el('sidebar-tabs');if(sidebar){const honorarios=sidebar.querySelector('#tab-honorarios'),cotizaciones=[...sidebar.children].find(tab=>tab.querySelector('.tab-reg')?.textContent.trim()==='COTIZACIONES');if(honorarios)sidebar.append(honorarios);if(cotizaciones)sidebar.append(cotizaciones);}
  appLoaded=true;el('access-screen').hidden=true;el('dashboard-app').hidden=false;
- setCloudStatus('Conectado a Firebase · Datos cargados');updateProfileAvatar();
+ if(pendingSaveNotice){setCloudStatus(pendingSaveNotice);pendingSaveNotice='';}else if(cloudBlocked)setCloudStatus('No se pudo confirmar un guardado anterior. Recarga para volver a intentarlo.');else setCloudStatus('Conectado a Firebase · Datos cargados');updateProfileAvatar();
 }
 async function refreshCloud(){
- const result=await cloudRequest('GET');cloudETag=result.etag;cloudVersion=result.value?.revision||0;cloudOperation=result.value?.operation||null;
+ let result=await cloudRequest('GET');cloudETag=result.etag;cloudVersion=result.value?.revision||0;cloudOperation=result.value?.operation||null;
  if(!cloudETag)throw Error('No se pudo verificar la versión de los datos. Recarga la página.');
- if(result.value){if(result.value.schemaVersion!==1||typeof result.value.payload!=='string')throw Error('Formato de base de datos no reconocido.');lastCloudPayload=result.value.payload;await openDashboard(JSON.parse(result.value.payload));}
- else{el('login-form').hidden=true;el('import-panel').hidden=false;el('access-logout').hidden=false;accessMessage('Tu acceso está listo. Falta importar el respaldo inicial.');}
+ if(result.value){
+  if(result.value.schemaVersion!==1||typeof result.value.payload!=='string')throw Error('Formato de base de datos no reconocido.');
+  const user=firebase.auth().currentUser,confirmed=await recoverPendingSaveOnLoad(user.uid);
+  if(confirmed){result=await cloudRequest('GET');if(!result.etag||!result.value?.payload)throw Error('El guardado anterior se confirmó, pero no pude cargar los datos actuales. Recarga la página.');cloudETag=result.etag;cloudVersion=result.value.revision||0;cloudOperation=result.value.operation||null;}
+  lastCloudPayload=result.value.payload;await openDashboard(JSON.parse(result.value.payload));
+ }else{el('login-form').hidden=true;el('import-panel').hidden=false;el('access-logout').hidden=false;accessMessage('Tu acceso está listo. Falta importar el respaldo inicial.');}
 }
 async function dashboardOperationChanged(){
  // Check the small revision field before downloading the full dashboard payload.
