@@ -30,6 +30,7 @@ const source = [
   section(dashboard, 'function adjustRecordedHours(', 'async function applyRecordChange('),
   section(dashboard, 'function vencimientoComponents(', 'function renderVencimientoLog('),
   section(registro, 'const flightHours=', 'function deleteEntry('),
+  section(registro, 'function nextBook(', 'let pending=false'),
 ].join('\n');
 
 const reg = 'HP-880BL', key = 'HP_880BL';
@@ -87,7 +88,7 @@ function createHarness() {
   };
   vm.createContext(context);
   vm.runInContext(source, context, {filename: 'registro-production-extract.js'});
-  const api = vm.runInContext('({prepareRegistration, prepareCorrection, prepareDeletion, reverseAircraftRecord, deletionNeedsKey, number100})', context);
+  const api = vm.runInContext('({prepareRegistration, prepareCorrection, prepareDeletion, reverseAircraftRecord, deletionNeedsKey, number100, nextBook})', context);
   // Normalize VM realm prototypes at the test boundary, without replacing any calculation.
   return Object.fromEntries(Object.entries(api).map(([name, fn]) => [name, (...args) => clone(fn(...args))]));
 }

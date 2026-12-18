@@ -49,13 +49,52 @@ test('Registro creation counts manual Hobbs independently of engine TAC, person 
   assert.equal(d.bitacora_vencimientos.length, 1); assert.equal(result.school.registry.entries.length, 1);
 });
 
-test('Registro preserves fractional hundredths without confusing 1.27 h with minutes', () => {
+test('Registro records flight time in tenths while TAC and Hobbs retain hundredths', () => {
   const h = createHarness(), result = createFlight(h, fixture(), 'flight-a', {
-    tacLeftCurrent: '500.01', tacRightCurrent: '800.02', hobbsCurrent: '1001.27', hours: '1.27', rate: '123.45',
+    tacLeftCurrent: '500.01', tacRightCurrent: '800.02', hobbsCurrent: '1001.27', hours: '1.3', rate: '123.45',
   });
   assert.deepEqual(totals(aircraft(result)), expectedTotals(1, 2, 127));
   assertHours(result, 'flight-a', 127);
-  assert.equal(entry(result).costCents, 15678);
+  assert.equal(entry(result).hours100, 130);
+  assert.equal(entry(result).costCents, 16049);
+  assert.throws(() => h.prepareRegistration(fixture(), form(fixture(), {hours: '1.27'}), 'hundredths-rejected'), /incrementos de 0\.1/);
+});
+
+test('one-decimal correction preserves unchanged legacy hundredths and allows a new tenth', () => {
+  const h = createHarness(), data = createFlight(h, fixture(), 'flight-a', {hours: '2.5'});
+  const e = entry(data), flight = linkedFlight(data);
+  e.hours100 = flight.hours100 = 255;
+  e.costCents = flight.costCents = 51000;
+  const unchanged = h.prepareCorrection(data, 'flight-a', correction(data, 'flight-a', {
+    hours: '2.5', originalHours100: '255',
+  }));
+  assert.equal(entry(unchanged.next).hours100, 255);
+  assert.equal(entry(unchanged.next).costCents, 51000);
+  assert.equal(linkedFlight(unchanged.next).hours100, 255);
+  assert.equal(linkedFlight(unchanged.next).costCents, 51000);
+  assert.equal(entry(unchanged.next).modifications.length, 0);
+  assert.equal(entry(data).hours100, 255);
+  const changed = h.prepareCorrection(data, 'flight-a', correction(data, 'flight-a', {
+    hours: '2.7', originalHours100: '255',
+  })).next;
+  assert.equal(entry(changed).hours100, 270);
+  assert.equal(linkedFlight(changed).hours100, 270);
+});
+
+test('cancellations and no-shows do not advance the flown logbook sequence', () => {
+  const h = createHarness(), data = fixture();
+  data.school.registry.entries = [
+    {id: 'flight-fictional', aircraft: 'HP-880BL', book: 'FICTICIA-009', bookStatus: 'flown'},
+    {id: 'cancel-fictional', aircraft: 'HP-880BL', book: '', bookStatus: 'cancelled'},
+    {id: 'noshow-fictional', aircraft: 'HP-880BL', book: '', bookStatus: 'no-show'},
+    {id: 'weather-fictional', aircraft: 'HP-880BL', book: 'FICTICIA-999', bookStatus: 'weather'},
+    {id: 'maintenance-fictional', aircraft: 'HP-880BL', book: '', bookStatus: 'maintenance'},
+  ];
+  assert.equal(h.nextBook('HP-880BL', data), 'FICTICIA-010');
+  data.school.registry.entries = [{id: 'legacy-fictional', aircraft: 'HP-880BL', book: 'REGISTRO-004'}];
+  assert.equal(h.nextBook('HP-880BL', data), 'REGISTRO-005', 'legacy flown logbooks without a status remain in sequence');
+  data.school.registry.entries = data.school.registry.entries.filter(row => row.bookStatus === 'cancelled');
+  assert.equal(h.nextBook('HP-880BL', data), '1', 'an aircraft without a flown log starts at one');
 });
 
 test('consecutive registrations and duplicate request IDs cannot double-count hours, logs or charges', () => {
@@ -432,10 +471,10 @@ test('monomotor registration, correction and deletion keep conventional TAC and 
   base.fleet.HP_1784 = {tac_anterior: '100.00', horas_acum_50: '10.00', horas_totales: '10.00',
     horas_acum_100: '60.00', horas_limite: '60.00', ciclos_totales: '20.00', ciclos_limite: '30.00',
     limite_motor: '2000', limite_helice: '2000', bitacora_tac: [], bitacora_horas: [], bitacora_vencimientos: []};
-  const data = h.prepareRegistration(base, form(base, {aircraft: 'HP-1784', previous: '100.00', current: '102.00', hours: '2.55'}), 'mono-a').next;
+  const data = h.prepareRegistration(base, form(base, {aircraft: 'HP-1784', previous: '100.00', current: '102.00', hours: '2.6'}), 'mono-a').next;
   const d = aircraft(data, 'HP-1784');
   assert.equal(d.horas_acum_50, '12.00'); assert.equal(d.ciclos_totales, '22.00'); assert.equal(d.ciclos_limite, '32.00');
-  assert.equal(entry(data, 'mono-a').aircraftHours100, 200); assert.equal(linkedFlight(data, 'mono-a').hours100, 255);
+  assert.equal(entry(data, 'mono-a').aircraftHours100, 200); assert.equal(linkedFlight(data, 'mono-a').hours100, 260);
   const corrected = h.prepareCorrection(data, 'mono-a', correction(data, 'mono-a', {current: '102.50', hours: '3.00'})).next;
   assert.equal(aircraft(corrected, 'HP-1784').horas_acum_50, '12.50');
   assert.equal(aircraft(corrected, 'HP-1784').ciclos_totales, '22.50');
