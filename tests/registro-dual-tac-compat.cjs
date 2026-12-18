@@ -68,13 +68,33 @@ test('one-decimal correction preserves unchanged legacy hundredths and allows a 
   const unchanged = h.prepareCorrection(data, 'flight-a', correction(data, 'flight-a', {
     hours: '2.6', originalHours100: '255',
   }));
-  assert.equal(unchanged.next, data);
+  assert.equal(entry(unchanged.next).hours100, 255);
+  assert.equal(entry(unchanged.next).costCents, 51000);
+  assert.equal(linkedFlight(unchanged.next).hours100, 255);
+  assert.equal(linkedFlight(unchanged.next).costCents, 51000);
+  assert.equal(entry(unchanged.next).modifications.length, 0);
   assert.equal(entry(data).hours100, 255);
   const changed = h.prepareCorrection(data, 'flight-a', correction(data, 'flight-a', {
     hours: '2.7', originalHours100: '255',
   })).next;
   assert.equal(entry(changed).hours100, 270);
   assert.equal(linkedFlight(changed).hours100, 270);
+});
+
+test('cancellations and no-shows do not advance the flown logbook sequence', () => {
+  const h = createHarness(), data = fixture();
+  data.school.registry.entries = [
+    {id: 'flight-fictional', aircraft: 'HP-880BL', book: 'FICTICIA-009', bookStatus: 'flown'},
+    {id: 'cancel-fictional', aircraft: 'HP-880BL', book: '', bookStatus: 'cancelled'},
+    {id: 'noshow-fictional', aircraft: 'HP-880BL', book: '', bookStatus: 'no-show'},
+    {id: 'weather-fictional', aircraft: 'HP-880BL', book: 'FICTICIA-999', bookStatus: 'weather'},
+    {id: 'maintenance-fictional', aircraft: 'HP-880BL', book: '', bookStatus: 'maintenance'},
+  ];
+  assert.equal(h.nextBook('HP-880BL', data), 'FICTICIA-010');
+  data.school.registry.entries = [{id: 'legacy-fictional', aircraft: 'HP-880BL', book: 'REGISTRO-004'}];
+  assert.equal(h.nextBook('HP-880BL', data), 'REGISTRO-005', 'legacy flown logbooks without a status remain in sequence');
+  data.school.registry.entries = data.school.registry.entries.filter(row => row.bookStatus === 'cancelled');
+  assert.equal(h.nextBook('HP-880BL', data), '1', 'an aircraft without a flown log starts at one');
 });
 
 test('consecutive registrations and duplicate request IDs cannot double-count hours, logs or charges', () => {
