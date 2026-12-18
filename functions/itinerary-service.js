@@ -22,11 +22,13 @@ function enable(data){
  if(roles?.Piloto?.itinerario?.actions?.view){const policy=normalize(roles.Piloto),p=policy.itinerario;p.actions.edit=true;p.boxes.requests={view:true,edit:true};p.areas['Solicitudes de vuelos']=true;roles.Piloto=policy;}
  return true;
 }
-async function transaction(db,actor,reason,update){
+async function transaction(db,actor,reason,update,unchangedOutcome){
  let failure='',outcome;const operation=randomUUID(),now=new Date().toISOString();
  const result=await db.ref('dashboard').transaction(root=>{
   failure='';outcome=undefined;if(!root?.payload){failure='El dashboard no contiene datos.';return root===null?null:undefined;}
-  try{const data=JSON.parse(root.payload),before=JSON.stringify(data);outcome=update(data,now);if(before===JSON.stringify(data))return root;
+  try{const data=JSON.parse(root.payload);
+   if(unchangedOutcome!==undefined){outcome=update(data,now);if(outcome===unchangedOutcome)return root;}
+   else{const before=JSON.stringify(data);outcome=update(data,now);if(before===JSON.stringify(data))return root;}
    const next=audit.attach(root,{...root,payload:JSON.stringify(data),operation,revision:(root.revision||0)+1,updatedAt:now,updatedBy:actor?.uid||'itinerary-system'},actor||{uid:'itinerary-system',name:'Programador de itinerario',role:'Sistema'},'dashboard',reason);
    const publications=[...(outcome?.emailPublication?[outcome.emailPublication]:[]),...(Array.isArray(outcome?.emailPublications)?outcome.emailPublications:[])];
    if(publications.length){next.itineraryEmailOutbox ||= {};for(const publication of publications){const id=publication?.id;if(id&&!next.itineraryEmailOutbox[id])next.itineraryEmailOutbox[id]=publication;}}
@@ -82,10 +84,12 @@ async function scheduledDraft(db,now=new Date().toISOString()){
  });
 }
 async function flushModified(db,now=new Date().toISOString()){
+ // No due email means flushModifiedEmail has not mutated data. Skip comparing
+ // two serialized copies of the full dashboard on each one-minute no-op run.
  return transaction(db,null,'Envío de horario modificado tras diez minutos',data=>{
   const emailPublication=M.flushModifiedEmail(data,now);
   return emailPublication?{emailPublication}:false;
- });
+ },false);
 }
 async function flushGroundedReminders(db,now=new Date().toISOString()){
  return transaction(db,null,'Avisos D-2 y D-1 para reservas GROUNDED',data=>{
