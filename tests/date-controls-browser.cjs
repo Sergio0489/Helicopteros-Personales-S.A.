@@ -104,7 +104,7 @@ for(const width of [1440,390])test(`Date pickers and navigation controls (${widt
  assert.equal(await page.evaluate(()=>writes.length),0,'Selecting dates alone must not write to Firebase');
 });
 
-for(const width of [1440,390])test(`Aircraft hundredths and optional emergency dates (${width}px)`,async t=>{
+for(const width of [1440,390])test(`Aircraft TAC hundredths, flight tenths and optional emergency dates (${width}px)`,async t=>{
  const initial=fixture();
  initial.fleet.HP_1784={component_schema_v2:true,tac_anterior:'100.12',horas_acum_50:'10.12',horas_acum_100:'30.34',ciclos_totales:'100.56',ciclos_limite:'200.78',limite_motor:'2000',limite_helice:'2400',emerg_salvavidas_fechas:['2031-01-12','','2032-02-13',''],emerg_extintor:'2033-03-14'};
  const page=await app(t,width,initial);
@@ -154,32 +154,32 @@ for(const width of [1440,390])test(`Aircraft hundredths and optional emergency d
  const reg=await page.evaluate(()=>fleet[0].reg);
  await page.selectOption('#registro-form [name=aircraft]',reg);
  await page.locator('#registro-form [name=current]').fill('101.22');
- assert.equal(await page.inputValue('#registro-form [name=hours]'),'1.31','1.03 × 1.275 rounds once to hundredths');
+ assert.equal(await page.inputValue('#registro-form [name=hours]'),'1.3','1.03 × 1.275 rounds to tenths');
  assert.equal(await page.locator('[data-aircraft-hours]').innerText(),'1.03 h');
  await page.locator('#registro-form [name=pilot]').fill('Piloto de prueba');
  await page.locator('#registro-form [name=person]').fill('Zulema Estudiante');
- await page.locator('#registro-form [name=hours]').fill('1.27');
+ await page.locator('#registro-form [name=hours]').fill('1.3');assert.equal(await page.locator('#registro-form [name=hours]').evaluate(e=>e.checkValidity()),true);
  await page.locator('#registro-form [name=rate]').fill('90.00');
  await page.locator('#registro-form [type=submit]').click();
  await page.locator('.registro-confirm [data-confirm]').click();
  await page.waitForFunction(()=>writes.length===4);
  let result=await page.evaluate(()=>({entry:previewData.school.registry.entries[0],flight:previewData.school.students[0].courses[0].flights[0]}));
- assert.equal(result.entry.hours100,127);assert.equal(result.entry.aircraftHours100,103);assert.equal(result.entry.costCents,11430);
- assert.equal(result.flight.hours100,127);assert.equal(result.flight.costCents,11430);
- assert.match(await page.locator('[data-registry-history]').innerText(),/Persona: 1\.27 h/);
+ assert.equal(result.entry.hours100,130);assert.equal(result.entry.aircraftHours100,103);assert.equal(result.entry.costCents,11700);
+ assert.equal(result.flight.hours100,130);assert.equal(result.flight.costCents,11700);
+ assert.match(await page.locator('[data-registry-history]').innerText(),/Persona: 1\.3 h/);
  await page.locator('[data-edit-registry]').first().click();
- assert.equal(await page.inputValue('dialog [name=hours]'),'1.27');
- await page.locator('dialog [name=hours]').fill('1.29');
- await page.locator('dialog [name=reason]').fill('Corrección sintética de centésimas');
+ assert.equal(await page.inputValue('dialog [name=hours]'),'1.3');
+ await page.locator('dialog [name=hours]').fill('1.4');
+ await page.locator('dialog [name=reason]').fill('Corrección sintética de décimas');
  await page.locator('dialog [type=submit]').click();
  await page.waitForFunction(()=>writes.length===5);
  result=await page.evaluate(()=>({entry:previewData.school.registry.entries[0],flight:previewData.school.students[0].courses[0].flights[0]}));
- assert.equal(result.entry.hours100,129);assert.equal(result.flight.hours100,129);assert.equal(result.flight.costCents,11610);
+ assert.equal(result.entry.hours100,140);assert.equal(result.flight.hours100,140);assert.equal(result.flight.costCents,12600);
  const exportXML=await page.evaluate(()=>new TextDecoder().decode(Registro.math.personalWorkbook(previewData.school.registry.entries,panamaISO(),panamaISO(),'all','all')));
- assert(exportXML.includes('formatCode="0.00"'));assert(exportXML.includes('<v>1.29</v>'));
+ assert(exportXML.includes('formatCode="0.0"'));assert(exportXML.includes('<v>1.4</v>'));
  await page.locator('#sidebar-tabs .aircraft-tab').filter({hasText:'ESTUDIANTES / CLIENTES'}).evaluate(e=>e.click());
  await page.evaluate(()=>School.openSearchTarget({kind:'student',id:'s0'}));
  await page.locator('[data-action=statement]').click();
- assert.match(await page.locator('.school-statement-dialog .school-equipment-hours').innerText(),/1\.29 h/);
- assert(await page.locator('.school-statement-dialog td').filter({hasText:/^1\.29$/}).count());
+ assert.match(await page.locator('.school-statement-dialog .school-equipment-hours').innerText(),/1\.4 h/);
+ assert(await page.locator('.school-statement-dialog td').filter({hasText:/^1\.4$/}).count());
 });
