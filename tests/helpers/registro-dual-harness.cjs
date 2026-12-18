@@ -87,7 +87,7 @@ function createHarness() {
   };
   vm.createContext(context);
   vm.runInContext(source, context, {filename: 'registro-production-extract.js'});
-  const api = vm.runInContext('({prepareRegistration, prepareCorrection, prepareDeletion, reverseAircraftRecord, deletionNeedsKey, number100})', context);
+  const api = vm.runInContext('({prepareRegistration, prepareCorrection, prepareDeletion, reverseAircraftRecord, deletionNeedsKey, number100, nextBook})', context);
   // Normalize VM realm prototypes at the test boundary, without replacing any calculation.
   return Object.fromEntries(Object.entries(api).map(([name, fn]) => [name, (...args) => clone(fn(...args))]));
 }
