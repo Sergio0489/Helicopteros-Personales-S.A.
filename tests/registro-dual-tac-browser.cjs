@@ -75,7 +75,7 @@ async function app(t, {width=1440, honorarios=false, delaySecondCommitMs=0} = {}
   return page;
 }
 const snap=page=>page.evaluate(()=>structuredClone(previewData));
-async function fillDual(page, readings={left:'501.25',right:'802.50',hobbs:'1002.75'}, hours='3.00') {
+async function fillDual(page, readings={left:'501.25',right:'802.50',hobbs:'1002.75'}, hours='3.0') {
   const form=page.locator('#registro-form');
   await form.locator('[name=aircraft]').selectOption('HP-880BL');
   await form.locator('[name=pilot]').fill('Piloto Ficticio');
@@ -109,11 +109,11 @@ for(const width of [1440,390]) test('Registro UI keeps manual Hobbs, person hour
   assert.doesNotMatch(await page.locator('[data-time-hint]').innerText(),/mayor delta/);
   await page.locator('#registro-form [type=submit]').click();
   const confirmation=await page.locator('dialog.registro-confirm').innerText();
-  assert.match(confirmation,/2\.75 h/);assert.match(confirmation,/3\.00 h/);assert.match(confirmation,/270\.00/);
+  assert.match(confirmation,/2\.75 h/);assert.match(confirmation,/3\.0 h/);assert.match(confirmation,/270\.00/);
   await page.locator('dialog.registro-confirm [data-confirm]').click();
   await page.locator('[data-registry-success]').filter({hasText:'Registro guardado correctamente'}).waitFor();
   const data=await snap(page),d=data.fleet.HP_880BL,e=data.school.registry.entries[0];
-  assert.equal(e.aircraftHours100,275);assert.equal(e.hours100,300);assert.equal(e.costCents,27000);
+  assert.equal(e.aircraftHours100,275);assert.equal(e.hours100,300);assert.equal(e.costCents,27000);assert.equal(await page.locator('#registro-form [name=hours]').getAttribute('step'),'0.1');
   assert.equal(d.horas_acum_50,'15.25');assert.equal(d.horas_acum_100,'65.25');
   assert.equal(d.ciclos_totales,'124.65');assert.equal(d.ciclos_limite,'459.20');
   assert.equal(d.helice1_ciclos,'90.26');assert.equal(d.helice2_ciclos,'237.06');
@@ -200,11 +200,11 @@ test('Monomotor UI retains the 1.275 suggestion and its own TAC accounting',asyn
   const page=await app(t),form=page.locator('#registro-form');
   await form.locator('[name=aircraft]').selectOption('HP-1784');
   await form.locator('[name=current]').fill('102.00');
-  assert.equal(await form.locator('[name=hours]').inputValue(),'2.55');
+  assert.equal(await form.locator('[name=hours]').inputValue(),'2.6');
   assert.equal(await page.locator('[data-aircraft-hours]').innerText(),'2.00 h');
   await form.locator('[name=pilot]').fill('Piloto Ficticio');await form.locator('[name=person]').fill('Estudiante Ficticio');await form.locator('[name=rate]').fill('90.00');
   await saveForm(page);const data=await snap(page),e=data.school.registry.entries[0],d=data.fleet.HP_1784;
-  assert.equal(e.hours100,255);assert.equal(e.aircraftHours100,200);assert.equal(e.costCents,22950);
+  assert.equal(e.hours100,260);assert.equal(e.aircraftHours100,200);assert.equal(e.costCents,23400);
   assert.equal(d.horas_acum_50,'12.00');assert.equal(d.horas_acum_100,'62.00');
   assert.equal(d.ciclos_totales,'102.00');assert.equal(d.ciclos_limite,'202.00');
 });
