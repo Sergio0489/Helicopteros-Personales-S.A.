@@ -28,6 +28,7 @@ const audit=require('./audit');
 const dossiers=require('./account-dossiers');
 const identityReview=require('./identity-review');
 const distinct=require('./identity-distinct');
+const readAccessDashboard=require('./dashboard-snapshot-cache')();
 const SYNC_VERSION=5;
 async function syncAccount(db,u,account,marker,readRoot){
  if(account?.mergedInto||!u.emailVerified||!u.email)return account||{};
@@ -83,10 +84,12 @@ exports.accountRegistration=onRequest({region:'us-central1',memory:'512MiB',cors
  if(actorAccount?.mergedInto){res.status(403).json({error:'Esta cuenta fue unificada. Inicia sesión con la cuenta principal indicada por el Director.'});return;}
  if(!identityReview.allowsRequest(actorAccount,action)){res.status(403).json({error:identityReview.message});return;}
  const actor={uid:user.uid,name:actorAccount?.profile?.name||user.displayName||user.email,role:actorAccount?.role||'Estudiante'};
+ let accessRootPromise=null;const readRequestAccessRoot=()=>accessRootPromise||=(readAccessDashboard(db));
  const isDirector=!user.disabled&&(user.uid===DIRECTOR||(user.emailVerified&&actorAccount?.role==='Director'&&!!actorAccount.assignedAt));
  let prospectPolicy={};
  if(!isDirector&&(action==='access'||String(action||'').startsWith('prospect-')||String(action||'').startsWith('quote-'))){
-  const payload=(await db.ref('dashboard/payload').get()).val();
+  const root=action==='access'?await readRequestAccessRoot():null;
+  const payload=action==='access'?root?.payload:(await db.ref('dashboard/payload').get()).val();
   const data=typeof payload==='string'?JSON.parse(payload):payload||{};
   prospectPolicy=data.school?.accessConfiguration?.roles?.[actorAccount?.role]||{};
  }
@@ -275,10 +278,10 @@ exports.accountRegistration=onRequest({region:'us-central1',memory:'512MiB',cors
  if(action==='access'){
   if(!user.emailVerified||user.disabled){res.status(403).json({error:'Verifica tu correo para consultar el acceso.'});return;}
   let account=(await ref.get()).val();
-  let root=(await db.ref('dashboard').get()).val();
+  let root=await readRequestAccessRoot();
   account=await syncAccount(db,user,account,root?.operation,async()=>root);
   if(identityReview.pending(account)){res.status(403).json({error:identityReview.message});return;}
-  if(account?.syncedOperation&&root?.operation!==account.syncedOperation)root=(await db.ref('dashboard').get()).val();
+  if(account?.syncedOperation&&root?.operation!==account.syncedOperation){root=(await db.ref('dashboard').get()).val();readAccessDashboard.remember(db,root);}
   const data=root?.payload?JSON.parse(root.payload):{};
   const policy=policyFor(data,account),pages=visiblePages(policy);
   if(req.body.page&&!pages.some(p=>p.id===req.body.page)){res.status(403).json({error:'No tienes permiso para consultar esta página.'});return;}
