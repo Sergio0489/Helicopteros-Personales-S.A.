@@ -652,6 +652,7 @@ test(
       const dashboard=db.root().dashboard;
       dashboard.payload=JSON.stringify(rolePayload);
       dashboard.operation='fixture-'+(++fixtureDashboardRevision);
+      for(const account of Object.values(db.root().accountRequests))account.syncedOperation=dashboard.operation;
     }
     rolePayload.school.accessConfiguration.roles.Administrativo={interesados:{actions:{view:true,edit:false,export:false},boxes:{contacts:{view:true,edit:false,export:false}}}};
     saveRolePayload();
@@ -734,6 +735,7 @@ test(
     assert.equal((await call(roleEditor,'prospect-list')).ok,false);
     assert.equal((await call(charters,'prospect-list')).ok,false);
     db.root().dashboard=structuredClone(initialDashboard);
+    db.root().accountRequests=structuredClone(initialAccounts);
     // Revocation and loss of verification take effect on the next request in an open CRM.
     for (const patch of [
       { prospectAccess: null },
