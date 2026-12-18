@@ -66,7 +66,7 @@ test('one-decimal correction preserves unchanged legacy hundredths and allows a 
   e.hours100 = flight.hours100 = 255;
   e.costCents = flight.costCents = 51000;
   const unchanged = h.prepareCorrection(data, 'flight-a', correction(data, 'flight-a', {
-    hours: '2.6', originalHours100: '255',
+    hours: '2.5', originalHours100: '255',
   }));
   assert.equal(entry(unchanged.next).hours100, 255);
   assert.equal(entry(unchanged.next).costCents, 51000);
