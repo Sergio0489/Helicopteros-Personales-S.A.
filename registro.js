@@ -295,7 +295,7 @@ function deleteEntry(id){
  }finally{pending=false;}},dialog=>{const button=dialog.querySelector('[type="submit"]');button.textContent='Eliminar registro';button.classList.add('school-danger');});
 }
 
-function nextBook(reg,data=previewData){const previous=arr(registry(data).entries).filter(e=>e.aircraft===reg).at(-1);if(!previous)return '1';const book=String(previous.book||'').trim(),match=book.match(/^(.*?)(\d+)$/);return match?match[1]+String(BigInt(match[2])+1n).padStart(match[2].length,'0'):'';}
+function nextBook(reg,data=previewData){const previous=arr(registry(data).entries).filter(e=>e.aircraft===reg&&String(e.book||'').trim()&&(!e.bookStatus||e.bookStatus==='flown')).at(-1);if(!previous)return '1';const book=String(previous.book).trim(),match=book.match(/^(.*?)(\d+)$/);return match?match[1]+String(BigInt(match[2])+1n).padStart(match[2].length,'0'):'';}
 let pending=false,dirty=false,draftId=uid(),lastAircraft='',typedHours=false;
 const panel=document.createElement('div');panel.className='aircraft-panel';panel.id='panel-registro';contentEl.appendChild(panel);
 const tab=document.createElement('div');tab.className='aircraft-tab';tab.id='tab-registro-bitacora';tab.innerHTML='<div class="tab-reg" style="font-size:10px">📖 REGISTRO DE BITÁCORA</div>';(document.getElementById('tab-registro-pago')||itinerariosTab).insertAdjacentElement('beforebegin',tab);
