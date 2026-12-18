@@ -647,8 +647,15 @@ test(
     assert.equal(await charters.locator('[data-edit]').count(),0);
     db.root().accountRequests.charters=structuredClone(initialAccounts.charters);
     const rolePayload=JSON.parse(db.root().dashboard.payload);
+    let fixtureDashboardRevision=0;
+    function saveRolePayload(){
+      const dashboard=db.root().dashboard;
+      dashboard.payload=JSON.stringify(rolePayload);
+      dashboard.operation='fixture-'+(++fixtureDashboardRevision);
+      for(const account of Object.values(db.root().accountRequests))account.syncedOperation=dashboard.operation;
+    }
     rolePayload.school.accessConfiguration.roles.Administrativo={interesados:{actions:{view:true,edit:false,export:false},boxes:{contacts:{view:true,edit:false,export:false}}}};
-    db.root().dashboard.payload=JSON.stringify(rolePayload);
+    saveRolePayload();
     const rolePage=await staff("general");
     assert.equal(await rolePage.getByRole('button',{name:'Registrar consulta',exact:true}).isVisible(),false);
     assert.equal(await rolePage.getByRole('button',{name:'Exportar CSV filtrado',exact:true}).isVisible(),false);
@@ -662,7 +669,7 @@ test(
     const recordBefore=structuredClone(db.root().prospects.contacts[shared]);
     for(const pageExport of [false,true])for(const boxExport of [false,true]){
       rights.actions.export=pageExport;rights.boxes.contacts.export=boxExport;
-      db.root().dashboard.payload=JSON.stringify(rolePayload);
+      saveRolePayload();
       assert.equal((await call(rolePage,'prospect-list',{export:true})).ok,pageExport&&boxExport);
       assert.equal((await call(rolePage,'prospect-save',{record:{...recordBefore,notes:'UNAUTHORIZED'}})).ok,false);
       assert.deepEqual(db.root().prospects.contacts[shared],recordBefore);
@@ -674,7 +681,7 @@ test(
     assert.equal((await call(await login('outsider'),'prospect-list')).ok,false);
     assert.equal((await call(await login('unverified'),'prospect-list')).ok,false);
     rights.actions.edit=true;rights.actions.export=true;rights.boxes.contacts.edit=true;rights.boxes.contacts.export=true;
-    db.root().dashboard.payload=JSON.stringify(rolePayload);
+    saveRolePayload();
     const roleEditor=await staff('general');
     assert.equal(await roleEditor.getByRole('button',{name:'Registrar consulta',exact:true}).isVisible(),true);
     assert.equal((await call(roleEditor,'prospect-list',{export:true})).ok,true);
@@ -718,16 +725,17 @@ test(
     await roleEditor.locator('[data-message]').filter({hasText:'Acceso autorizado por cargo:'}).waitFor();
     db.root().prospects.contacts[shared]=recordBefore;
     const revokedDownloads=[];roleEditor.on('download',d=>revokedDownloads.push(d));
-    rights.boxes.contacts.export=false;db.root().dashboard.payload=JSON.stringify(rolePayload);
+    rights.boxes.contacts.export=false;saveRolePayload();
     assert.equal((await call(roleEditor,'prospect-list',{export:true})).ok,false);
     await roleEditor.getByRole('button',{name:'Exportar CSV filtrado',exact:true}).click();
     await roleEditor.locator('[data-message]').filter({hasText:/permisos cambiaron/}).waitFor();
     assert.equal(revokedDownloads.length,0);
     assert.equal(await roleEditor.locator('[data-edit]').count(),0);
-    rights.actions.view=false;db.root().dashboard.payload=JSON.stringify(rolePayload);
+    rights.actions.view=false;saveRolePayload();
     assert.equal((await call(roleEditor,'prospect-list')).ok,false);
     assert.equal((await call(charters,'prospect-list')).ok,false);
     db.root().dashboard=structuredClone(initialDashboard);
+    db.root().accountRequests=structuredClone(initialAccounts);
     // Revocation and loss of verification take effect on the next request in an open CRM.
     for (const patch of [
       { prospectAccess: null },
