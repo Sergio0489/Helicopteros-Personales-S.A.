@@ -30,6 +30,7 @@ const source = [
   section(dashboard, 'function adjustRecordedHours(', 'async function applyRecordChange('),
   section(dashboard, 'function vencimientoComponents(', 'function renderVencimientoLog('),
   section(registro, 'const flightHours=', 'function deleteEntry('),
+  section(registro, 'function nextBook(', 'let pending=false'),
 ].join('\n');
 
 const reg = 'HP-880BL', key = 'HP_880BL';
