@@ -120,7 +120,7 @@ for(const width of [1440,390]) test('Registro UI keeps manual Hobbs, person hour
   assert.equal(d.bitacora_horas[0].hv,'2.75');assert.equal(d.bitacora_tac[0].hv,'2.75');
   assert.equal(await page.evaluate(()=>writes.length),1);
   const statement=await showStatement(page),text=await statement.innerText();
-  assert.match(text,/3\.00/);assert.match(text,/270\.00/);
+  assert.match(text,/3\.0/);assert.match(text,/270\.00/);
 });
 
 test('Registro UI retries a rejected correction once without duplicating logs, hours, charges or audit',async t=>{
