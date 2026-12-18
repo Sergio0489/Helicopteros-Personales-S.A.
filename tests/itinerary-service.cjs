@@ -70,6 +70,16 @@ test('modified schedule enters the outbox only after ten quiet minutes and only 
  assert.equal(stored.itinerary.days[date].modifiedEmail,undefined);
  await S.flushModified(db,dueAt);assert.equal(Object.keys(db.value.itineraryEmailOutbox).length,1);
 });
+test('modified schedule no-op avoids serializing the full dashboard payload',async()=>{
+ const marker='synthetic-dashboard-fixture';
+ const data={fleet:{},itinerarios:[],pilotos:[],school:{},fixtureMarker:marker,itinerary:{version:1,days:{},notices:[]}},db=database(data),original=JSON.stringify;
+ let payloadSerializations=0;
+ JSON.stringify=function(value,...args){if(value?.fixtureMarker===marker)payloadSerializations++;return Reflect.apply(original,this,[value,...args]);};
+ try{await S.flushModified(db,'2030-01-02T12:00:00.000Z');}finally{JSON.stringify=original;}
+ assert.equal(payloadSerializations,0,'a no-op scheduler run must not serialize the full dashboard twice');
+ assert.equal(db.value.operation,'original');
+ assert.equal(db.value.itineraryEmailOutbox,undefined);
+});
 function groundedReservationFixture(target){
  const fleet=Object.fromEntries(M.E.fleet.map(([id])=>[id==='HP1186'?id:id.replace(/^HP/,'HP_'),{status:id==='HP1186'?'grounded':'operativo'}]));
  const data={fleet,pilotos:[{id:'pilot',nombre:'Piloto ficticio',email:'pilot@example.test'}],itinerarios:[],school:{students:[{id:'student',name:'Estudiante ficticio'}],personnel:[{id:'mechanic',role:'Mecánico',email:'mechanic@example.test'}]},itinerary:{version:1,config:{},days:{},notices:[]}};
