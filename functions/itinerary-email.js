@@ -52,10 +52,11 @@ function message(publication,from,to){
 function deliverySummary(id,publication,recipients,receipts,updatedAt=new Date().toISOString()){
  const targets=[...new Set((Array.isArray(recipients)?recipients:[]).map(address).filter(Boolean))],byRecipient=targets.map(to=>receipts?.[hash(to)]||null),count=status=>byRecipient.filter(row=>row?.status===status).length,codeCounts={};
  const unaccountedCount=byRecipient.filter(row=>!['sent','review','failed','sending','retry'].includes(row?.status)).length;
+ const retryTimes=byRecipient.map(row=>row?.status==='retry'?Number(row.nextAttemptAt):row?.status==='sending'?Number(row.startedAt)+240000:null).filter(value=>Number.isFinite(value)&&value>0);
  for(const row of byRecipient)if(typeof row?.code==='string')codeCounts[row.code]=(codeCounts[row.code]||0)+1;
  if(unaccountedCount)codeCounts['delivery-receipt-missing']=unaccountedCount;
  const notificationType=publication?.notificationType,kind=publication?.draft===true?'draft':['grounded-flight-reminder','grounded-flight-cancellation'].includes(notificationType)?notificationType:'publication';
- return {id,date:publication?.date||'',kind,recipientCount:targets.length,sentCount:count('sent'),reviewCount:count('review'),failedCount:count('failed'),pendingCount:count('sending')+count('retry'),unaccountedCount,codeCounts,updatedAt};
+ return {id,date:publication?.date||'',kind,recipientCount:targets.length,sentCount:count('sent'),reviewCount:count('review'),failedCount:count('failed'),pendingCount:count('sending')+count('retry'),unaccountedCount,codeCounts,...(retryTimes.length?{nextAttemptAt:Math.min(...retryTimes)}:{}),updatedAt};
 }
 async function deliver({db,event,from,recipients:targets,send,report=()=>{},now=()=>Date.now()}){
  const publication=event.data?.val(),id=event.params?.publicationId;
@@ -67,18 +68,24 @@ async function deliver({db,event,from,recipients:targets,send,report=()=>{},now=
  let retry=false;
  for(const to of unique){
   const ref=db.ref(deliveryRoot+'/'+hash(to)),token=randomUUID(),startedAt=now();
-  const claimed=await ref.transaction(old=>{
+  let claimed;
+  try{claimed=await ref.transaction(old=>{
    if(['sent','failed','review'].includes(old?.status))return;
+   if(old?.status==='retry'&&Number(old.nextAttemptAt)>startedAt)return;
    if(old?.status==='sending'){
     if(startedAt-old.startedAt<240000)return;
     return {...old,status:'review',code:'delivery-interrupted',updatedAt:startedAt};
    }
    if((old?.attempts||0)>=8)return {...old,status:'failed',code:'retry-limit',updatedAt:startedAt};
    return {status:'sending',attempts:(old?.attempts||0)+1,token,startedAt,updatedAt:startedAt};
-  },undefined,false);
+  },undefined,false);}catch(error){
+   const claimError=Error('No se pudo reclamar el envío antes de contactar SMTP.');
+   claimError.cause=error;claimError.deliveryStage='claim';
+   throw claimError;
+  }
   const state=claimed.snapshot.val();
   if(!claimed.committed||state?.token!==token||state.status!=='sending'){
-   if(state?.status==='sending')retry=true;
+   if(state?.status==='sending'||state?.status==='retry')retry=true;
    if(claimed.committed&&['failed','review'].includes(state?.status))report(state.code,id);
    continue;
   }
@@ -94,7 +101,12 @@ async function deliver({db,event,from,recipients:targets,send,report=()=>{},now=
    outcome={status:'sent',acceptedAt:now(),code:'smtp-accepted'};
   }catch(error){
    const classification=failure(error),canRetry=classification.retry&&state.attempts<8;
-   retry ||= canRetry;outcome={status:canRetry?'retry':classification.review?'review':'failed',code:canRetry?classification.code:classification.retry?'retry-limit':classification.code};report(outcome.code,id,error?.diagnostics||{responseCode:Number(error?.responseCode)||null,command:String(error?.command||'').slice(0,32)});
+   retry ||= canRetry;outcome={status:canRetry?'retry':classification.review?'review':'failed',code:canRetry?classification.code:classification.retry?'retry-limit':classification.code,...(canRetry?{nextAttemptAt:now()+30*60*1000}:{})};
+   const diagnostics=error?.diagnostics||{responseCode:Number(error?.responseCode)||null,command:String(error?.command||'').slice(0,32)};
+   if(error?.code)diagnostics.smtpErrorCode=String(error.code).slice(0,40);
+   if(error?.errno)diagnostics.errno=String(error.errno).slice(0,40);
+   if(error?.syscall)diagnostics.syscall=String(error.syscall).slice(0,40);
+   report(outcome.code,id,diagnostics);
   }
   const finishedAt=now(),finalized=await ref.transaction(old=>{
    if(old===null)return {...state,...outcome,updatedAt:finishedAt};
