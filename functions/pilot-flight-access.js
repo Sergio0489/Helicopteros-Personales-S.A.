@@ -39,7 +39,14 @@ function aircraftContext(data){
  for(const [key,aircraft] of Object.entries(data?.fleet||{})){
   fleet[key]=Object.fromEntries(fields.filter(field=>aircraft?.[field]!==undefined).map(field=>[field,aircraft[field]]));
   const normalizedKey=aircraftKey(key),rate=ratesByKey.get(normalizedKey),registration=String(key).replace(/_/g,'-');
-  if(rate&&!ambiguous.has(normalizedKey)&&Number.isSafeInteger(Number(rate.cents))&&Number(rate.cents)>=0)rates[registration]={cents:Number(rate.cents)};
+  if(rate&&!ambiguous.has(normalizedKey)){
+   const serviceRatesCents={};
+   for(const service of require('./aircraft-accounting').SERVICE_TYPES){
+    const raw=rate?.serviceRatesCents?.[service]??(service==='instruction'?rate?.cents:undefined),value=Number(raw);
+    if(raw!==undefined&&raw!==null&&Number.isSafeInteger(value)&&value>=0&&value<=100000000)serviceRatesCents[service]=value;
+   }
+   if(Object.keys(serviceRatesCents).length)rates[registration]={cents:serviceRatesCents.instruction??null,serviceRatesCents};
+  }
  }
  const rpaRate=ratesByKey.get('RPA');
  if(rpaRate&&!ambiguous.has('RPA')&&Number.isSafeInteger(Number(rpaRate.cents))&&Number(rpaRate.cents)>0)rates.RPA={cents:Number(rpaRate.cents)};
@@ -47,8 +54,8 @@ function aircraftContext(data){
 }
 
 const flightAircraftFields=new Set('tac_anterior tac_izq_anterior tac_der_anterior hobbs_anterior tac_izq_actual tac_der_actual hobbs_actual horas_diarias fecha_diaria horas_acum_50 horas_acum_100 horas_totales horas_limite ciclos_totales ciclos_limite helice1_ciclos helice2_ciclos fecha_motor fecha_helices fecha_helice1 fecha_helice2 ultimo_venc_hv ultimo_venc_fecha ultimo_venc_registry_id bitacora_horas bitacora_tac bitacora_vencimientos'.split(' '));
-const linkedFlightFields=new Set('id registryId observation operationType book pilot pilotId origin destinations fee date aircraft equipmentKind hours100 timeOnGround100 rateCents costCents instructor note createdAt'.split(' '));
-const entryFields=new Set('id observation operationType aircraftBefore aircraftPreviousTacId aircraft equipmentKind book bookStatus timeOnGround100 date pilot pilotId copilot copilotId personId personKind personName courseId origin destinations cancellationReason createdAt modifications tacPrevious100 tacCurrent100 aircraftHours100 tacLeftPrevious100 tacLeftCurrent100 tacLeftHours100 tacRightPrevious100 tacRightCurrent100 tacRightHours100 hobbsPrevious100 hobbsCurrent100 hobbsHours100 hobbsMeasuredHours100 hobbsAccountingSource hours100 rateCents costCents charge paxOut paxBack'.split(' '));
+const linkedFlightFields=new Set('id registryId observation operationType serviceType book pilot pilotId origin destinations fee date aircraft equipmentKind hours100 timeOnGround100 rateCents costCents instructor note createdAt'.split(' '));
+const entryFields=new Set('id observation operationType serviceType aircraftBefore aircraftPreviousTacId aircraft equipmentKind book bookStatus timeOnGround100 date pilot pilotId copilot copilotId personId personKind personName courseId origin destinations cancellationReason createdAt modifications tacPrevious100 tacCurrent100 aircraftHours100 tacLeftPrevious100 tacLeftCurrent100 tacLeftHours100 tacRightPrevious100 tacRightCurrent100 tacRightHours100 hobbsPrevious100 hobbsCurrent100 hobbsHours100 hobbsMeasuredHours100 hobbsAccountingSource hours100 rateCents costCents charge paxOut paxBack'.split(' '));
 const aircraftBeforeFields=new Set('tac_anterior tac_izq_anterior tac_der_anterior hobbs_anterior tac_izq_actual tac_der_actual hobbs_actual horas_diarias fecha_diaria horas_acum_50 horas_acum_100 ciclos_totales ciclos_limite helice1_ciclos helice2_ciclos fecha_motor fecha_helices fecha_helice1 fecha_helice2 ultimo_venc_hv ultimo_venc_fecha ultimo_venc_registry_id'.split(' '));
 const fleetKey=value=>String(value||'').replace(/[^a-z0-9]/gi,'').toUpperCase();
 function flightContext(before,after,data,account){
@@ -150,12 +157,12 @@ function assertOwnedMutation(data,path,account){
  if(entry&&!owns(entry,data,account))throw Error('Solo puedes corregir o eliminar una bitácora que te pertenece.');
 }
 
-function configuredRate(data,registration){
+function configuredRate(data,registration,serviceType='instruction'){
  const key=aircraftKey(registration),matches=Object.entries(data?.school?.rates||{}).filter(([name])=>aircraftKey(name)===key);
- if(key==='SIMULADOR')return 9000;
+ const service=require('./aircraft-accounting').SERVICE_TYPES.includes(serviceType)?serviceType:'instruction';
+ if(key==='SIMULADOR')return service==='instruction'?9000:null;
  if(matches.length!==1)return null;
- const cents=Number(matches[0][1]?.cents);
- return Number.isSafeInteger(cents)&&cents>0?cents:null;
+ return require('./aircraft-accounting').configuredRate(data,registration,service);
 }
 
 function linkedFlights(data,registryId){
@@ -198,17 +205,18 @@ function validatePilotFlightMutation(before,after,context){
 }
 
 function applyPilotRates(before,after,account){
- if(account?.role!=='Piloto')return;
+ const isPilot=account?.role==='Piloto';
  const previous=new Map(list(before?.school?.registry?.entries).map(entry=>[String(entry?.id||''),entry]));
  const touched=new Set();
  for(const entry of list(after?.school?.registry?.entries)){
   const id=String(entry?.id||''),old=previous.get(id);
   if(old){
+   if(!isPilot)continue;
    if(JSON.stringify(old)===JSON.stringify(entry))continue;
    if(!owns(old,before,account))throw Error('Solo puedes corregir o eliminar una bitácora que te pertenece.');
    touched.add(id);
    if(JSON.stringify(old.charge)!==JSON.stringify(entry.charge))throw Error('Un piloto no puede cambiar el tipo de cargo de una bitácora guardada.');
-   if(JSON.stringify(old.rateCents)!==JSON.stringify(entry.rateCents))throw Error('La tarifa guardada de una bitácora no se puede cambiar.');
+   if(JSON.stringify(old.rateCents)!==JSON.stringify(entry.rateCents)||JSON.stringify(old.serviceType)!==JSON.stringify(entry.serviceType))throw Error('La tarifa guardada y el tipo de servicio de una bitácora no se pueden cambiar.');
    const rate=Number(old.rateCents);
    if(old.charge===true&&Number.isSafeInteger(rate)&&rate>=0){
     const hours=Number(entry.hours100),cost=Math.round(hours*rate/100);
@@ -222,19 +230,27 @@ function applyPilotRates(before,after,account){
    previous.delete(id);
    continue;
   }
-  if(!ownsNewEntry(entry,before,account))throw Error('Como piloto, solo puedes registrar bitácoras a tu nombre.');
+  if(isPilot&&!ownsNewEntry(entry,before,account))throw Error('Como piloto, solo puedes registrar bitácoras a tu nombre.');
   if(entry.bookStatus!=='flown')continue;
   touched.add(id);
-  if(entry.charge!==true){entry.rateCents=0;entry.costCents=0;continue;}
+  const accounting=require('./aircraft-accounting'),service=entry.serviceType|| (entry.operationType==='charter'?'charter':'instruction');
+  if(!accounting.SERVICE_TYPES.includes(service))throw Error('Selecciona una tarifa de servicio válida.');
+  entry.serviceType=service;entry.operationType=service==='charter'?'charter':'instruction';
+  if(entry.charge!==true){entry.rateCents=0;entry.costCents=0;}
+  else{
   const key=aircraftKey(entry.aircraft),knownAircraft=Object.keys(before?.fleet||{}).some(name=>aircraftKey(name)===key);
   if(!knownAircraft&&key!=='RPA'&&key!=='SIMULADOR')throw Error('La aeronave de la bitácora no está registrada. Actualiza la página e inténtalo de nuevo.');
-  const rate=configuredRate(before,entry.aircraft);
-  if(rate===null)throw Error('No hay una tarifa configurada para '+String(entry.aircraft||'esta aeronave')+'. Contacta a Dirección antes de registrar el cargo.');
+  const rate=configuredRate(before,entry.aircraft,service);
+  const serviceLabel={instruction:'instrucción',charter:'chárter',partner:'socio',demo:'demo',exam:'examen'}[service];
+  if(rate===null)throw Error('No hay una tarifa configurada para '+serviceLabel+' en '+String(entry.aircraft||'esta aeronave')+'. Contacta a Dirección antes de registrar el cargo.');
   const hours=Number(entry.hours100),cost=Math.round(hours*rate/100);
   if(!Number.isSafeInteger(hours)||hours<=0||!Number.isSafeInteger(cost))throw Error('Revisa las horas del registro antes de calcular el cargo.');
   entry.rateCents=rate;entry.costCents=cost;
+  }
  }
  for(const entry of list(after?.school?.registry?.entries))if(touched.has(String(entry?.id||'')))for(const flight of linkedFlights(after,entry.id)){
+  if(entry.serviceType!==undefined)flight.serviceType=entry.serviceType;
+  if(entry.operationType!==undefined)flight.operationType=entry.operationType;
   if(entry.rateCents!==undefined)flight.rateCents=entry.rateCents;
   if(entry.costCents!==undefined)flight.costCents=entry.costCents;
  }

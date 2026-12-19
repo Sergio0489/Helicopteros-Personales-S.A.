@@ -34,7 +34,7 @@ function period(date){
 function addFlightPay(entry,rate){
  const hours=Number(entry.hours100||0),ground=entry.operationType==='charter'?Number(entry.timeOnGround100||0):0;
  if(!Number.isSafeInteger(hours)||hours<0||!Number.isSafeInteger(ground)||ground<0)throw Error('Revisa las horas del registro.');
- const flightCents=cents(rate.flightCents,entry.aircraft),groundCents=cents(rate.groundCents,entry.aircraft),flightPay=Math.round(hours*flightCents/100),groundPay=Math.round(ground*groundCents/100);
+ const exam=entry.serviceType==='exam',flightCents=exam?0:cents(rate.flightCents,entry.aircraft),groundCents=exam?0:cents(rate.groundCents,entry.aircraft),flightPay=Math.round(hours*flightCents/100),groundPay=Math.round(ground*groundCents/100);
  if(!Number.isSafeInteger(flightPay+groundPay))throw Error('El honorario excede el rango permitido.');
  return {flightRateCents:flightCents,flightPayCents:flightPay,flightHours100:hours,groundRateCents:groundCents,groundPayCents:groundPay,timeOnGround100:ground,totalCents:flightPay+groundPay};
 }
@@ -46,7 +46,7 @@ function applyNewEntries(before,after,account){
  for(const entry of list(after.school?.registry?.entries)){
   if(oldIds.has(entry.id))continue;
   const status=entry.bookStatus;
-  if(!['flown','weather','maintenance','cancelled','no-show'].includes(status))throw Error('Selecciona el resultado de la bitácora.');
+  if(!['flown','weather','maintenance','maintenance-entry','cancelled','no-show'].includes(status))throw Error('Selecciona el estado de vuelo de la bitácora.');
   if(!validDate(entry.date))throw Error('La fecha del registro de bitácora no es válida.');
   const aircraft=aircraftKey(entry.aircraft);if(status==='flown'?!AIRCRAFT.includes(aircraft)&&!['SIMULADOR','RPA'].includes(aircraft):!AIRCRAFT.includes(aircraft))throw Error('Selecciona una aeronave registrada para este resultado.');
   if(account.role==='Piloto'){
@@ -61,7 +61,7 @@ function applyNewEntries(before,after,account){
    const rateKey=aircraftKey(entry.aircraft);if(!AIRCRAFT.includes(rateKey))continue;
    const rate=tariffs[rateKey];if(!rate)throw Error('No hay tarifa configurada para '+entry.aircraft+'.');
    const pay=addFlightPay(entry,rate);entry.pilotHonorarium={...pay,createdAt:new Date().toISOString()};
-   addRecord({id:'flight-'+entry.id,entryId:entry.id,pilotId:entry.pilotId,pilot:entry.pilot,date:entry.date,aircraft:entry.aircraft,kind:entry.operationType==='charter'?'charter':'flight',...pay,createdAt:entry.pilotHonorarium.createdAt});
+   addRecord({id:'flight-'+entry.id,entryId:entry.id,pilotId:entry.pilotId,pilot:entry.pilot,date:entry.date,aircraft:entry.aircraft,serviceType:entry.serviceType||'',kind:entry.operationType==='charter'?'charter':'flight',...pay,createdAt:entry.pilotHonorarium.createdAt});
   }else if(status==='cancelled'&&!String(entry.cancellationReason||'').trim())throw Error('La cancelación requiere un motivo.');
   if(status==='no-show'){
    if(entry.personKind!=='student')throw Error('El no show debe vincularse al expediente de un estudiante.');
@@ -90,10 +90,10 @@ function report(data,pilotId,date){
   if(typeof entry.date!=='string'||entry.date<selected.start||entry.date>selected.end||entry.bookStatus!=='flown'||!(Number(entry.hours100)>0)||!AIRCRAFT.includes(aircraftKey(entry.aircraft))||records.some(r=>r.entryId===entry.id))continue;
    const linkedPilotId=resolvePilotId(entry.pilotId,entry.pilot,entry.pilotIdentityUnresolved),displayName=entry.pilot||pilots.get(linkedPilotId)||'Piloto';if(pilotId&&String(linkedPilotId)!==String(pilotId))continue;
   const pay=entry.pilotHonorarium||addFlightPay(entry,stored[aircraftKey(entry.aircraft)]);
-  rows.push({id:'flight-'+entry.id,entryId:entry.id,pilotId:linkedPilotId,pilot:displayName,date:entry.date,aircraft:entry.aircraft,kind:entry.operationType==='charter'?'charter':'flight',...pay});
+  rows.push({id:'flight-'+entry.id,entryId:entry.id,pilotId:linkedPilotId,pilot:displayName,date:entry.date,aircraft:entry.aircraft,serviceType:entry.serviceType||'',kind:entry.operationType==='charter'?'charter':'flight',...pay});
  }
  const entryById=new Map(registryEntries.map(e=>[String(e.id),e]));
- const detailedRows=rows.map(row=>{const entry=entryById.get(String(row.entryId))||{};return {...row,origin:entry.origin||'',destination:list(entry.destinations).join(' → '),book:entry.book||'',personName:entry.personName||'',bookStatus:entry.bookStatus||'',operationType:entry.operationType||'',noShowCount:row.kind==='no-show'?1:0};});
+ const detailedRows=rows.map(row=>{const entry=entryById.get(String(row.entryId))||{};return {...row,serviceType:row.serviceType||entry.serviceType||'',origin:entry.origin||'',destination:list(entry.destinations).join(' → '),book:entry.book||'',personName:entry.personName||'',bookStatus:entry.bookStatus||'',operationType:entry.operationType||'',noShowCount:row.kind==='no-show'?1:0};});
  const grouped=new Map();for(const row of detailedRows){const kind=row.kind==='charter'?'charter':row.kind==='no-show'?'no-show':'flight',pilotKey=String(row.pilotId||'unresolved:'+row.id),key=pilotKey+'|'+row.aircraft+'|'+kind;if(!grouped.has(key))grouped.set(key,{pilotId:row.pilotId,pilot:row.pilot,aircraft:row.aircraft,kind,flightHours100:0,groundHours100:0,noShowCount:0,totalCents:0,entries:0});const g=grouped.get(key);g.flightHours100+=Number(row.flightHours100||0);g.groundHours100+=Number(row.timeOnGround100||0);g.noShowCount+=Number(row.noShowCount||0);g.totalCents+=Number(row.totalCents||0);g.entries++;}
  const totals=new Map();for(const row of detailedRows){const key=String(row.pilotId||'unresolved:'+row.id);if(!totals.has(key))totals.set(key,{totalCents:0,flightHours100:0,groundHours100:0,noShowCount:0});const value=totals.get(key);value.totalCents+=Number(row.totalCents||0);value.flightHours100+=Number(row.flightHours100||0);value.groundHours100+=Number(row.timeOnGround100||0);value.noShowCount+=Number(row.noShowCount||0);}
  const pilotList=pilotRows.filter(p=>p.id&&(!pilotId||String(p.id)===String(pilotId))).map(p=>({id:String(p.id),name:p.nombre||p.name||'Piloto',license:p.numeroLicencia||p.licenseNumber||p.licencia||'',...(totals.get(String(p.id))||{totalCents:0,flightHours100:0,groundHours100:0,noShowCount:0})})).sort((a,b)=>a.name.localeCompare(b.name,'es'));
@@ -112,7 +112,7 @@ function protect(before,after){
  const oldEntries=new Map(list(before.school?.registry?.entries).map(e=>[String(e.id),e]));
  for(const entry of list(after.school?.registry?.entries)){const old=oldEntries.get(String(entry.id));if(!old)continue;
   if(old.bookStatus==='no-show'&&JSON.stringify(old)!==JSON.stringify(entry))throw Error('La bitácora del no show no se puede modificar después de guardar el cargo.');
-  if(old.pilotHonorarium&&['date','aircraft','book','operationType','hours100','timeOnGround100','pilot','pilotId','pilotHonorarium'].some(field=>JSON.stringify(old[field])!==JSON.stringify(entry[field])))throw Error('Una bitácora con honorarios registrados no se puede modificar.');
+  if(old.pilotHonorarium&&['date','aircraft','book','operationType','serviceType','hours100','timeOnGround100','pilot','pilotId','pilotHonorarium'].some(field=>JSON.stringify(old[field])!==JSON.stringify(entry[field])))throw Error('Una bitácora con honorarios registrados no se puede modificar.');
   for(const field of ['bookStatus','pilotId','pilotHonorarium','instructorHonorariumCents','cancellationReason'])if(JSON.stringify(old[field])!==JSON.stringify(entry[field]))throw Error('El resultado de bitácora y sus honorarios registrados no se pueden cambiar desde esta operación.');
   oldEntries.delete(String(entry.id));
  }

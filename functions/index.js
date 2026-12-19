@@ -233,7 +233,9 @@ exports.accountRegistration=onRequest({region:'us-central1',memory:'512MiB',cors
     require('./maintenance-parts').prepareClose(before,data,maintenanceActor,now,{inventoryIssueAllowed:true});
     require('./maintenance-parts').protect(before,data);
     require('./inventory').protect(before,data,{role:'Director',...maintenanceActor},now);
+    require('./aircraft-accounting').validateAndProtect(before,data);
     require('./honorarios').protect(before,data);
+    require('./pilot-flight-access').applyPilotRates(before,data,{role:'Director'});
     const pilotMigration=require('./pilot-identities').pilotIdentity(before,data);
     require('./honorarios').applyNewEntries(before,data,actor);
     identities.syncLinked(before,data);identities.assertUnique(before,data);

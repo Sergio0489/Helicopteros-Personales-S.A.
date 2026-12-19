@@ -29,8 +29,8 @@ function fixture() {
       horas_acum_50:'10.00', horas_totales:'10.00', horas_acum_100:'60.00', horas_limite:'60.00',
       ciclos_totales:'100.00', ciclos_limite:'200.00', bitacora_horas:[], bitacora_tac:[], bitacora_inspecciones:[]},
   }, pilotos:[{id:'pilot-fictional-permanent', nombre:'Piloto Ficticio', email:'pilot@example.test'}],
-  itinerarios:[], undoFleet:{}, school:{version:1, rates:{}, intakes:[],
-    students:[{id:'student-fictional',name:'Estudiante Ficticio',createdDate:'2026-01-01',stage:'Interesado',funding:'Propio',courses:[],registryFlights:[],extraPayments:[]}],
+  itinerarios:[], undoFleet:{}, school:{version:1, rates:{'HP-880BL':{cents:9000,serviceRatesCents:{instruction:9000,charter:9000,partner:9000,demo:9000,exam:0}},'HP-1784':{cents:9000,serviceRatesCents:{instruction:9000,charter:9000,partner:9000,demo:9000,exam:0}}}, intakes:[],
+    students:[{id:'student-fictional',name:'Estudiante Ficticio',createdDate:'2026-01-01',stage:'Interesado',funding:'Propio',courses:[],registryFlights:[],extraPayments:[]},{id:'maintenance-file-fictional',name:'Mantenimiento de aviones',createdDate:'2026-01-01',stage:'Interesado',funding:'Propio',courses:[],registryFlights:[],extraPayments:[]}],
     registry:{entries:[],clients:[],destinations:[]},paymentReceipts:[]}};
 }
 async function app(t, {width=1440, honorarios=false, delaySecondCommitMs=0} = {}) {
@@ -80,7 +80,7 @@ async function fillDual(page, readings={left:'501.25',right:'802.50',hobbs:'1002
   await form.locator('[name=aircraft]').selectOption('HP-880BL');
   await form.locator('[name=pilot]').fill('Piloto Ficticio');
   await form.locator('[name=person]').fill('Estudiante Ficticio');
-  for(const [name,value] of Object.entries({tacLeftCurrent:readings.left,tacRightCurrent:readings.right,hobbsCurrent:readings.hobbs,hours,rate:'90.00'}))
+  for(const [name,value] of Object.entries({tacLeftCurrent:readings.left,tacRightCurrent:readings.right,hobbsCurrent:readings.hobbs,hours}))
     await form.locator('[name='+name+']').fill(value);
 }
 async function saveForm(page) {
@@ -196,17 +196,46 @@ test('Real honorarium protection accepts Hobbs correction and rejects person-hou
   assert.match((await page.evaluate(()=>cloudErrors)).join(' '),/honorarios/);
 });
 
-test('Monomotor UI retains the 1.275 suggestion and its own TAC accounting',async t=>{
+test('Monomotor UI retains the 1.275 suggestion and applies the configured rate automatically',async t=>{
   const page=await app(t),form=page.locator('#registro-form');
   await form.locator('[name=aircraft]').selectOption('HP-1784');
   await form.locator('[name=current]').fill('102.00');
   assert.equal(await form.locator('[name=hours]').inputValue(),'2.6');
   assert.equal(await page.locator('[data-aircraft-hours]').innerText(),'2.00 h');
-  await form.locator('[name=pilot]').fill('Piloto Ficticio');await form.locator('[name=person]').fill('Estudiante Ficticio');await form.locator('[name=rate]').fill('90.00');
+  await form.locator('[name=pilot]').fill('Piloto Ficticio');await form.locator('[name=person]').fill('Estudiante Ficticio');
   await saveForm(page);const data=await snap(page),e=data.school.registry.entries[0],d=data.fleet.HP_1784;
   assert.equal(e.hours100,260);assert.equal(e.aircraftHours100,200);assert.equal(e.costCents,23400);
   assert.equal(d.horas_acum_50,'12.00');assert.equal(d.horas_acum_100,'62.00');
   assert.equal(d.ciclos_totales,'102.00');assert.equal(d.ciclos_limite,'202.00');
+});
+
+test('the five aircraft service rates are read-only and exam honorarium is zero',async t=>{
+ const page=await app(t,{honorarios:true}),form=page.locator('#registro-form');
+ await form.locator('[name=aircraft]').selectOption('HP-1784');
+ const types=await form.locator('[name=serviceType] option').evaluateAll(options=>options.map(option=>option.value));
+ assert.deepEqual(types,['instruction','charter','partner','demo','exam']);
+ assert.equal(await form.locator('[name=rate]').evaluate(input=>input.readOnly),true);
+ await form.locator('[name=serviceType]').selectOption('exam');
+ assert.equal(await form.locator('[name=rate]').inputValue(),'0.00');
+ await form.locator('[name=current]').fill('101.00');
+ await form.locator('[name=pilot]').fill('Piloto Ficticio');await form.locator('[name=person]').fill('Estudiante Ficticio');
+ await saveForm(page);
+ const data=await snap(page),entry=data.school.registry.entries[0],flight=data.school.students[0].registryFlights[0];
+ assert.equal(entry.serviceType,'exam');assert.equal(entry.rateCents,0);assert.equal(entry.costCents,0);
+ assert.equal(flight.serviceType,'exam');assert.equal(flight.costCents,0);
+ assert.equal(data.school.honorarios.records[0].totalCents,0);
+});
+
+test('Mantenimiento usa automáticamente el expediente Mantenimiento de aviones',async t=>{
+ const page=await app(t,{honorarios:true}),form=page.locator('#registro-form');
+ await form.locator('[name=aircraft]').selectOption('HP-1784');await form.locator('[name=pilot]').fill('Piloto Ficticio');
+ await form.locator('[name=bookStatus]').selectOption('maintenance-entry');
+ assert.equal(await form.locator('[name=person]').inputValue(),'Mantenimiento de aviones');
+ assert.equal(await form.locator('[name=person]').evaluate(input=>input.readOnly),true);
+ await saveForm(page);
+ const data=await snap(page),entry=data.school.registry.entries[0];
+ assert.equal(entry.bookStatus,'maintenance-entry');assert.equal(entry.personId,'maintenance-file-fictional');assert.equal(entry.personName,'Mantenimiento de aviones');
+ assert.equal(data.school.honorarios?.records,undefined);
 });
 
 async function failCommittedRenderOnce(page) {

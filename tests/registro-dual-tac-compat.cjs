@@ -50,7 +50,10 @@ test('Registro creation counts manual Hobbs independently of engine TAC, person 
 });
 
 test('Registro records flight time in tenths while TAC and Hobbs retain hundredths', () => {
-  const h = createHarness(), result = createFlight(h, fixture(), 'flight-a', {
+  const h = createHarness(), base = fixture();
+  base.school.rates['HP-880BL'].cents = 12345;
+  base.school.rates['HP-880BL'].serviceRatesCents.instruction = 12345;
+  const result = createFlight(h, base, 'flight-a', {
     tacLeftCurrent: '500.01', tacRightCurrent: '800.02', hobbsCurrent: '1001.27', hours: '1.3', rate: '123.45',
   });
   assert.deepEqual(totals(aircraft(result)), expectedTotals(1, 2, 127));

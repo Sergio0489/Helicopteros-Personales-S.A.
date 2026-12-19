@@ -1,0 +1,94 @@
+'use strict';
+
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const accounting=require('../functions/aircraft-accounting');
+const pilotFlightAccess=require('../functions/pilot-flight-access');
+const honorarios=require('../functions/honorarios');
+const {catalog,normalize}=require('../functions/boxes');
+const {nativeView}=require('../functions/native-view');
+const {boxView}=require('../functions/box-view');
+
+function sample(){
+ return {
+  school:{
+   rates:{'HP-1907':{
+    cents:22000,
+    serviceRatesCents:{instruction:22000,charter:30000,partner:18000,demo:25000,exam:0},
+    accounting:{fixedExpenses:[{id:'fixed-1',name:'Mantenimiento fijo',amountCents:1000}],monthlyExpenses:[{id:'monthly-1',name:'Hangar',amountCents:20000}],payments:[],maintenanceExpenses:[]}
+   }},
+   registry:{entries:[
+    {id:'flight-1',aircraft:'HP1907',bookStatus:'flown',date:'2026-12-01',hours100:100,charge:true,costCents:22000},
+    {id:'flight-2',aircraft:'HP-1907',bookStatus:'flown',date:'2026-12-02',hours100:50,charge:true,costCents:15000},
+    {id:'cancelled',aircraft:'HP-1907',bookStatus:'cancelled',date:'2026-12-02',hours100:100,charge:true,costCents:99999}
+    ]}
+  },
+  inventory:{movements:[
+   {id:'issue-1',type:'issue',aircraft:'HP1907',issuedAt:'2026-12-03T12:00:00.000Z',description:'Pieza ficticia',costCents:50000},
+   {id:'other-month',type:'issue',aircraft:'HP1907',issuedAt:'2026-11-03T12:00:00.000Z',costCents:99999}
+  ]}
+ };
+}
+
+test('resuelve las cinco tarifas por aeronave y mantiene el precio legado de instrucción',()=>{
+ const data=sample();
+ for(const [service,expected] of Object.entries({instruction:22000,charter:30000,partner:18000,demo:25000,exam:0}))assert.equal(accounting.configuredRate(data,'HP1907',service),expected);
+ assert.equal(accounting.configuredRate(data,'HP-1907','unknown'),22000);
+ assert.equal(accounting.configuredRate(data,'HP-1800','instruction'),null);
+});
+
+test('calcula obligaciones ficticias del mes y asigna pagos primero a gastos mensuales',()=>{
+ const data=sample(),summary=accounting.obligationRows(data,'HP-1907','2026-12');
+ assert.equal(summary.flightHours100,150);
+ assert.equal(summary.revenueCents,37000);
+ assert.equal(summary.fixedPerHourCents,1000);
+ assert.equal(summary.fixedCostCents,1500);
+ assert.deepEqual(summary.obligations.map(row=>[row.id,row.amountCents]),[['monthly:2026-12:monthly-1',20000],['inventory:issue-1',50000]]);
+ const allocations=accounting.paymentAllocations(data,'HP-1907','2026-12',30000,[]);
+ assert.deepEqual(allocations,[{obligationId:'monthly:2026-12:monthly-1',amountCents:20000},{obligationId:'inventory:issue-1',amountCents:10000}]);
+ const after=structuredClone(data);after.school.rates['HP-1907'].accounting.payments.push({id:'payment-1',period:'2026-12',date:'2026-12-05',amountCents:30000,allocations});
+ assert.doesNotThrow(()=>accounting.validateAndProtect(data,after));
+ after.school.rates['HP-1907'].accounting.payments[0].allocations[0].amountCents=15000;
+ assert.throws(()=>accounting.validateAndProtect(data,after),/prioridad/i);
+});
+
+test('rechaza tarifas inválidas y protege la auditoría de pagos existentes',()=>{
+ const data=sample(),invalid=structuredClone(data);
+ invalid.school.rates['HP-1907'].serviceRatesCents.exam=-1;
+ assert.throws(()=>accounting.validateAndProtect(data,invalid),/tarifa .* no es válida/i);
+ const withPayment=structuredClone(data);withPayment.school.rates['HP-1907'].accounting.payments.push({id:'old-payment',period:'2026-12',date:'2026-12-05',amountCents:20000,allocations:[{obligationId:'monthly:2026-12:monthly-1',amountCents:20000}]});
+ const altered=structuredClone(withPayment);altered.school.rates['HP-1907'].accounting.payments[0].amountCents=1;
+ assert.throws(()=>accounting.validateAndProtect(withPayment,altered),/historial de pagos .* inalterable/i);
+});
+
+test('el servidor aplica la tarifa seleccionada y registra examen a cero sin confiar en el precio del cliente',()=>{
+ const before=sample();before.fleet={HP_1907:{}};before.pilotos=[{id:'pilot-fake',nombre:'Piloto Ficticio'}];before.school.students=[{id:'student-fake',name:'Estudiante Ficticio',registryFlights:[]}];before.school.registry.entries=[];
+ for(const [service,expected] of Object.entries({instruction:22000,charter:30000,partner:18000,demo:25000,exam:0})){
+  const after=structuredClone(before),id='entry-'+service,entry={id,date:'2026-12-12',aircraft:'HP-1907',book:'FAKE-'+service,bookStatus:'flown',pilotId:'pilot-fake',pilot:'Piloto Ficticio',personId:'student-fake',personKind:'student',personName:'Estudiante Ficticio',operationType:service==='charter'?'charter':'instruction',serviceType:service,hours100:150,charge:true,rateCents:999999,costCents:999999};
+  after.school.registry.entries.push(entry);after.school.students[0].registryFlights.push({registryId:id,aircraft:'HP-1907',book:entry.book,pilotId:entry.pilotId,date:entry.date,hours100:150,serviceType:service,rateCents:999999,costCents:999999});
+  pilotFlightAccess.applyPilotRates(before,after,{role:'Director'});
+  assert.equal(entry.rateCents,expected,service+' tarifa del servidor');assert.equal(entry.costCents,Math.round(150*expected/100),service+' costo del servidor');
+  assert.equal(after.school.students[0].registryFlights[0].serviceType,service);assert.equal(after.school.students[0].registryFlights[0].costCents,entry.costCents);
+  honorarios.applyNewEntries(before,after,{role:'Director'});
+  assert.equal(after.school.honorarios.records[0].totalCents,service==='exam'?0:4500,service+' honorario del piloto');
+ }
+});
+
+test('la bitácora recibe solo las tarifas necesarias y no expone la contabilidad de Dirección',()=>{
+ const source=sample();source.fleet={HP_1907:{}};const context=pilotFlightAccess.aircraftContext(source),rate=context.rates['HP-1907'];
+ assert.equal(rate.serviceRatesCents.charter,30000);assert.equal(rate.serviceRatesCents.exam,0);assert.equal('accounting' in rate,false);
+});
+
+test('la página autorizada de tarifas recibe costos de mantenimiento mínimos y conserva su detalle',()=>{
+ const source=sample();source.fleet={HP_1907:{serial:'no incluir'}};source.inventory.items=[{id:'item-fake',code:'FAKE-1',description:'Filtro ficticio',unitCostCents:700}];source.inventory.movements.push({id:'issue-other',type:'issue',aircraft:'HP-1800',issuedAt:'2026-12-04T12:00:00Z',itemId:'item-fake',costCents:9900},{id:'issue-aircraft',type:'issue',aircraft:'HP_1907',issuedAt:'2026-12-04T12:00:00Z',itemId:'item-fake',costCents:500});
+ source.school.rates['HP-1907'].accounting.payments=[{id:'payment-fake',period:'2026-12',amountCents:5000,allocations:[{obligationId:'synthetic-obligation',amountCents:5000}]}];
+ const policy=Object.fromEntries(Object.entries(catalog).map(([page,boxes])=>[page,{actions:{view:false,edit:false},boxes:Object.fromEntries(boxes.map(box=>[box.id,{view:false,edit:false}]))}]));
+ policy.estudiantes={actions:{view:true,edit:true},boxes:{rates:{view:true,edit:true}}};
+ const view=boxView(source,{role:'Director'},normalize(policy),'estudiantes');
+ assert.equal(view.data.school.rates['HP-1907'].serviceRatesCents.exam,0);
+ assert.deepEqual(view.data.school.rates['HP-1907'].accounting.payments,[{id:'payment-fake',period:'2026-12',amountCents:5000,allocations:[{obligationId:'synthetic-obligation',amountCents:5000}]}]);
+ assert.deepEqual(view.data.inventory.movements.map(row=>row.id),['issue-1','other-month','issue-aircraft']);
+ assert.equal(view.data.inventory.movements[0].costCents,50000);
+ assert.deepEqual(view.data.inventory.items,[{id:'item-fake',code:'FAKE-1',description:'Filtro ficticio'}]);
+ assert.equal(view.data.fleet.HP_1907,undefined);
+});

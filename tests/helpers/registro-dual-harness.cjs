@@ -68,7 +68,10 @@ function fixture(overrides = {}) {
     }},
     undoFleet: {}, itinerarios: [],
     pilotos: [{id: 'pilot-fictional', nombre: 'Instructor Ficticio', email: 'pilot@example.test'}],
-    school: {version: 1, students: [{id: 'student-fictional', name: 'Estudiante Ficticio',
+    school: {version: 1, rates: {
+      'HP-880BL': {cents: 20000, serviceRatesCents: {instruction: 20000, charter: 20000, partner: 20000, demo: 20000, exam: 0}},
+      'HP-1784': {cents: 20000, serviceRatesCents: {instruction: 20000, charter: 20000, partner: 20000, demo: 20000, exam: 0}},
+    }, students: [{id: 'student-fictional', name: 'Estudiante Ficticio',
       identity: 'DOCUMENTO-FICTICIO', courses: [], registryFlights: []}],
       registry: {entries: [], clients: [], destinations: [], deletedEntries: []}},
   };

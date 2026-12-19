@@ -1,5 +1,6 @@
 'use strict';
 const {permissions}=require('./boxes');
+const aircraftAccounting=require('./aircraft-accounting');
 const pilotFlightAccess=require('./pilot-flight-access');
 const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const clone=v=>v===undefined?undefined:JSON.parse(JSON.stringify(v));
@@ -147,6 +148,7 @@ function applyChanges(current,before,after,policy,account){
  require('./maintenance-parts').prepareClose(current,result,account,new Date().toISOString(),{inventoryIssueAllowed:permissions(policy,'inventario','issues').edit});
  require('./maintenance-parts').protect(current,result);
  require('./inventory').protect(current,result,account);
+ aircraftAccounting.validateAndProtect(current,result);
  require('./honorarios').protect(current,result);
  require('./honorarios').applyNewEntries(current,result,account);
  require('./identity-merge').syncLinked(current,result);require('./identity-merge').assertUnique(current,result);require('./company').validateChanges(current,result);require('./pilot-validity').validateChanges(current,result);require('./school-information').validateChanges(current,result);require('./school-certificates').validateChanges(current,result);return {data:result,writes};

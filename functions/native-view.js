@@ -18,7 +18,7 @@ function nativeView(data,account,policy,page){
  const personKeys='directoryKind peso estatura medicalClass medicalExpiry obtainedCredentials id name identity birthDate nationality address previousSchool phone residentialPhone email fatherName motherName emergencyName emergencyPhone referredBy enrolledDate createdAt stage funding interests notes observation observations withdrawalReason completedDate completedCourses';
  const moneyKeys='expenses extraPayments registryFlights deletedCourses';
  const courseKeys='id type status state startDate endDate licenseDate licenseNumber createdAt';
- const entryKeys='id date aircraft book pilot pilotId copilot copilotId personName personId personKind origin destinations equipmentKind operationType observation paxOut paxBack hours100 tacPrevious100 tacCurrent100 aircraftHours100 tacLeftPrevious100 tacLeftCurrent100 tacLeftHours100 tacRightPrevious100 tacRightCurrent100 tacRightHours100 hobbsPrevious100 hobbsCurrent100 hobbsHours100 hobbsMeasuredHours100 hobbsAccountingSource voidedAt deletedAt createdAt';
+ const entryKeys='id date aircraft book pilot pilotId copilot copilotId personName personId personKind origin destinations equipmentKind operationType serviceType observation paxOut paxBack hours100 tacPrevious100 tacCurrent100 aircraftHours100 tacLeftPrevious100 tacLeftCurrent100 tacLeftHours100 tacRightPrevious100 tacRightCurrent100 tacRightHours100 hobbsPrevious100 hobbsCurrent100 hobbsHours100 hobbsMeasuredHours100 hobbsAccountingSource voidedAt deletedAt createdAt';
  if(page==='aeronaves'){
   const groups={
    'Información y estatus':'status serial year voltaje estatus_nota horas_desde_revision horas_hasta_revision',
@@ -50,6 +50,23 @@ function nativeView(data,account,policy,page){
   if(page==='estudiantes'||has('Estudiantes'))out.school.students=students.map(project);
   if(page==='estudiantes'||has('Clientes'))out.school.registry.clients=clients.map(project);
   if(finance)out.school.registry.entries=entries.map(e=>pick(e,entryKeys+' costCents rateCents charge'));
+  if(page==='estudiantes'&&has('Tarifas de aeronaves')){
+   out.school.rates=Object.fromEntries(Object.entries(s.rates||{}).map(([registration,record])=>[registration,{
+    ...(record?.cents!==undefined?{cents:record.cents}:{}),
+    ...(record?.serviceRatesCents?{serviceRatesCents:copy(record.serviceRatesCents)}:{}),
+    ...(record?.accounting?{accounting:{
+     fixedExpenses:copy(list(record.accounting.fixedExpenses)),monthlyExpenses:copy(list(record.accounting.monthlyExpenses)),
+     payments:copy(list(record.accounting.payments)),maintenanceExpenses:copy(list(record.accounting.maintenanceExpenses))
+    }}:{})
+   }]));
+   const aircraftKeys=new Set(Object.keys(data.fleet||{}).map(key=>key.replace(/[^a-z0-9]/gi,'').toUpperCase()));
+   const movements=list(data.inventory?.movements).filter(row=>row?.type==='issue'&&aircraftKeys.has(String(row.aircraft||'').replace(/[^a-z0-9]/gi,'').toUpperCase()));
+   const itemIds=new Set(movements.map(row=>String(row.itemId||'')));
+   out.inventory={
+    movements:movements.map(row=>pick(row,'id type aircraft issuedAt occurredAt description itemId costCents')),
+    items:list(data.inventory?.items).filter(item=>itemIds.has(String(item.id||''))).map(item=>pick(item,'id code description'))
+   };
+  }
  }
  if(page==='estadisticas'&&has('Estadísticas generales')){for(const [id,ac]of Object.entries(data.fleet||{}))out.fleet[id]=pick(ac,'bitacora_horas');}
  if(page==='horario'){
