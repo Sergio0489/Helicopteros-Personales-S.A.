@@ -14,8 +14,15 @@ function policyFor(formOnly=true){
  policy.bitacora={actions:{view:true,edit:true},boxes:{form:{view:true,edit:true},history:{view:!formOnly,edit:!formOnly},clients:{view:false,edit:false}}};
  return policy;
 }
+function managerLogbookPolicy(){
+ const policy=policyFor(true);
+ policy.aeronaves={actions:{view:true,edit:true},boxes:{flight:{view:true,edit:true},inspection:{view:true,edit:true},venc:{view:true,edit:true},tac:{view:true,edit:true},'hours-history':{view:true,edit:true}}};
+ policy.estudiantes={actions:{view:true,edit:true},boxes:{hours:{view:true,edit:true}}};
+ return policy;
+}
 const account={role:'Piloto',recordKind:'pilot',recordId:'pilot-daniel',recordName:'Daniel Prueba',syncStatus:'matched',uid:'uid-daniel'};
 const otherAccount={...account,recordId:'pilot-otro',recordName:'Otro Piloto',uid:'uid-otro'};
+const managerAccount={role:'Gerente',recordKind:'pilot',recordId:'pilot-daniel',recordName:'Daniel Prueba',uid:'uid-gerente-ficticio'};
 const flight=(id,pilotId,pilot,extra={})=>({id,date:'2026-12-18',aircraft:'HP-1579',book:id,bookStatus:'flown',pilotId,pilot,personName:'Estudiante Ficticio',personId:'student-fake',personKind:'student',operationType:'instruction',hours100:100,rateCents:10000,costCents:10000,charge:true,origin:'MPMG',destinations:['MPCL'],...extra});
 function data(entries=[]){
  return {fleet:{HP_1579:{serial:'SERIAL-FICTICIO',tac_anterior:'1234.56',tac_actual:'1239.56',horas_diarias:'',fecha_diaria:'',horas_acum_50:'10.00',horas_acum_100:'10.00',horas_totales:'10.00',horas_limite:'10.00',ciclos_totales:'20.00',ciclos_limite:'20.00',motor_modelo_der:'',helice1_ciclos:'',helice2_ciclos:'',helice1_limite:'',helice2_limite:'',limite_motor:'',limite_helice:'',fecha_motor:'',fecha_helices:'',fecha_helice1:'',fecha_helice2:'',ultimo_venc_hv:'',ultimo_venc_fecha:'',ultimo_venc_registry_id:'',status:'operativo',maintenanceNote:'No exponer',bitacora_horas:[],bitacora_tac:[],bitacora_vencimientos:[]}},pilotos:[{id:'pilot-daniel',nombre:'Daniel Prueba',email:'ficticio@example.test'},{id:'pilot-otro',nombre:'Otro Piloto',email:'otro@example.test'}],itinerarios:[],school:{version:1,rates:{'HP1579':{cents:25000},ServicioPrivado:{cents:99999}},students:[{id:'student-fake',name:'Estudiante Ficticio',identity:'DOC-SECRETO',courses:[],registryFlights:[]}],intakes:[],registry:{clients:[],entries}}};
@@ -37,6 +44,15 @@ test('la Bitácora recibe TAC y tarifa mínimos sin abrir Aeronaves ni exponer o
  assert.equal(view.data.fleet.HP_1579.serial,undefined);assert.equal(view.data.fleet.HP_1579.status,undefined);assert.equal(view.data.school.rates.ServicioPrivado,undefined);
  assert.equal(view.currentPilotId,'pilot-daniel');assert.deepEqual(projected.data.pilotos,[{id:'pilot-daniel',nombre:'Daniel Prueba'}]);
  assert.equal(policy.aeronaves.actions.view,false);
+});
+
+test('el contexto de Bitácora proyecta las lecturas TAC duales actuales con la lista mínima',()=>{
+ const source=data();source.fleet.HP_880BL={tac_izq_anterior:'500.00',tac_izq_actual:'',tac_der_anterior:'800.00',tac_der_actual:'',hobbs_anterior:'1000.00',hobbs_actual:'',serial:'NO EXPONER',status:'grounded'};
+ const aircraft=boxView(source,account,policyFor(true),'bitacora').data.fleet.HP_880BL;
+ assert.equal(aircraft.tac_izq_anterior,'500.00');assert.equal(aircraft.tac_izq_actual,'');
+ assert.equal(aircraft.tac_der_anterior,'800.00');assert.equal(aircraft.tac_der_actual,'');
+ assert.equal(aircraft.hobbs_anterior,'1000.00');assert.equal(aircraft.hobbs_actual,'');
+ assert.equal(aircraft.serial,undefined);assert.equal(aircraft.status,undefined);
 });
 
 test('los permisos de página conservan solo el contexto proyectado desde otras áreas',()=>{
@@ -71,6 +87,23 @@ test('la asignación a un curso conserva sus vuelos previos aunque el Piloto no 
  const request=newFlightRequest(root,account,policy),newEntry=request.after.school.registry.entries[0],person=request.after.school.students[0];newEntry.courseId=course.id;delete person.registryFlights;person.courses[0].flights=[{id:'course-link-new',registryId:request.id,aircraft:'HP-1579',pilot:account.recordName,pilotId:account.recordId,date:newEntry.date,book:newEntry.book,hours100:newEntry.hours100,operationType:newEntry.operationType,observation:'Vuelo ficticio',fee:'vuelo',equipmentKind:'vuelo',origin:'MPMG',destinations:['MPCL'],timeOnGround100:0,rateCents:1,costCents:2,instructor:account.recordName,note:'Bitácora ficticia',createdAt:newEntry.createdAt}];
  const saved=applyChanges(root,request.before,request.after,policy,account).data,flights=saved.school.students[0].courses[0].flights;
  assert.equal(flights.length,2);assert.equal(flights[0].registryId,'old-course-flight');assert.equal(flights[1].registryId,request.id);assert.equal(flights[1].rateCents,25000);
+});
+
+test('un gerente con permisos de edición conserva las bitácoras anteriores al guardar un nuevo vuelo',()=>{
+ const root=data([flight('prior-manager-flight','pilot-otro','Otro Piloto')]),policy=managerLogbookPolicy();
+ root.fleet.HP_1579.bitacora_horas=[{registryId:'prior-manager-flight',tac_id:'registro-prior-manager-flight',fecha:'17/12/2026',hora:'09:00 a. m.',hv:'0.50',acum:'10.00'}];
+ root.fleet.HP_1579.bitacora_tac=[{id:'registro-prior-manager-flight',registryId:'prior-manager-flight',actual:'1234.56',hv:'0.50'}];
+ root.fleet.HP_1579.bitacora_vencimientos=[{registryId:'prior-manager-flight',fecha:'17/12/2026',componentes:[]}];
+ root.school.students[0].registryFlights=[{id:'prior-manager-link',registryId:'prior-manager-flight',aircraft:'HP-1579',pilotId:'pilot-otro',pilot:'Otro Piloto',date:'2026-12-17',book:'prior-manager-flight',hours100:50,rateCents:25000,costCents:12500}];
+ const request=newFlightRequest(root,managerAccount,policy);
+ assert.equal(request.before.fleet.HP_1579.bitacora_horas,undefined,'the Bitácora projection does not load unrelated aircraft histories');
+ assert.equal(request.before.school.students[0].registryFlights,undefined,'the Bitácora projection does not load unrelated student histories');
+ const saved=applyChanges(root,request.before,request.after,policy,managerAccount).data;
+ assert.equal(saved.fleet.HP_1579.bitacora_horas.length,2);assert.equal(saved.fleet.HP_1579.bitacora_horas[0].registryId,'prior-manager-flight');
+ assert.equal(saved.fleet.HP_1579.bitacora_tac.length,2);assert.equal(saved.fleet.HP_1579.bitacora_tac[0].registryId,'prior-manager-flight');
+ assert.equal(saved.fleet.HP_1579.bitacora_vencimientos.length,2);assert.equal(saved.fleet.HP_1579.bitacora_vencimientos[0].registryId,'prior-manager-flight');
+ assert.equal(saved.school.students[0].registryFlights.length,2);assert.equal(saved.school.students[0].registryFlights[0].registryId,'prior-manager-flight');
+ assert.equal(saved.school.registry.entries.filter(entry=>entry.id==='prior-manager-flight').length,1);
 });
 
 test('la creación de una bitácora de otro piloto y una alteración de estado de aeronave se rechazan',()=>{

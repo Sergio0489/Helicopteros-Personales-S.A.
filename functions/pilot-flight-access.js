@@ -30,7 +30,7 @@ function aircraftContext(data){
  // Read-only values used by the flight form to calculate a new flight. Keep
  // this projection small; aircraft identity, status and maintenance remain
  // behind their own page permissions.
- const fields=['tac_anterior','tac_izq_anterior','tac_der_anterior','hobbs_anterior','horas_diarias','fecha_diaria','horas_acum_50','horas_acum_100','horas_totales','horas_limite','ciclos_totales','ciclos_limite','helice1_ciclos','helice2_ciclos','helice1_limite','helice2_limite','limite_motor','limite_helice','fecha_motor','fecha_helices','fecha_helice1','fecha_helice2','ultimo_venc_hv','ultimo_venc_fecha','ultimo_venc_registry_id'];
+ const fields=['tac_anterior','tac_izq_anterior','tac_izq_actual','tac_der_anterior','tac_der_actual','hobbs_anterior','hobbs_actual','horas_diarias','fecha_diaria','horas_acum_50','horas_acum_100','horas_totales','horas_limite','ciclos_totales','ciclos_limite','helice1_ciclos','helice2_ciclos','helice1_limite','helice2_limite','limite_motor','limite_helice','fecha_motor','fecha_helices','fecha_helice1','fecha_helice2','ultimo_venc_hv','ultimo_venc_fecha','ultimo_venc_registry_id'];
  const fleet={},ratesByKey=new Map(),ambiguous=new Set(),rates={};
  for(const [key,value] of Object.entries(data?.school?.rates||{})){
   const normalizedKey=aircraftKey(key);if(!normalizedKey)continue;
@@ -46,10 +46,10 @@ function aircraftContext(data){
  return {fleet,rates};
 }
 
-const flightAircraftFields=new Set('tac_anterior tac_izq_anterior tac_der_anterior hobbs_anterior horas_diarias fecha_diaria horas_acum_50 horas_acum_100 horas_totales horas_limite ciclos_totales ciclos_limite helice1_ciclos helice2_ciclos fecha_motor fecha_helices fecha_helice1 fecha_helice2 ultimo_venc_hv ultimo_venc_fecha ultimo_venc_registry_id bitacora_horas bitacora_tac bitacora_vencimientos'.split(' '));
+const flightAircraftFields=new Set('tac_anterior tac_izq_anterior tac_der_anterior hobbs_anterior tac_izq_actual tac_der_actual hobbs_actual horas_diarias fecha_diaria horas_acum_50 horas_acum_100 horas_totales horas_limite ciclos_totales ciclos_limite helice1_ciclos helice2_ciclos fecha_motor fecha_helices fecha_helice1 fecha_helice2 ultimo_venc_hv ultimo_venc_fecha ultimo_venc_registry_id bitacora_horas bitacora_tac bitacora_vencimientos'.split(' '));
 const linkedFlightFields=new Set('id registryId observation operationType book pilot pilotId origin destinations fee date aircraft equipmentKind hours100 timeOnGround100 rateCents costCents instructor note createdAt'.split(' '));
 const entryFields=new Set('id observation operationType aircraftBefore aircraftPreviousTacId aircraft equipmentKind book bookStatus timeOnGround100 date pilot pilotId copilot copilotId personId personKind personName courseId origin destinations cancellationReason createdAt modifications tacPrevious100 tacCurrent100 aircraftHours100 tacLeftPrevious100 tacLeftCurrent100 tacLeftHours100 tacRightPrevious100 tacRightCurrent100 tacRightHours100 hobbsPrevious100 hobbsCurrent100 hobbsHours100 hobbsMeasuredHours100 hobbsAccountingSource hours100 rateCents costCents charge paxOut paxBack'.split(' '));
-const aircraftBeforeFields=new Set('tac_anterior tac_izq_anterior tac_der_anterior hobbs_anterior horas_diarias fecha_diaria horas_acum_50 horas_acum_100 ciclos_totales ciclos_limite helice1_ciclos helice2_ciclos fecha_motor fecha_helices fecha_helice1 fecha_helice2 ultimo_venc_hv ultimo_venc_fecha ultimo_venc_registry_id'.split(' '));
+const aircraftBeforeFields=new Set('tac_anterior tac_izq_anterior tac_der_anterior hobbs_anterior tac_izq_actual tac_der_actual hobbs_actual horas_diarias fecha_diaria horas_acum_50 horas_acum_100 ciclos_totales ciclos_limite helice1_ciclos helice2_ciclos fecha_motor fecha_helices fecha_helice1 fecha_helice2 ultimo_venc_hv ultimo_venc_fecha ultimo_venc_registry_id'.split(' '));
 const fleetKey=value=>String(value||'').replace(/[^a-z0-9]/gi,'').toUpperCase();
 function flightContext(before,after,data,account){
  if(account?.role!=='Piloto')return null;
@@ -70,6 +70,22 @@ function flightContext(before,after,data,account){
   if(!['RPA','SIMULADOR'].includes(fleetKey(entry.aircraft))&&!Object.keys(data?.fleet||{}).some(key=>fleetKey(key)===fleetKey(entry.aircraft)))throw Error('La aeronave no está disponible para esta bitácora.');
  }
  return {entry,entryId:String(entry.id),entryIndex:nextRows.indexOf(entry),aircraftKey:fleetKey(entry.aircraft),pilotId:String(entry.pilotId),personKind:String(entry.personKind||''),personId:String(entry.personId||''),courseId:String(entry.courseId||''),account};
+}
+function logbookWriteContext(before,after,data,account){
+ const pilotContext=flightContext(before,after,data,account);if(pilotContext||account?.role==='Piloto')return pilotContext;
+ const oldRows=list(before?.school?.registry?.entries),nextRows=list(after?.school?.registry?.entries),oldById=new Map(oldRows.map(entry=>[String(entry?.id||''),entry]));
+ const added=nextRows.filter(entry=>entry?.id&&!oldById.has(String(entry.id)));if(!added.length)return null;
+ for(const old of oldRows){const now=nextRows.find(entry=>String(entry?.id||'')===String(old?.id||''));if(!now||JSON.stringify(old)!==JSON.stringify(now))throw Error('Guarda la bitácora nueva por separado de otras correcciones.');}
+ if(added.length!==1)throw Error('Guarda una sola bitácora por operación.');
+ const entry=added[0];if(list(data?.school?.registry?.entries).some(old=>String(old?.id||'')===String(entry.id)))throw Error('La bitácora ya existe. Actualiza la página antes de volver a guardar.');
+ if(Object.keys(entry).some(key=>!entryFields.has(key))||entry.aircraftBefore&&Object.keys(entry.aircraftBefore).some(key=>!aircraftBeforeFields.has(key))||Array.isArray(entry.modifications)&&entry.modifications.length)throw Error('La bitácora contiene campos que no forman parte del registro de vuelo.');
+ if(entry.bookStatus==='flown'){
+  const people=entry.personKind==='student'?list(data?.school?.students):list(data?.school?.registry?.clients),person=people.find(row=>String(row?.id||'')===String(entry.personId||''));
+  if(!person)throw Error('El expediente del estudiante o cliente no está disponible para esta bitácora.');
+  if(entry.courseId&&!list(person.courses).some(course=>String(course?.id||'')===String(entry.courseId)))throw Error('El curso vinculado cambió. Actualiza la página e inténtalo de nuevo.');
+  if(!['RPA','SIMULADOR'].includes(fleetKey(entry.aircraft))&&!Object.keys(data?.fleet||{}).some(key=>fleetKey(key)===fleetKey(entry.aircraft)))throw Error('La aeronave no está disponible para esta bitácora.');
+ }
+ return {entry,entryId:String(entry.id),entryIndex:nextRows.indexOf(entry),aircraftKey:fleetKey(entry.aircraft),pilotId:String(entry.pilotId||''),personKind:String(entry.personKind||''),personId:String(entry.personId||''),courseId:String(entry.courseId||''),account};
 }
 function linkedArrayPath(path,data,context){
  const c=context;if(!c||!c.entry||!['student','client'].includes(c.personKind))return false;
@@ -165,7 +181,7 @@ function validatePilotFlightMutation(before,after,context){
  const delta=entryHundred(entry.aircraftHours100);if(delta===null||delta<=0)throw Error('Las horas de la aeronave no son válidas.');
  const dual=['tacLeftPrevious100','tacLeftCurrent100','tacRightPrevious100','tacRightCurrent100','hobbsPrevious100','hobbsCurrent100'].every(key=>entryHundred(entry[key])!==null);
  const leftDelta=dual?entry.tacLeftCurrent100-entry.tacLeftPrevious100:delta,rightDelta=dual?entry.tacRightCurrent100-entry.tacRightPrevious100:delta,hobbsDelta=dual?entry.hobbsCurrent100-entry.hobbsPrevious100:delta;
- if(dual){for(const [key,previous,current]of [['tac_izq_anterior',entry.tacLeftPrevious100,entry.tacLeftCurrent100],['tac_der_anterior',entry.tacRightPrevious100,entry.tacRightCurrent100],['hobbs_anterior',entry.hobbsPrevious100,entry.hobbsCurrent100]]){const stored=aircraftAmount100(old[key]);if(old[key]!=null&&old[key]!==''&&stored!==previous)throw Error('El TAC cambió desde que abriste la bitácora. Actualiza la página.');assertAircraftAmount(updated[key],current,'la lectura TAC');}}
+ if(dual){for(const [previousField,currentField,previous,current]of [['tac_izq_anterior','tac_izq_actual',entry.tacLeftPrevious100,entry.tacLeftCurrent100],['tac_der_anterior','tac_der_actual',entry.tacRightPrevious100,entry.tacRightCurrent100],['hobbs_anterior','hobbs_actual',entry.hobbsPrevious100,entry.hobbsCurrent100]]){const stored=aircraftAmount100(old[previousField]);if(old[previousField]!=null&&old[previousField]!==''&&stored!==previous)throw Error('El TAC cambió desde que abriste la bitácora. Actualiza la página.');assertAircraftAmount(updated[previousField],current,'la lectura TAC');if(updated[currentField]!=='')throw Error('Los campos temporales de lectura deben quedar vacíos después de registrar el vuelo.');}}
  else{
   const previous=entryHundred(entry.tacPrevious100),current=entryHundred(entry.tacCurrent100),stored=aircraftAmount100(old.tac_anterior);
   if(previous===null||current===null||current-previous!==delta||old.tac_anterior!=null&&old.tac_anterior!==''&&stored!==previous)throw Error('El TAC cambió desde que abriste la bitácora. Actualiza la página.');
@@ -224,4 +240,4 @@ function applyPilotRates(before,after,account){
  }
 }
 
-module.exports={matchedPilot,owns,ownsNewEntry,aircraftContext,flightContext,allowsPilotPath,appendedFlightArray,appendedRegistryEntry,assertOwnedMutation,applyPilotRates,validatePilotFlightMutation};
+module.exports={matchedPilot,owns,ownsNewEntry,aircraftContext,flightContext,logbookWriteContext,allowsPilotPath,appendedFlightArray,appendedRegistryEntry,assertOwnedMutation,applyPilotRates,validatePilotFlightMutation};
