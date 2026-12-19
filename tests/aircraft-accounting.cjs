@@ -52,6 +52,51 @@ test('calcula obligaciones ficticias del mes y asigna pagos primero a gastos men
  assert.throws(()=>accounting.validateAndProtect(data,after),/prioridad/i);
 });
 
+test('asigna gastos fijos y mensuales a cada servicio sin cambiar los gastos compartidos históricos',()=>{
+ const data=sample(),record=data.school.rates['HP-1907'];
+ record.accounting.fixedExpenses.push({id:'fixed-instruction',name:'Combustible instrucción',amountCents:500,serviceType:'instruction'},{id:'fixed-charter',name:'Combustible chárter',amountCents:300,serviceType:'charter'});
+ record.accounting.monthlyExpenses.push({id:'monthly-demo',name:'Seguro Demo',amountCents:4000,serviceType:'demo'});
+ data.school.registry.entries[0].serviceType='instruction';data.school.registry.entries[1].serviceType='charter';
+ const result=accounting.obligationRows(data,'HP-1907','2026-12'),byService=Object.fromEntries(result.serviceSummaries.map(row=>[row.serviceType,row]));
+ assert.deepEqual([byService.instruction.flightHours100,byService.instruction.revenueCents,byService.instruction.fixedPerHourCents,byService.instruction.fixedCostCents],[100,22000,1500,1500]);
+ assert.deepEqual([byService.charter.flightHours100,byService.charter.revenueCents,byService.charter.fixedPerHourCents,byService.charter.fixedCostCents],[50,15000,1300,650]);
+ assert.equal(byService.demo.monthlyExpenseCents,4000);
+ assert.equal(result.fixedCostCents,2150);
+ assert.equal(result.obligations.find(row=>row.id==='monthly:2026-12:monthly-1').serviceType,null);
+ assert.equal(result.obligations.find(row=>row.id==='monthly:2026-12:monthly-demo').serviceType,'demo');
+});
+
+test('rechaza gastos asignados a un tipo de servicio desconocido',()=>{
+ const before=sample(),after=structuredClone(before);after.school.rates['HP-1907'].accounting.fixedExpenses[0].serviceType='unknown';
+ assert.throws(()=>accounting.validateAndProtect(before,after),/gastos configurados/i);
+});
+
+test('carga una sola vez los gastos de Instrucción en los seis monomotores y conserva los demás datos',()=>{
+ const school={rates:{}},first=accounting.applyInstructionExpenseDefaults(school);
+ assert.deepEqual(first,{aircraftCount:6,changedAircraft:6,changedRows:30});
+ for(const reg of accounting.MONOMOTOR_REGISTRATIONS){
+  const record=school.rates[reg],fixed=record.accounting.fixedExpenses,monthly=record.accounting.monthlyExpenses;
+  assert.deepEqual(fixed.map(row=>[row.name,row.amountCents,row.serviceType]),[['Fuel',7910,'instruction'],['Piloto',3000,'instruction'],['BL',1000,'instruction']]);
+  assert.deepEqual(monthly.map(row=>[row.name,row.amountCents,row.serviceType]),[['Hangar',58300,'instruction'],['Mantenimiento',142500,'instruction']]);
+ }
+ assert.deepEqual(accounting.applyInstructionExpenseDefaults(school),{aircraftCount:6,changedAircraft:0,changedRows:0});
+});
+
+test('reclasifica los nombres coincidentes sin duplicarlos y bloquea nombres ambiguos',()=>{
+ const school={rates:{'HP-1784':{accounting:{fixedExpenses:[{id:'fuel-existing',name:'fuel',amountCents:1},{id:'other',name:'Gasto compartido',amountCents:250}],monthlyExpenses:[{id:'hangar-existing',name:'HANGAR',amountCents:2}],payments:[{id:'payment-existing'}]}}}};
+ const result=accounting.applyInstructionExpenseDefaults(school),accountingRecord=school.rates['HP-1784'].accounting;
+ assert.equal(result.changedAircraft,6);assert.equal(result.changedRows,30);
+ assert.equal(accountingRecord.fixedExpenses.find(row=>row.id==='fuel-existing').amountCents,7910);
+ assert.equal(accountingRecord.fixedExpenses.find(row=>row.id==='fuel-existing').serviceType,'instruction');
+ assert.equal(accountingRecord.monthlyExpenses.some(row=>row.id==='fuel-existing'),false);
+ assert.equal(accountingRecord.monthlyExpenses.find(row=>row.id==='hangar-existing').amountCents,58300);
+ assert.equal(accountingRecord.fixedExpenses.find(row=>row.id==='other').amountCents,250);
+ assert.deepEqual(accountingRecord.payments,[{id:'payment-existing'}]);
+ const ambiguous={rates:{'HP-1784':{accounting:{fixedExpenses:[{id:'a',name:'Fuel',amountCents:1},{id:'b',name:' fuel ',amountCents:2}]}}}},before=structuredClone(ambiguous);
+ assert.throws(()=>accounting.applyInstructionExpenseDefaults(ambiguous),/gastos duplicados/i);
+ assert.deepEqual(ambiguous,before);
+});
+
 test('rechaza tarifas inválidas y protege la auditoría de pagos existentes',()=>{
  const data=sample(),invalid=structuredClone(data);
  invalid.school.rates['HP-1907'].serviceRatesCents.exam=-1;
