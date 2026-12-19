@@ -30,7 +30,7 @@ function testCostProjectionIsDefaultDeny(){
 }
 
 function testSecurityDashboardAssetUsesFreshCacheKey(){
- const cacheKey='20261211-realtime-egress-1',cloudCacheKey='20261219-pilot-logbook-context-1',roleLoaderKey='20261219-pilot-logbook-context-1';
+ const cacheKey='20261211-realtime-egress-1',cloudCacheKey='20261219-aircraft-expense-service-1',registrationCacheKey='20261219-pilot-logbook-context-1',roleLoaderKey='20261219-pilot-logbook-context-1';
  const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
  const cloud=fs.readFileSync(path.join(__dirname,'../cloud.js'),'utf8');
  const loader=fs.readFileSync(path.join(__dirname,'../role-main-view.js'),'utf8');
@@ -40,7 +40,7 @@ function testSecurityDashboardAssetUsesFreshCacheKey(){
  assert.match(cloud,new RegExp(`inventory-ui\\.js\\?v=${cacheKey}`));
  assert.match(loader,new RegExp(`'dashboard\\.js':'${cacheKey}'`));
  assert.match(loader,new RegExp(`'inventory-ui\\.js':'${cacheKey}'`));
- assert.match(loader,new RegExp(`'registro\\.js':'${cloudCacheKey}'`));
+ assert.match(loader,new RegExp(`'registro\\.js':'${registrationCacheKey}'`));
 }
 
 function testNoCostPermissionCanCreatePieceButCannotWriteCost(){
