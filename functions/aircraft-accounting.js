@@ -1,0 +1,76 @@
+'use strict';
+
+const SERVICE_TYPES=['instruction','charter','partner','demo','exam'];
+const list=value=>Array.isArray(value)?value:[];
+const aircraftKey=value=>String(value||'').replace(/[^a-z0-9]/gi,'').toUpperCase();
+const validCents=value=>Number.isSafeInteger(value)&&value>=0&&value<=1000000000;
+const validDate=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T12:00:00Z'))&&new Date(value+'T12:00:00Z').toISOString().slice(0,10)===value;
+const validPeriod=value=>typeof value==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(value);
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+
+function rateRecord(data,registration){
+ const key=aircraftKey(registration),matches=Object.entries(data?.school?.rates||{}).filter(([name])=>aircraftKey(name)===key);
+ return matches.length===1?matches[0][1]:null;
+}
+function configuredRate(data,registration,serviceType='instruction'){
+ const record=rateRecord(data,registration),service=SERVICE_TYPES.includes(serviceType)?serviceType:'instruction';
+ const raw=record?.serviceRatesCents?.[service]??(service==='instruction'?record?.cents:undefined);if(raw===undefined||raw===null)return null;
+ const value=Number(raw);return Number.isSafeInteger(value)&&value>=0&&value<=100000000?value:null;
+}
+function obligationRows(data,registration,period){
+ if(!validPeriod(period))throw Error('El mes contable no es válido.');
+ const start=period+'-01',end=new Date(Date.UTC(Number(period.slice(0,4)),Number(period.slice(5,7)),0)).toISOString().slice(0,10),record=rateRecord(data,registration)||{},accounting=record.accounting||{};
+ const fixed=list(accounting.fixedExpenses).filter(row=>String(row?.name||'').trim()&&validCents(row.amountCents));
+ const monthly=list(accounting.monthlyExpenses).filter(row=>String(row?.name||'').trim()&&validCents(row.amountCents));
+ const entries=list(data?.school?.registry?.entries).filter(row=>aircraftKey(row?.aircraft)===aircraftKey(registration)&&row.bookStatus==='flown'&&!row.voidedAt&&!row.deletedAt&&typeof row.date==='string'&&row.date>=start&&row.date<=end);
+ const flightHours100=entries.reduce((sum,row)=>sum+(Number.isSafeInteger(Number(row.hours100))&&Number(row.hours100)>0?Number(row.hours100):0),0);
+ const revenueCents=entries.reduce((sum,row)=>sum+(row.charge===true&&validCents(row.costCents)?row.costCents:0),0);
+ const fixedPerHourCents=fixed.reduce((sum,row)=>sum+row.amountCents,0),fixedCostCents=Math.round(flightHours100*fixedPerHourCents/100);
+ const rows=monthly.map((row,index)=>({id:'monthly:'+period+':'+row.id,label:row.name,kind:'monthly',amountCents:row.amountCents,sort:'0:'+String(index).padStart(6,'0')}));
+ const maintenance=list(data?.inventory?.movements).filter(row=>{const date=String(row?.issuedAt||row?.occurredAt||'').slice(0,10);return row?.type==='issue'&&aircraftKey(row.aircraft)===aircraftKey(registration)&&validDate(date)&&date>=start&&date<=end;});
+ let unknownMaintenanceCosts=0;
+ for(const row of maintenance){if(!validCents(row.costCents)){unknownMaintenanceCosts++;continue;}const date=String(row.issuedAt||row.occurredAt||'').slice(0,10);rows.push({id:'inventory:'+row.id,label:String(row.description||row.code||'Pieza de Inventario'),kind:'maintenance',amountCents:row.costCents,sort:'1:'+date+':'+row.id});}
+ for(const row of list(accounting.maintenanceExpenses).filter(row=>!row.voidedAt&&validDate(row.date)&&row.date>=start&&row.date<=end&&String(row.name||'').trim()&&validCents(row.amountCents)))rows.push({id:'extra:'+row.id,label:row.name,kind:'maintenance',amountCents:row.amountCents,sort:'1:'+row.date+':'+row.id});
+ rows.sort((a,b)=>a.sort.localeCompare(b.sort,'en',{numeric:true}));
+ return {period,flightHours100,revenueCents,fixedPerHourCents,fixedCostCents,unknownMaintenanceCosts,obligations:rows};
+}
+function paymentAllocations(data,registration,period,amountCents,existingPayments=[]){
+ if(!validCents(amountCents)||amountCents<=0)throw Error('El monto del pago debe ser mayor que cero.');
+ const summary=obligationRows(data,registration,period),paid=new Map();
+ for(const payment of existingPayments)if(payment?.period===period)for(const allocation of list(payment.allocations))paid.set(allocation.obligationId,(paid.get(allocation.obligationId)||0)+Number(allocation.amountCents||0));
+ let left=amountCents;const allocations=[];
+ for(const row of summary.obligations){const due=Math.max(0,row.amountCents-(paid.get(row.id)||0));if(!due||!left)continue;const take=Math.min(due,left);allocations.push({obligationId:row.id,amountCents:take});left-=take;}
+ if(left)throw Error('El pago supera los gastos pendientes del mes.');
+ return allocations;
+}
+function validateAndProtect(before,after){
+ const beforeRates=before?.school?.rates||{},afterRates=after?.school?.rates||{};
+ for(const [reg,record]of Object.entries(afterRates)){
+  const services=record?.serviceRatesCents;
+  if(services!==undefined&&(!services||typeof services!=='object'||Array.isArray(services)||Object.keys(services).some(type=>!SERVICE_TYPES.includes(type)||!validCents(services[type])||services[type]>100000000)))throw Error('La tarifa por tipo de servicio de '+reg+' no es válida.');
+  const accounting=record?.accounting||{};
+  for(const kind of ['fixedExpenses','monthlyExpenses'])if(accounting[kind]!==undefined){const rows=list(accounting[kind]),ids=new Set();for(const row of rows){if(!row||typeof row.id!=='string'||!row.id||ids.has(row.id)||!String(row.name||'').trim()||!validCents(row.amountCents))throw Error('Revisa los gastos configurados para '+reg+'.');ids.add(row.id);}}
+ }
+ for(const reg of new Set([...Object.keys(beforeRates),...Object.keys(afterRates)])){
+  const oldRecord=beforeRates[reg]||{};
+  const next=afterRates[reg]||{},oldAccounting=oldRecord?.accounting||{},nextAccounting=next.accounting||{};
+  const oldPayments=list(oldAccounting.payments),nextPayments=list(nextAccounting.payments);
+  if(nextPayments.length<oldPayments.length||oldPayments.some((row,index)=>!same(row,nextPayments[index])))throw Error('El historial de pagos de aeronaves es inalterable.');
+  const oldMaintenance=list(oldAccounting.maintenanceExpenses),nextMaintenance=list(nextAccounting.maintenanceExpenses);
+  if(nextMaintenance.length<oldMaintenance.length||oldMaintenance.some((row,index)=>!same(row,nextMaintenance[index])))throw Error('Los gastos adicionales de mantenimiento se conservan como auditoría.');
+  const ids=new Set(oldPayments.map(row=>String(row?.id||'')));
+  for(const payment of nextPayments.slice(oldPayments.length)){
+   if(!payment||typeof payment.id!=='string'||!payment.id||ids.has(payment.id)||!validPeriod(payment.period)||!validDate(payment.date)||payment.date.slice(0,7)!==payment.period||!validCents(payment.amountCents)||payment.amountCents<=0||!Array.isArray(payment.allocations))throw Error('El registro de pago de la aeronave no es válido.');
+   const expected=paymentAllocations(after,reg,payment.period,payment.amountCents,nextPayments.slice(0,nextPayments.indexOf(payment)));
+   if(!same(payment.allocations,expected))throw Error('El pago no respeta la prioridad de gastos mensuales antes de mantenimiento.');
+   ids.add(payment.id);
+  }
+  const seen=new Set(oldMaintenance.map(row=>String(row?.id||'')));
+  for(const row of nextMaintenance.slice(oldMaintenance.length)){
+   if(!row||typeof row.id!=='string'||!row.id||seen.has(row.id)||!validDate(row.date)||!String(row.name||'').trim()||!validCents(row.amountCents))throw Error('El gasto adicional de mantenimiento no es válido.');
+   seen.add(row.id);
+  }
+ }
+}
+
+module.exports={SERVICE_TYPES,aircraftKey,configuredRate,obligationRows,paymentAllocations,validateAndProtect,validCents,validDate,validPeriod};

@@ -42,7 +42,7 @@ function fixture() {
     email: `client${i}@example.test`, flights: [], payments: [],
   }));
   return { fleet: {}, pilotos: pilots, itinerarios: [], school: {
-    version: 1, students, rates: { Simulador: { cents: 9000 } }, intakes: [], brochureUrl: '',
+    version: 1, students, rates: { Simulador: { cents: 9000 }, 'HP-1784': { cents: 9000 } }, intakes: [], brochureUrl: '',
     registry: { entries: [], clients, destinations: [] }, paymentReceipts: [],
   } };
 }
@@ -159,7 +159,7 @@ for(const width of [1440,390])test(`Aircraft TAC hundredths, flight tenths and o
  await page.locator('#registro-form [name=pilot]').fill('Zulu Piloto');
  await page.locator('#registro-form [name=person]').fill('Zulema Estudiante');
  await page.locator('#registro-form [name=hours]').fill('1.3');assert.equal(await page.locator('#registro-form [name=hours]').evaluate(e=>e.checkValidity()),true);
- await page.locator('#registro-form [name=rate]').fill('90.00');
+ assert.equal(await page.inputValue('#registro-form [name=rate]'),'90.00','The aircraft tariff is loaded from the saved rate');
  await page.locator('#registro-form [type=submit]').click();
  await page.locator('.registro-confirm [data-confirm]').click();
  await page.waitForFunction(()=>writes.length===4);

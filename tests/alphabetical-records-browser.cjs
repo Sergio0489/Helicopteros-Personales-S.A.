@@ -42,7 +42,7 @@ function fixture() {
     email: `client${i}@example.test`, flights: [], payments: [],
   }));
   return { fleet: {}, pilotos: pilots, itinerarios: [], school: {
-    version: 1, students, rates: { Simulador: { cents: 9000 } }, intakes: [], brochureUrl: '',
+    version: 1, students, rates: { Simulador: { cents: 9000, serviceRatesCents: { instruction: 9000, charter: 9000, partner: 9000, demo: 9000, exam: 0 } } }, intakes: [], brochureUrl: '',
     registry: { entries: [], clients, destinations: [] }, paymentReceipts: [],
   } };
 }
@@ -306,7 +306,8 @@ test('Linked flight corrections preserve person/course IDs after alphabetical se
       const person = kind === 'student' ? previewData.school.students[i] : previewData.school.registry.clients[i];
       const result = Registro.math.prepareRegistration(previewData, {
         aircraft: 'Simulador', book: `${kind}-${i}`, date: '19/10/2026', pilot: 'Beatriz Piloto',
-        person: person.name, operationType: kind === 'student' ? 'instruction' : 'charter',
+        // This test verifies the linked record after sorting; Simulador only supports instruction pricing.
+        person: person.name, operationType: 'instruction',
         origin: 'Prueba', destinations: ['Prueba'], hours: '1.0', rate: '90.00', charge: 'on', out: '0', back: '0',
       }, `entry-${kind}-${i}`);
       previewData = result.next;
