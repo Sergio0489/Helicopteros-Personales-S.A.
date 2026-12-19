@@ -6,7 +6,7 @@ const {getDatabase}=require('firebase-admin/database');
 initializeApp();
 const {policyFor,visiblePages,projectPage}=require('./access');
 const {nativeView}=require('./native-view');
-const {boxView}=require('./box-view');
+const {boxView,homeSearchIndex}=require('./box-view');
 const {applyChanges}=require('./box-write');
 const {randomUUID}=require('node:crypto');
 const saveRecovery=require('./director-save-recovery');
@@ -285,6 +285,9 @@ exports.accountRegistration=onRequest({region:'us-central1',memory:'512MiB',cors
   const data=root?.payload?JSON.parse(root.payload):{};
   const policy=policyFor(data,account),pages=visiblePages(policy);
   if(req.body.page&&!pages.some(p=>p.id===req.body.page)){res.status(403).json({error:'No tienes permiso para consultar esta página.'});return;}
+  if(req.body.purpose==='home-search'){
+   res.json({prospectAccess:prospectScope,mode:'box-permissions',role:account?.role||'Estudiante',name:account?.profile?.name||user.displayName||'',pages,searchIndex:homeSearchIndex(data,account,policy)});return;
+  }
   res.json({prospectAccess:prospectScope,mode:'box-permissions',role:account?.role||'Estudiante',name:account?.profile?.name||user.displayName||'',pages,native:req.body.page&&req.body.layout==='main'?{...boxView(data,account,policy,req.body.page),operation:root.operation,uid:user.uid}:null,page:req.body.page&&req.body.layout!=='main'?projectPage(boxView(data,account,policy,req.body.page).data,account,policy,req.body.page):null});return;
  }
  if(action==='box-save'){

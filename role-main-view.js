@@ -264,19 +264,9 @@
   async function searchIndex(){
    if(searchCache&&Date.now()-searchAt<60000)return searchCache;searchAt=Date.now();
    searchCache=(async()=>{
-    const candidate=result.pages.find(p=>p.id!=='horario')||result.pages[0];if(!candidate)return [];
-    const fresh=await AccountRegistration.api('access',{page:candidate.id,layout:'main'});
-    if(!fresh.native)throw Error('Actualiza la aplicación para consultar la búsqueda.');
-    const pages=fresh.pages.filter(p=>result.pages.some(old=>old.id===p.id));
-    let rows=HomeSearchModel.build(fresh.native.data,{pages,policy:fresh.native.policy});
-    const itinerary=['planner','calendar','flights'].some(id=>HPBoxes.permissions(fresh.native.policy,'itinerario',id).view);
-    if(candidate.id!=='horario'&&pages.some(p=>p.id==='horario')&&!itinerary){
-     const schedule=await AccountRegistration.api('access',{page:'horario',layout:'main'});
-     const allowed=new Set(schedule.pages.map(p=>p.id));rows=rows.filter(r=>allowed.has(r.page));
-     const extra=HomeSearchModel.build(schedule.native.data,{pages:schedule.pages.filter(p=>p.id==='horario'&&pages.some(old=>old.id===p.id)),policy:schedule.native.policy});
-     rows=[...new Map([...rows,...extra].map(r=>[r.key,r])).values()];
-    }
-    return rows;
+    const fresh=await AccountRegistration.api('access',{purpose:'home-search'});
+    if(!Array.isArray(fresh.searchIndex))throw Error('Actualiza la aplicación para consultar la búsqueda.');
+    return fresh.searchIndex;
    })().catch(e=>{searchCache=null;throw e;});return searchCache;
   }
   const ready=new Promise((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});

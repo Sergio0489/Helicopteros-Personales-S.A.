@@ -3,6 +3,7 @@ const {catalog,permissions,normalize,aircraftAllowed}=require('./boxes');
 const {boxFor,allowed}=require('./box-write');
 const {nativeView}=require('./native-view');
 const {report:monthlyReport}=require('./monthly-winners');
+const {visiblePages}=require('./access');
 const clone=v=>JSON.parse(JSON.stringify(v));
 function filterTree(value,path,data,test){
  if(value===null||typeof value!=='object')return test(path)?value:undefined;
@@ -49,8 +50,16 @@ function boxView(data,account,rawPolicy,page){
   sources.school.paymentReceipts=(sources.school.paymentReceipts||[]).filter(r=>r.personKey===own);
   sources.school.balanceAlertDismissals=Object.fromEntries(Object.entries(sources.school.balanceAlertDismissals||{}).filter(([key])=>key===own));
  }
+ // Inicio needs the same explicitly authorized, minimal fields as the pages
+ // exposed by the user's role so its local search can index those pages.
+ // Other pages may receive only cross-page context already projected above.
  const visible=filterTree(sources,[],sources,path=>{const pair=boxFor(path,sources);return pair?.[0]===page?allowed(policy,path,sources,'view'):projectedPath(fine,sources,path);})||{};
  return {...base,data:merge(fine,visible),policy,boxes:policy[page]?.boxes||{},editable:Object.values(policy[page]?.boxes||{}).some(b=>b.edit)};
 }
-module.exports={boxView};
+function homeSearchIndex(data,account,rawPolicy){
+ const policy=normalize(rawPolicy),pages=visiblePages(policy);let projection={};
+ for(const {id}of pages)projection=merge(projection,boxView(data,account,policy,id).data);
+ return require('../home-search-model').build(projection,{pages,policy});
+}
+module.exports={boxView,homeSearchIndex};
 
