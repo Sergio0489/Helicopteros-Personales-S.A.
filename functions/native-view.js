@@ -67,10 +67,12 @@ function nativeView(data,account,policy,page){
    if(permissions(policy,'bitacora','form').view){
     const pilots=list(data.pilotos).filter(p=>account.role!=='Piloto'||String(p?.id||'')===currentPilotId);
     out.pilotos=pilots.map(p=>pick(p,'id nombre'));
-    const context=require('./pilot-flight-access').aircraftContext(data);
-    out.fleet=context.fleet;
-    out.school.rates=context.rates;
    }
+   // TAC and aircraft rates are minimal context required by Bitácora itself.
+   // A visible Bitácora page can use them without access to the Aeronaves page.
+   const context=require('./pilot-flight-access').aircraftContext(data);
+   out.fleet=context.fleet;
+   out.school.rates=context.rates;
   }
   const history=page==='estadisticas'||has('Historial de registros');
   const formContext=page==='bitacora'&&permissions(policy,'bitacora','form').view;
