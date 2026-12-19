@@ -2,6 +2,9 @@
 
 const test=require('node:test');
 const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const vm=require('node:vm');
 const accounting=require('../functions/aircraft-accounting');
 const pilotFlightAccess=require('../functions/pilot-flight-access');
 const honorarios=require('../functions/honorarios');
@@ -29,6 +32,14 @@ function sample(){
   ]}
  };
 }
+
+test('el módulo contable no colisiona con la función global aircraftKey del dashboard',()=>{
+ const dashboard=fs.readFileSync(path.join(__dirname,'../dashboard.js'),'utf8'),moduleSource=fs.readFileSync(path.join(__dirname,'../functions/aircraft-accounting.js'),'utf8');
+ const declaration=dashboard.match(/function aircraftKey\(reg\)\{[^}]+\}/)?.[0];assert.ok(declaration,'el dashboard debe conservar su helper aircraftKey');
+ const context={window:{},module:{exports:{}}};vm.runInNewContext(declaration+'\n'+moduleSource,context);
+ assert.equal(typeof context.window.HPAircraftAccounting?.applyInstructionExpenseDefaults,'function');
+ assert.equal(typeof context.module.exports.applyInstructionExpenseDefaults,'function');
+});
 
 test('resuelve las cinco tarifas por aeronave y mantiene el precio legado de instrucción',()=>{
  const data=sample();

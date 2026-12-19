@@ -1,3 +1,4 @@
+(function(root){
 'use strict';
 
 const SERVICE_TYPES=['instruction','charter','partner','demo','exam'];
@@ -125,4 +126,5 @@ function validateAndProtect(before,after){
 
 const api={SERVICE_TYPES,SERVICE_LABELS,MONOMOTOR_REGISTRATIONS,INSTRUCTION_EXPENSE_DEFAULTS,aircraftKey,configuredRate,applyInstructionExpenseDefaults,obligationRows,paymentAllocations,validateAndProtect,validCents,validDate,validPeriod};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
-if(typeof window!=='undefined')window.HPAircraftAccounting=api;
+if(root)root.HPAircraftAccounting=api;
+})(typeof window!=='undefined'?window:null);
