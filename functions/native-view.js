@@ -1,5 +1,6 @@
 'use strict';
 const {visiblePages}=require('./access');
+const {permissions,aircraftAllowed}=require('./boxes');
 const list=v=>Array.isArray(v)?v:[];
 const copy=v=>JSON.parse(JSON.stringify(v));
 const pick=(v,keys)=>Object.fromEntries(keys.split(' ').filter(k=>v?.[k]!==undefined).map(k=>[k,copy(v[k])]));
@@ -8,6 +9,7 @@ function nativeView(data,account,policy,page){
  if(!visiblePages(policy).some(p=>p.id===page))throw Error('No tienes permiso para consultar esta página.');
  data=require('./company').project(data);
  const areas=policy[page].areas,has=a=>areas[a]===true,s=data.school||{};
+ const currentPilotId=page==='bitacora'&&account.role==='Piloto'&&account.syncStatus==='matched'&&account.recordKind==='pilot'?String(account.recordId):'';
  const out={fleet:{},pilotos:[],itinerarios:[],undoFleet:{},school:{version:1,students:[],rates:{},intakes:[],registry:{clients:[],entries:[]}}};
  const students=list(s.students).filter(p=>account.role!=='Estudiante'||(account.syncStatus==='matched'&&account.recordKind==='student'&&p.id===account.recordId));
  const clients=list(s.registry?.clients).filter(p=>account.role!=='Estudiante'||(account.syncStatus==='matched'&&account.recordKind==='client'&&p.id===account.recordId));
@@ -50,14 +52,31 @@ function nativeView(data,account,policy,page){
   if(finance)out.school.registry.entries=entries.map(e=>pick(e,entryKeys+' costCents rateCents charge'));
  }
  if(page==='estadisticas'&&has('Estadísticas generales')){for(const [id,ac]of Object.entries(data.fleet||{}))out.fleet[id]=pick(ac,'bitacora_horas');}
+ if(page==='horario'){
+  const operationalFields='status estatus_label horas_acum_50 horas_acum_100 proxima_inspeccion ciclos_totales limite_motor ciclos_limite limite_helice helice1_ciclos helice1_limite helice2_ciclos helice2_limite emerg_salvavidas emerg_salvavidas_fechas emerg_extintor emerg_extintor_fechas emerg_flares emerg_flares_fechas emerg_botiquin emerg_botiquin_fechas';
+  const records=value=>Array.isArray(value)?value:value&&typeof value==='object'?Object.keys(value).sort().map(key=>value[key]):[];
+  for(const [id,aircraft]of Object.entries(data.fleet||{}))if(aircraftAllowed(policy,id.replace(/_/g,'-')))out.fleet[id]={...pick(aircraft,operationalFields),documentos:records(aircraft.documentos).map(doc=>pick(doc,'nombre vence'))};
+ }
+ if(page==='inventario')for(const id of Object.keys(data.fleet||{}))out.fleet[id]={};
  if(page==='honorarios')out.school.honorarios={};
  if(page==='bitacora'||page==='estadisticas'){
   if(page==='bitacora'){
-   out.school.students=students.map(p=>pick(p,'id name identity'));
-   out.school.registry.clients=clients.map(p=>pick(p,'id name identity'));
+   const formContext=permissions(policy,'bitacora','form').view;
+   out.school.students=students.map(p=>({...pick(p,'id name'),...(formContext?{courses:list(p.courses).map(course=>pick(course,'id type status state licenseDate'))}:{})}));
+   out.school.registry.clients=clients.map(p=>pick(p,'id name'));
+   if(permissions(policy,'bitacora','form').view){
+    const pilots=list(data.pilotos).filter(p=>account.role!=='Piloto'||String(p?.id||'')===currentPilotId);
+    out.pilotos=pilots.map(p=>pick(p,'id nombre'));
+    const context=require('./pilot-flight-access').aircraftContext(data);
+    out.fleet=context.fleet;
+    out.school.rates=context.rates;
+   }
   }
-  const info=page==='estadisticas'||has('Vuelos e instructores')||has('Historial de registros');
-  out.school.registry.entries=entries.map(e=>({...pick(e,info?entryKeys:'id date aircraft book voidedAt'),...(page==='bitacora'&&has('Tacómetros y horas')?pick(e,'tacPrevious100 tacCurrent100 aircraftHours100 tacLeftPrevious100 tacLeftCurrent100 tacLeftHours100 tacRightPrevious100 tacRightCurrent100 tacRightHours100 hobbsPrevious100 hobbsCurrent100 hobbsHours100 hours100'):{}),...(page==='bitacora'&&has('Cargos por servicios')?pick(e,'personName rateCents costCents charge'): {})}));
+  const history=page==='estadisticas'||has('Historial de registros');
+  const formContext=page==='bitacora'&&permissions(policy,'bitacora','form').view;
+  const contextKeys='id date aircraft book bookStatus pilot pilotId tacCurrent100 tacLeftCurrent100 tacRightCurrent100 hobbsCurrent100';
+  const ownsPilotFlight=page==='bitacora'&&account.role==='Piloto'?require('./pilot-flight-access').owns:null;
+  out.school.registry.entries=entries.map(e=>({...pick(e,history?entryKeys:formContext?contextKeys:'id date aircraft book voidedAt'),...(ownsPilotFlight?{pilotCanEdit:ownsPilotFlight(e,data,account)}:{}),...(page==='bitacora'&&has('Tacómetros y horas')?pick(e,'tacPrevious100 tacCurrent100 aircraftHours100 tacLeftPrevious100 tacLeftCurrent100 tacLeftHours100 tacRightPrevious100 tacRightCurrent100 tacRightHours100 hobbsPrevious100 hobbsCurrent100 hobbsHours100 hours100'):{}),...(page==='bitacora'&&has('Cargos por servicios')?pick(e,'personName rateCents costCents charge'): {})}));
  }
  if(page==='pagos'){
   const receipts=list(s.paymentReceipts).filter(r=>account.role!=='Estudiante'||ids.has(r.personKey));
@@ -88,7 +107,7 @@ function nativeView(data,account,policy,page){
    out.pilotos=list(data.pilotos).filter(p=>account.role!=='Piloto'||account.syncStatus==='matched'&&account.recordKind==='pilot'&&p.id===account.recordId).map(p=>({...pick(p,'nombre licencia instructorExpiry rpaInstructorExpiry medico charter escuela'),verificaciones:list(p.verificaciones).map(v=>pick(v,'nombre fecha'))}));
  }
 
- return {data:out,areas,schoolCertificates:true,notice:page==='pendientes'&&!has('Alertas de aeronaves')&&(!has('Alertas de pilotos')||account.role==='Estudiante')&&!has('Alertas de escuela')&&!has('Alertas de HP CHARTER')?'No hay una fuente de alertas disponible para las categorías autorizadas en este cargo.':null};
+ return {data:out,areas,currentPilotId,schoolCertificates:true,notice:page==='pendientes'&&!has('Alertas de aeronaves')&&(!has('Alertas de pilotos')||account.role==='Estudiante')&&!has('Alertas de escuela')&&!has('Alertas de HP CHARTER')?'No hay una fuente de alertas disponible para las categorías autorizadas en este cargo.':null};
 }
 module.exports={nativeView};
 

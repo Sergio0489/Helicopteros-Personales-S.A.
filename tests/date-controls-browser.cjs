@@ -156,7 +156,7 @@ for(const width of [1440,390])test(`Aircraft TAC hundredths, flight tenths and o
  await page.locator('#registro-form [name=current]').fill('101.22');
  assert.equal(await page.inputValue('#registro-form [name=hours]'),'1.3','1.03 × 1.275 rounds to tenths');
  assert.equal(await page.locator('[data-aircraft-hours]').innerText(),'1.03 h');
- await page.locator('#registro-form [name=pilot]').fill('Piloto de prueba');
+ await page.locator('#registro-form [name=pilot]').fill('Zulu Piloto');
  await page.locator('#registro-form [name=person]').fill('Zulema Estudiante');
  await page.locator('#registro-form [name=hours]').fill('1.3');assert.equal(await page.locator('#registro-form [name=hours]').evaluate(e=>e.checkValidity()),true);
  await page.locator('#registro-form [name=rate]').fill('90.00');

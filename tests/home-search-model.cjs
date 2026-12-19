@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const M=require('../home-search-model'),B=require('../functions/boxes'),{boxView}=require('../functions/box-view');
+const M=require('../home-search-model'),B=require('../functions/boxes'),{boxView,homeSearchIndex}=require('../functions/box-view');
 const grant=(page,ids)=>({[page]:{actions:{view:true},boxes:Object.fromEntries(ids.map(id=>[id,{view:true}]))}});
 test('Role priorities only reorder authorized pages; search handles accents, spaces and registration punctuation',()=>{
  const pages=['aeronaves','pagos','estudiantes'].map(id=>({id,name:M.catalog[id][0]}));assert.deepEqual(M.ordered(pages,'Contabilidad').map(p=>p.id),['pagos','estudiantes','aeronaves']);
@@ -10,6 +10,14 @@ test('Hidden pages, personal identifiers, receipts and aircraft fields never ent
  const policy=B.normalize({...grant('estudiantes',['account']),...grant('aeronaves',['status'])}),pages=[{id:'estudiantes'},{id:'aeronaves'}];
  const rows=M.build({fleet:{HP_1784:{serial:'HIDDEN-SERIAL',documentos:[{nombre:'HIDDEN-DOCUMENT'}]}},pilotos:[{nombre:'HIDDEN-PILOT'}],school:{students:[{id:'s',name:'Permitido',email:'hidden@example.test',identity:'HIDDEN-ID'}],paymentReceipts:[{id:'r',number:'HIDDEN-RECEIPT'}]}},{pages,policy});
  const text=JSON.stringify(rows);assert(!text.includes('HIDDEN'));assert(!text.includes('hidden@example'));assert.equal(M.search(rows,'Permitido').length,1);
+});
+test('Home search returns only compact results from explicitly permitted page projections',()=>{
+ const policy=B.normalize({...grant('estudiantes',['directory']),...grant('aeronaves',['identity'])});
+ const data={fleet:{HP_1784:{model:'Piper Warrior',serial:'SERIAL-ALLOWED',status:'operativo'}},pilotos:[{id:'p1',nombre:'PILOT-HIDDEN'}],itinerarios:[],school:{students:[{id:'s1',name:'Belén García',email:'PRIVATE-EMAIL'}],registry:{clients:[],entries:[]},paymentReceipts:[{number:'PRIVATE-RECEIPT'}]}};
+ const rows=homeSearchIndex(data,{role:'Gerente',uid:'test'},policy),text=JSON.stringify(rows);
+ assert.equal(M.search(rows,'belen garcia')[0]?.kind,'student');assert.equal(M.search(rows,'HP1784')[0]?.kind,'aircraft');
+ assert(!text.includes('PILOT-HIDDEN'));assert(!text.includes('PRIVATE-EMAIL'));assert(!text.includes('PRIVATE-RECEIPT'));
+ assert(rows.every(row=>Object.keys(row).sort().join(',')==='detail,key,kind,page,target,terms,title'));
 });
 test('Student search uses the server-matched dossier and schedule respects permitted aircraft and crew visibility',()=>{
  const policy=B.normalize({...grant('estudiantes',['account']),...grant('horario',['schedule'])});policy.horario.aircraft={mode:'selected',registrations:['HP1784']};

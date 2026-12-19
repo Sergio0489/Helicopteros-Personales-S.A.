@@ -5,7 +5,7 @@
  const safeJSON=v=>JSON.stringify(v).replace(/</g,'\\u003c');
  async function asset(path){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
-  try{const versions={'dashboard.js':'20261211-realtime-egress-1','inventory-ui.js':'20261211-realtime-egress-1','functions/inventory-catalog.js':'20261211-realtime-egress-1','functions/boxes.js':'20261211-realtime-egress-1','home-search-model.js':'20261211-realtime-egress-1','home-ui.js':'20261211-realtime-egress-1'};const assetVersion=versions[path];const r=await fetch(path+'?native=20261211-realtime-egress-1'+(assetVersion?'&asset='+assetVersion:''),{signal:controller.signal});if(!r.ok)throw Error('No se pudo cargar '+path+'.');return await r.text();}
+  try{const versions={'dashboard.js':'20261211-realtime-egress-1','inventory-ui.js':'20261211-realtime-egress-1','functions/inventory-catalog.js':'20261211-realtime-egress-1','functions/boxes.js':'20261211-realtime-egress-1','home-search-model.js':'20261211-realtime-egress-1','home-ui.js':'20261211-realtime-egress-1','registro.js':'20261219-pilot-logbook-context-1'};const assetVersion=versions[path];const r=await fetch(path+'?native=20261211-realtime-egress-1'+(assetVersion?'&asset='+assetVersion:''),{signal:controller.signal});if(!r.ok)throw Error('No se pudo cargar '+path+'.');return await r.text();}
   catch(e){if(e.name==='AbortError')throw Error('La carga del diseño tardó demasiado. Intenta actualizar.');throw e;}
   finally{clearTimeout(timer);}
  }
@@ -264,19 +264,9 @@
   async function searchIndex(){
    if(searchCache&&Date.now()-searchAt<60000)return searchCache;searchAt=Date.now();
    searchCache=(async()=>{
-    const candidate=result.pages.find(p=>p.id!=='horario')||result.pages[0];if(!candidate)return [];
-    const fresh=await AccountRegistration.api('access',{page:candidate.id,layout:'main'});
-    if(!fresh.native)throw Error('Actualiza la aplicación para consultar la búsqueda.');
-    const pages=fresh.pages.filter(p=>result.pages.some(old=>old.id===p.id));
-    let rows=HomeSearchModel.build(fresh.native.data,{pages,policy:fresh.native.policy});
-    const itinerary=['planner','calendar','flights'].some(id=>HPBoxes.permissions(fresh.native.policy,'itinerario',id).view);
-    if(candidate.id!=='horario'&&pages.some(p=>p.id==='horario')&&!itinerary){
-     const schedule=await AccountRegistration.api('access',{page:'horario',layout:'main'});
-     const allowed=new Set(schedule.pages.map(p=>p.id));rows=rows.filter(r=>allowed.has(r.page));
-     const extra=HomeSearchModel.build(schedule.native.data,{pages:schedule.pages.filter(p=>p.id==='horario'&&pages.some(old=>old.id===p.id)),policy:schedule.native.policy});
-     rows=[...new Map([...rows,...extra].map(r=>[r.key,r])).values()];
-    }
-    return rows;
+    const fresh=await AccountRegistration.api('access',{purpose:'home-search'});
+    if(!Array.isArray(fresh.searchIndex))throw Error('Actualiza la aplicación para consultar la búsqueda.');
+    return fresh.searchIndex;
    })().catch(e=>{searchCache=null;throw e;});return searchCache;
   }
   const ready=new Promise((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});
