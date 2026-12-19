@@ -72,6 +72,14 @@ async function processPublication(db,publication,rawConfig,claimToken){
   const event={data:{val:()=>publication},params:{publicationId:id}};
   try{await itineraryEmail.deliver({db,event,from:cfg.from,recipients,send:message=>transport.sendMail(message),report:(code,deliveryId,diagnostics)=>logger.error('Aviso de horario pendiente de revisión.',{code,deliveryId,...diagnostics})});}catch(error){deliveryError=error;}
   const summary=await saveDeliveryStatus(db,id,publication,recipients);
+  if(deliveryError?.deliveryStage==='claim'){
+   const nextAttemptAt=Date.now()+RETRY_DELAY_MS;
+   summary.pendingCount=Math.max(1,summary.pendingCount||0);summary.code='delivery-claim';summary.nextAttemptAt=nextAttemptAt;
+   await db.ref('dashboard/itineraryEmailStatus/'+id).set(summary);
+   await updateRetry(db,id,nextAttemptAt,claimToken);
+   logger.error('No se pudo reclamar un destinatario antes de SMTP; se reintentará automáticamente.',{publicationId:id,nextAttemptAt});
+   return {pending:true,summary};
+  }
   if(summary.pendingCount){
    const nextAttemptAt=summary.nextAttemptAt||Date.now()+RETRY_DELAY_MS;
    await updateRetry(db,id,nextAttemptAt,claimToken);
@@ -85,9 +93,9 @@ async function processPublication(db,publication,rawConfig,claimToken){
    await clearRetry(db,id,claimToken);
    return {pending:false,review:true,summary};
   }
-  await clearRetry(db,id,claimToken);
-  await db.ref(OUTBOX+'/'+id).remove();
   await queueFollowups(db,publication);
+  await db.ref(OUTBOX+'/'+id).remove();
+  await clearRetry(db,id,claimToken);
   return {pending:false,summary};
  }finally{transport.close();}
 }

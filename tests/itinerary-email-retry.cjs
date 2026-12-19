@@ -53,6 +53,41 @@ test('due retry sends once, clears its queue and retains the accepted receipt',a
  assert.equal(await delivery.retryDue(db,()=>config),0);assert.equal(sends,1);
 });
 
+test('transient database failure claiming a recipient is retried without being marked ambiguous',async()=>{
+ errorLogs.length=0;let sends=0,failClaim=true;sendMail=async()=>{sends++;return {accepted:['pilot@example.test']};};
+ const pub=publication(),db=database(seed(pub)),startedAt=Date.now(),baseRef=db.ref;
+ db.ref=path=>{const ref=baseRef(path);if(path==='itineraryEmailDeliveries/'+pub.id+'/'+recipientKey)return {...ref,transaction:async(...args)=>{if(failClaim){failClaim=false;throw Object.assign(Error('fictional database timeout'),{code:'ECONNRESET'});}return ref.transaction(...args);}};return ref;};
+ const first=await delivery.processPublication(db,pub,config);
+ assert.equal(first.pending,true);assert.equal(sends,0);
+ const queued=db.value('itineraryEmailRetryQueue/'+pub.id),status=db.value('dashboard/itineraryEmailStatus/'+pub.id);
+ assert.equal(queued.status,'pending');assert.ok(queued.nextAttemptAt>=startedAt+30*60*1000);
+ assert.equal(status.pendingCount,1);assert.equal(status.unaccountedCount,1);assert.equal(status.code,'delivery-claim');
+ assert.ok(db.value('dashboard/itineraryEmailOutbox/'+pub.id));
+ const retried=await delivery.retryDue(db,()=>config);
+ assert.equal(retried,0); // The retry is intentionally scheduled 30 minutes later.
+ const due={...db.value('itineraryEmailRetryQueue/'+pub.id),nextAttemptAt:Date.now()-1};
+ await baseRef('itineraryEmailRetryQueue/'+pub.id).set(due);
+ assert.equal(await delivery.retryDue(db,()=>config),1);assert.equal(sends,1);
+ assert.equal(db.value('itineraryEmailDeliveries/'+pub.id+'/'+recipientKey).status,'sent');
+ assert.equal(db.value('itineraryEmailRetryQueue/'+pub.id),undefined);
+});
+
+test('failed follow-up persistence keeps the parent retryable and never resends accepted mail',async()=>{
+ errorLogs.length=0;let sends=0,failFollowup=true;sendMail=async()=>{sends++;return {accepted:['pilot@example.test']};};
+ const pub=publication();pub.followups=[{id:'modified-2026-12-19-followup01',date:pub.date,flights:[],action:'updated'}];
+ const db=database(seed(pub,{status:'pending',nextAttemptAt:Date.now()-1,attempts:1})),baseRef=db.ref;
+ db.ref=path=>{const ref=baseRef(path);if(path==='dashboard/itineraryEmailOutbox/'+pub.followups[0].id)return {...ref,transaction:async(...args)=>{if(failFollowup){failFollowup=false;throw Object.assign(Error('fictional database timeout'),{code:'ECONNRESET'});}return ref.transaction(...args);}};return ref;};
+ assert.equal(await delivery.retryDue(db,()=>config),1);assert.equal(sends,1);
+ assert.ok(db.value('dashboard/itineraryEmailOutbox/'+pub.id));
+ assert.equal(db.value('dashboard/itineraryEmailOutbox/'+pub.followups[0].id),undefined);
+ let retry={...db.value('itineraryEmailRetryQueue/'+pub.id),status:'pending',nextAttemptAt:Date.now()-1};
+ await baseRef('itineraryEmailRetryQueue/'+pub.id).set(retry);
+ assert.equal(await delivery.retryDue(db,()=>config),1);assert.equal(sends,1);
+ assert.equal(db.value('dashboard/itineraryEmailOutbox/'+pub.followups[0].id).id,pub.followups[0].id);
+ assert.equal(db.value('dashboard/itineraryEmailOutbox/'+pub.id),undefined);
+ assert.equal(db.value('itineraryEmailRetryQueue/'+pub.id),undefined);
+});
+
 test('expired worker claim is recovered without resending an ambiguous SMTP operation',async()=>{
  errorLogs.length=0;let sends=0;sendMail=async()=>{sends++;return {accepted:['pilot@example.test']};};
  const pub=publication(),now=Date.now(),root=seed(pub,{status:'processing',nextAttemptAt:now-12*60*1000,claimedAt:now-12*60*1000,claimToken:'stale-token',attempts:1});

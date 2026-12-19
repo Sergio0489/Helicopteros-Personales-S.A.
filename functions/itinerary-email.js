@@ -68,7 +68,8 @@ async function deliver({db,event,from,recipients:targets,send,report=()=>{},now=
  let retry=false;
  for(const to of unique){
   const ref=db.ref(deliveryRoot+'/'+hash(to)),token=randomUUID(),startedAt=now();
-  const claimed=await ref.transaction(old=>{
+  let claimed;
+  try{claimed=await ref.transaction(old=>{
    if(['sent','failed','review'].includes(old?.status))return;
    if(old?.status==='retry'&&Number(old.nextAttemptAt)>startedAt)return;
    if(old?.status==='sending'){
@@ -77,7 +78,11 @@ async function deliver({db,event,from,recipients:targets,send,report=()=>{},now=
    }
    if((old?.attempts||0)>=8)return {...old,status:'failed',code:'retry-limit',updatedAt:startedAt};
    return {status:'sending',attempts:(old?.attempts||0)+1,token,startedAt,updatedAt:startedAt};
-  },undefined,false);
+  },undefined,false);}catch(error){
+   const claimError=Error('No se pudo reclamar el envío antes de contactar SMTP.');
+   claimError.cause=error;claimError.deliveryStage='claim';
+   throw claimError;
+  }
   const state=claimed.snapshot.val();
   if(!claimed.committed||state?.token!==token||state.status!=='sending'){
    if(state?.status==='sending'||state?.status==='retry')retry=true;
