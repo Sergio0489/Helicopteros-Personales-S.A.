@@ -103,6 +103,7 @@ function applyChanges(current,before,after,policy,account){
   if(!pilotFlightAccess.allowsPilotPath(policy,root,path,context.pilotFlight,account)&&!allowed(policy,path,root,'edit',context)){const pair=boxFor(path,root);throw Error('Sin permiso de edición para '+(pair?pair.join(' / '):path.slice(0,3).join(' / '))+'. No se guardó ningún cambio.');}
   if(++writes>5000)throw Error('Demasiados cambios en una sola operación.');
  };
+ const requirePilotFlightEdit=context=>{if(context?.pilotFlight&&!permissions(policy,'bitacora','form').edit)throw Error('Sin permiso de edición para bitacora / form. No se guardó ningún cambio.');};
  function checkTree(v,path,context){
   if(Array.isArray(v)&&!v.length&&context.creating&&path[0]==='school'){
    if(path[1]==='students'&&path[3]==='courses'&&rights(policy,['estudiantes','personal'],'edit'))return;
@@ -111,8 +112,8 @@ function applyChanges(current,before,after,policy,account){
   if(v===null&&path.at(-1)==='attachment'&&context.creating)return;if(v&&typeof v==='object'&&Object.keys(v).length){for(const k of Object.keys(v))checkTree(v[k],[...path,k],context);}else check(path,context);}
  function merge(actual,old,next,path,context={}){
   if(eq(old,next))return actual;
-  const newRegistryEntry=pilotFlightAccess.appendedRegistryEntry(actual,old,next,path,context.pilotFlight);if(newRegistryEntry.handled)return newRegistryEntry.value;
-  const appended=pilotFlightAccess.appendedFlightArray(actual,old,next,path,root,context.pilotFlight);if(appended.handled)return appended.value;
+  const newRegistryEntry=pilotFlightAccess.appendedRegistryEntry(actual,old,next,path,context.pilotFlight);if(newRegistryEntry.handled){requirePilotFlightEdit(context);return newRegistryEntry.value;}
+  const appended=pilotFlightAccess.appendedFlightArray(actual,old,next,path,root,context.pilotFlight);if(appended.handled){requirePilotFlightEdit(context);return appended.value;}
   if(Array.isArray(old)&&Array.isArray(next)){
    const keyed=[...old,...next].every(v=>v&&typeof v==='object'&&v.id!=null)&&new Set(next.map(v=>String(v.id))).size===next.length;
    if(keyed&&(Array.isArray(actual)||actual===undefined)){

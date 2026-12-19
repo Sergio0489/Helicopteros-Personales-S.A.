@@ -87,6 +87,14 @@ test('el contexto de TAC y tarifa no concede permiso para guardar una bitácora'
  assert.equal(root.school.registry.entries.length,0);
 });
 
+test('un no show de piloto no puede derivar gastos u honorarios con permiso de solo lectura',()=>{
+ const root=data(),policy=policyFor(true);policy.bitacora.actions.edit=false;policy.bitacora.boxes.form.edit=false;
+ const before=boxView(root,account,policy,'bitacora').data,after=structuredClone(before),id='synthetic-no-show-001';after.school.registry.entries=[];
+ after.school.registry.entries.push({id,aircraft:'HP-1579',equipmentKind:'vuelo',book:'',bookStatus:'no-show',date:'2026-12-18',pilot:account.recordName,pilotId:account.recordId,personId:'student-fake',personKind:'student',personName:'Estudiante Ficticio',operationType:'instruction',hours100:0,aircraftHours100:0,tacPrevious100:null,tacCurrent100:null,origin:'',destinations:[],createdAt:'2026-12-18T15:00:00.000Z',modifications:[]});
+ assert.throws(()=>applyChanges(root,before,after,policy,account),/Sin permiso de edición para bitacora \/ form/i);
+ assert.equal(root.school.students[0].expenses,undefined);assert.equal(root.school.honorarios,undefined);
+});
+
 test('un TAC que quedó desactualizado bloquea la transacción y no reemplaza el historial real',()=>{
  const root=data(),policy=policyFor(true),request=newFlightRequest(root,account,policy);root.fleet.HP_1579.tac_anterior='1234.99';
  assert.throws(()=>applyChanges(root,request.before,request.after,policy,account),/TAC cambió|TAC|actualiza la página/i);
