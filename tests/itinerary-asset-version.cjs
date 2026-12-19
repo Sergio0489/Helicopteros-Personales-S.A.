@@ -1,13 +1,14 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'..');
-test('Director and role frames load the repaired itinerary engine through the same fresh asset version',()=>{
+test('the Registro page refreshes its script without invalidating unrelated page assets',()=>{
  const html=fs.readFileSync(path.join(root,'index.html'),'utf8'),loader=fs.readFileSync(path.join(root,'role-main-view.js'),'utf8'),cloud=fs.readFileSync(path.join(root,'cloud.js'),'utf8');
  const engine=html.match(/src="functions\/itinerary-engine\.js\?v=([^"\s]+)"/),ui=html.match(/src="itinerary-ui\.js\?v=([^"\s]+)"/),role=html.match(/src="role-main-view\.js\?v=([^"\s]+)"/),cloudTag=html.match(/src="cloud\.js\?v=([^"\s]+)"/),native=loader.match(/fetch\(path\+'\?native=([^']+)'/),dashboard=cloud.match(/script\.src='dashboard\.js\?v=([^']+)'/);
  assert(engine&&ui&&role&&cloudTag&&native&&dashboard,'All app loading paths must declare their versions');
  assert.equal(engine[1],ui[1],'Director engine and scheduling UI must invalidate together');
  assert.equal(engine[1],native[1],'The role frame and Director must invalidate the same engine release');
- assert.equal(role[1],native[1],'The role loader itself must refresh with the engine release');
+ assert.equal(role[1],'20261219-pilot-logbook-context-1','Refresh the role loader to request the corrected Registro asset');
+ assert.notEqual(role[1],native[1],'Keep the shared role template cache key stable to avoid redownloading every page asset');
  assert.equal(dashboard[1],native[1],'Director and role views must load the same dashboard bundle');
  assert.notEqual(cloudTag[1],'20261119-exam-flight-priority-2','Refresh cloud.js when its dashboard cache key changes');
  assert.notEqual(dashboard[1],'20261119-mobile-flight-log-2','Refresh the Director dashboard bundle');
@@ -16,8 +17,10 @@ test('Director and role frames load the repaired itinerary engine through the sa
  assert.notEqual(ui[1],'20261125-mobile-route-picker-1','The prior mobile itinerary must refresh its dossier form');
  assert.equal(html.match(/href="itinerary-mobile-fixes\.css\?v=([^"\s]+)"/)?.[1],ui[1],'Keep mobile styles and itinerary script on the same release');
  assert.equal(dashboard[1],'20261211-realtime-egress-1','Director and role cache keys must match the shared app release');
- assert.equal(cloud.match(/registroScript\.src='registro\.js\?v=([^']+)'/)?.[1],native[1],'Director and role views must load the same corrected Registro release');
- assert.equal(cloudTag[1],'20261212-save-recovery-1','Refresh cloud.js when save recovery changes');
+ assert.equal(cloud.match(/registroScript\.src='registro\.js\?v=([^']+)'/)?.[1],'20261219-pilot-logbook-context-1','Director and role views must load the same corrected Registro release');
+ assert.equal(cloudTag[1],'20261219-pilot-logbook-context-1','Refresh cloud.js for the corrected Registro asset');
+ assert.equal(cloud.match(/registroScript\.src='registro\.js\?v=([^']+)'/)?.[1],'20261219-pilot-logbook-context-1','Director loads the corrected Registro asset');
+ assert.equal(fs.readFileSync(path.join(root,'role-main-view.js'),'utf8').match(/'registro\.js':'([^']+)'/)?.[1],'20261219-pilot-logbook-context-1','Role pages request the same corrected Registro asset without changing the shared bundle key');
  const mobile=html.match(/href="itinerary-mobile-fixes\.css\?v=([^"\s]+)"/);
  assert(mobile,'The mobile itinerary stylesheet must be available to both views');
  assert.equal(mobile[1],ui[1],'Director stylesheet and itinerary UI must refresh together');

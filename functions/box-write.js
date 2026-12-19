@@ -1,5 +1,6 @@
 'use strict';
 const {permissions}=require('./boxes');
+const pilotFlightAccess=require('./pilot-flight-access');
 const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const clone=v=>v===undefined?undefined:JSON.parse(JSON.stringify(v));
 const words=s=>new Set(s.split(' '));
@@ -75,7 +76,7 @@ function allowed(policy,path,root,action,context={}){
 }
 function applyChanges(current,before,after,policy,account){
  if(!before||!after||typeof before!=='object'||typeof after!=='object'||Array.isArray(before)||Array.isArray(after))throw Error('Cambios no válidos.');
- let writes=0;const root=clone(current);
+ let writes=0;const root=clone(current),pilotFlight=pilotFlightAccess.flightContext(before,after,root,account),mergeContext={pilotFlight};
  const assertPendingTaskRemoval=(path,task)=>{if(path[0]==='fleet'&&path[2]==='mantenimiento'&&task&&!task.resuelto&&account.role!=='Director')throw Error('Solo el Director puede eliminar pendientes de taller.');};
  const maintenanceMatchIndex=(task,candidates)=>{
   if(task?.id!=null)return candidates.findIndex(candidate=>candidate?.id!=null&&String(candidate.id)===String(task.id));
@@ -88,7 +89,7 @@ function applyChanges(current,before,after,policy,account){
   const remaining=clone(next);
   for(const task of records){const match=maintenanceMatchIndex(task,remaining);if(match>=0)remaining.splice(match,1);else assertPendingTaskRemoval(path,task);}
  };
- const check=(path,context)=>{if(path[0]==='fleet'&&path[2]==='bitacora_reinicios_inspeccion'&&path[4]!=='effective_hour_offset'&&account.role!=='Director')throw Error('Solo el Director puede registrar reinicios de inspección.');if(path[0]==='school'&&path[1]==='paymentReceiverNames'&&path[2]!==account.uid)throw Error('Solo puedes registrar tu nombre como receptor.');if(account.role==='Piloto'&&path[0]==='pilotos'){
+ const check=(path,context)=>{pilotFlightAccess.assertOwnedMutation(root,path,account);if(path[0]==='fleet'&&path[2]==='bitacora_reinicios_inspeccion'&&path[4]!=='effective_hour_offset'&&account.role!=='Director')throw Error('Solo el Director puede registrar reinicios de inspección.');if(path[0]==='school'&&path[1]==='paymentReceiverNames'&&path[2]!==account.uid)throw Error('Solo puedes registrar tu nombre como receptor.');if(account.role==='Piloto'&&path[0]==='pilotos'){
    const pilot=root.pilotos?.[path[1]];
    if(!pilot||account.syncStatus!=='matched'||account.recordKind!=='pilot'||pilot.id!==account.recordId)throw Error('Solo puedes modificar tu expediente de piloto autorizado.');
   }if(account.role==='Administrativo'&&path[0]==='school'&&path[1]==='personnel'){
@@ -99,7 +100,7 @@ function applyChanges(current,before,after,policy,account){
    const person=student?root.school?.students?.[path[2]]:client?root.school?.registry?.clients?.[path[3]]:null;
    if(!person||account.syncStatus!=='matched'||person.id!==account.recordId||account.recordKind!==(student?'student':'client'))throw Error('Solo puedes modificar tu expediente autorizado.');
   }
-  if(!allowed(policy,path,root,'edit',context)){const pair=boxFor(path,root);throw Error('Sin permiso de edición para '+(pair?pair.join(' / '):path.slice(0,3).join(' / '))+'. No se guardó ningún cambio.');}
+  if(!pilotFlightAccess.allowsPilotPath(policy,root,path,context.pilotFlight,account)&&!allowed(policy,path,root,'edit',context)){const pair=boxFor(path,root);throw Error('Sin permiso de edición para '+(pair?pair.join(' / '):path.slice(0,3).join(' / '))+'. No se guardó ningún cambio.');}
   if(++writes>5000)throw Error('Demasiados cambios en una sola operación.');
  };
  function checkTree(v,path,context){
@@ -110,6 +111,8 @@ function applyChanges(current,before,after,policy,account){
   if(v===null&&path.at(-1)==='attachment'&&context.creating)return;if(v&&typeof v==='object'&&Object.keys(v).length){for(const k of Object.keys(v))checkTree(v[k],[...path,k],context);}else check(path,context);}
  function merge(actual,old,next,path,context={}){
   if(eq(old,next))return actual;
+  const newRegistryEntry=pilotFlightAccess.appendedRegistryEntry(actual,old,next,path,context.pilotFlight);if(newRegistryEntry.handled)return newRegistryEntry.value;
+  const appended=pilotFlightAccess.appendedFlightArray(actual,old,next,path,root,context.pilotFlight);if(appended.handled)return appended.value;
   if(Array.isArray(old)&&Array.isArray(next)){
    const keyed=[...old,...next].every(v=>v&&typeof v==='object'&&v.id!=null)&&new Set(next.map(v=>String(v.id))).size===next.length;
    if(keyed&&(Array.isArray(actual)||actual===undefined)){
@@ -128,7 +131,9 @@ function applyChanges(current,before,after,policy,account){
   if(actual!==undefined&&actual!==null&&typeof actual==='object')checkTree(actual,path,context);
   checkTree(next===undefined?actual:next,path,context);return clone(next);
  }
- const result=merge(root,before,after,[]);
+ const result=merge(root,before,after,[],mergeContext);
+ pilotFlightAccess.applyPilotRates(current,result,account);
+ pilotFlightAccess.validatePilotFlightMutation(current,result,pilotFlight);
  require('./inspection-records').protectDeletion(current,result,account);
  require('./inspection-resets').protect(current,result,account);
  require('./inventory').applyLotDateCorrections(current,result,account,new Date().toISOString());

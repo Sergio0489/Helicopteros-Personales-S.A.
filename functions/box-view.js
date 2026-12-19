@@ -14,6 +14,17 @@ function filterTree(value,path,data,test){
  return out;
 }
 function merge(a,b){if(b===undefined)return a;if(!a||typeof a!=='object'||!b||typeof b!=='object')return b;if(Array.isArray(b)){if(!Array.isArray(a))return b;const out=a.slice();b.forEach((v,i)=>{const j=v?.id!=null?out.findIndex(x=>x?.id===v.id):i;if(j<0)out.push(v);else out[j]=merge(out[j],v);});return out;}const out={...a};for(const k of Object.keys(b))out[k]=merge(out[k],b[k]);return out;}
+function projectedPath(projection,source,path){
+ let shown=projection,original=source;
+ for(const part of path){
+  if(Array.isArray(original)&&Array.isArray(shown)&&/^\d+$/.test(String(part))){
+   const row=original[Number(part)],index=row?.id==null?Number(part):shown.findIndex(item=>String(item?.id)===String(row.id));
+   if(index<0)return false;original=row;shown=shown[index];
+  }else{original=original?.[part];shown=shown?.[part];}
+  if(shown===undefined)return false;
+ }
+ return shown!==undefined;
+}
 function boxView(data,account,rawPolicy,page){
  data=require('./company').project(data);
  const policy=normalize(rawPolicy),base=nativeView(data,account,policy,page);
@@ -38,7 +49,7 @@ function boxView(data,account,rawPolicy,page){
   sources.school.paymentReceipts=(sources.school.paymentReceipts||[]).filter(r=>r.personKey===own);
   sources.school.balanceAlertDismissals=Object.fromEntries(Object.entries(sources.school.balanceAlertDismissals||{}).filter(([key])=>key===own));
  }
- const visible=filterTree(sources,[],sources,path=>allowed(policy,path,sources,'view'))||{};
+ const visible=filterTree(sources,[],sources,path=>{const pair=boxFor(path,sources);return pair?.[0]===page?allowed(policy,path,sources,'view'):projectedPath(fine,sources,path);})||{};
  return {...base,data:merge(fine,visible),policy,boxes:policy[page]?.boxes||{},editable:Object.values(policy[page]?.boxes||{}).some(b=>b.edit)};
 }
 module.exports={boxView};
