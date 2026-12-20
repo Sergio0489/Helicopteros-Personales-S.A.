@@ -105,11 +105,25 @@ test('el editor muestra los gastos mensuales una sola vez fuera del selector de 
  assert.equal((html.match(/data-expense-service-type=""/g)||[]).length,2);
  assert.match(html,/data-aircraft-expense-list="shared-monthly"/);
  assert.match(source,/const form=add\.closest\('\[data-aircraft-rate-form\]'\),service=add\.dataset\.expenseService\|\|'shared'/);
- assert.match(cloud,/students\.js\?v=20261220-monthly-expenses-shared-1/);
- assert.match(roleView,/'students\.js':'20261220-monthly-expenses-shared-1'/);
+ assert.match(cloud,/students\.js\?v=20261220-aircraft-rate-clear-1/);
+ assert.match(roleView,/'students\.js':'20261220-aircraft-rate-clear-1'/);
  assert.ok(html.indexOf('data-expense-id="monthly-instruction"')>html.lastIndexOf('data-aircraft-expense-service-panel='));
  assert.ok(html.indexOf('data-expense-id="monthly-charter"')>html.lastIndexOf('data-aircraft-expense-service-panel='));
  assert.match(context.testInput('monthly',{id:'monthly-legacy',name:'Hangar',amountCents:58300,serviceType:'charter'},'charter'),/data-expense-service-type=""/);
+});
+
+test('al borrar Instrucción se elimina la tarifa heredada sin afectar otras tarifas ni su auditoría',()=>{
+ const source=fs.readFileSync(path.join(__dirname,'../students.js'),'utf8'),match=source.match(/function aircraftRateUpdate\([\s\S]*?\n\}/);
+ assert.ok(match,'debe existir el normalizador de tarifas guardadas');
+ const context={list:value=>Array.isArray(value)?value:[],module:{exports:{}}};
+ vm.runInNewContext(match[0]+'\nmodule.exports=aircraftRateUpdate;',context);
+ const previous={cents:120000,serviceRatesCents:{instruction:120000,charter:31500},updatedAt:'2026-12-20T12:00:00.000Z',accounting:{fixedExpenses:[],monthlyExpenses:[],payments:[],maintenanceExpenses:[]}},updated=context.module.exports(previous,{charter:31500},[],[],'2026-12-20T13:00:00.000Z');
+ assert.equal(Object.hasOwn(updated,'cents'),false,'no debe sobrevivir la tarifa legacy de Instrucción');
+ assert.equal(updated.serviceRatesCents.instruction,undefined);
+ assert.equal(accounting.configuredRate({school:{rates:{'HP-1907':updated}}},'HP-1907','instruction'),null);
+ assert.equal(accounting.configuredRate({school:{rates:{'HP-1907':updated}}},'HP-1907','charter'),31500);
+ assert.equal(updated.history.at(-1).cents,120000,'la tarifa previa queda conservada en historial');
+ assert.equal(previous.cents,120000,'no muta la versión anterior');
 });
 
 test('la contabilidad de la interfaz descuenta los gastos mensuales una vez por aeronave',()=>{
