@@ -42,9 +42,9 @@ test('el formulario pregunta fecha y hora de vigencia solo cuando se modifica un
 });
 
 test('las consultas del editor y las sesiones de curso usan el objeto school y la vigencia efectiva',()=>{
- const students=read('students.js'),extract=name=>{const fragment=students.match(new RegExp('function '+name+'\\\\([\\\\s\\\\S]*?\\\\n\\\\}'))?.[0];assert.ok(fragment,'falta '+name);return fragment;};
+ const students=read('students.js'),extract=name=>{const fragment=students.match(new RegExp('function '+name+'\\([\\s\\S]*?\\n\\}'))?.[0];assert.ok(fragment,'falta '+name);return fragment;};
  const context={module:{exports:{}},window:{HPAircraftAccounting:Accounting},fleet:[{reg:'HP-1907'}],aircraftAccountingKey:value=>String(value||'').replace(/[^a-z0-9]/gi,'').toUpperCase()};
- vm.runInNewContext(extract('configuredAircraftRate')+'\\n'+extract('courseSessionRate')+'\\nmodule.exports={configuredAircraftRate,courseSessionRate};',context);
+ vm.runInNewContext(extract('configuredAircraftRate')+'\n'+extract('courseSessionRate')+'\nmodule.exports={configuredAircraftRate,courseSessionRate};',context);
  const scheduled=Accounting.applyRateChanges({serviceRatesCents:{instruction:22000}},[{id:'rate-fictional',serviceType:'instruction',amountCents:26000,effectiveAt:'2026-12-21T15:00:00.000Z'}],{createdAt:'2026-12-20T14:00:00.000Z'});
  const school={rates:{'HP-1907':{serviceRatesCents:{instruction:22000},...scheduled},RPA:{cents:9000}}},api=context.module.exports;
  assert.equal(api.configuredAircraftRate(school,'HP-1907','instruction','2026-12-20T14:00:00.000Z'),22000);
