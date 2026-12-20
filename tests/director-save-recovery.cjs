@@ -48,6 +48,6 @@ test('receipts expire and remain bounded per director and across all directors',
 
 test('recovery client assets receive a new browser cache key', () => {
   const html = require('node:fs').readFileSync(require('node:path').resolve(__dirname, '../index.html'), 'utf8');
-  assert.match(html, /cloud\.js\?v=20261219-aircraft-service-expense-editor-1/);
+  assert.match(html, /cloud\.js\?v=20261220-registry-history-grouping-1/);
   assert.match(html, /registration\.js\?v=20261212-save-recovery-1/);
 });
