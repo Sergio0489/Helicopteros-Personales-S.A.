@@ -18,7 +18,7 @@ test('the Registro page refreshes its script without invalidating unrelated page
  assert.equal(html.match(/href="itinerary-mobile-fixes\.css\?v=([^"\s]+)"/)?.[1],ui[1],'Keep mobile styles and itinerary script on the same release');
  assert.equal(dashboard[1],'20261211-realtime-egress-1','Director and role cache keys must match the shared app release');
  assert.equal(cloud.match(/registroScript\.src='registro\.js\?v=([^']+)'/)?.[1],'20261219-pilot-logbook-context-1','Director and role views must load the same corrected Registro release');
- assert.equal(cloudTag[1],'20261219-aircraft-expense-service-1','Refresh cloud.js for aircraft expense service accounting');
+ assert.equal(cloudTag[1],'20261219-aircraft-service-expense-editor-1','Refresh cloud.js for aircraft expense service accounting');
  assert.equal(cloud.match(/registroScript\.src='registro\.js\?v=([^']+)'/)?.[1],'20261219-pilot-logbook-context-1','Director loads the corrected Registro asset');
  assert.equal(fs.readFileSync(path.join(root,'role-main-view.js'),'utf8').match(/'registro\.js':'([^']+)'/)?.[1],'20261219-pilot-logbook-context-1','Role pages request the same corrected Registro asset without changing the shared bundle key');
  const mobile=html.match(/href="itinerary-mobile-fixes\.css\?v=([^"\s]+)"/);

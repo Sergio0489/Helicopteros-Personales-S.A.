@@ -33,12 +33,13 @@ function sample(){
  };
 }
 
-test('el módulo contable no colisiona con la función global aircraftKey del dashboard',()=>{
+test('el módulo contable no colisiona con aircraftKey ni conserva la acción de aplicación masiva',()=>{
  const dashboard=fs.readFileSync(path.join(__dirname,'../dashboard.js'),'utf8'),moduleSource=fs.readFileSync(path.join(__dirname,'../functions/aircraft-accounting.js'),'utf8');
  const declaration=dashboard.match(/function aircraftKey\(reg\)\{[^}]+\}/)?.[0];assert.ok(declaration,'el dashboard debe conservar su helper aircraftKey');
  const context={window:{},module:{exports:{}}};vm.runInNewContext(declaration+'\n'+moduleSource,context);
- assert.equal(typeof context.window.HPAircraftAccounting?.applyInstructionExpenseDefaults,'function');
- assert.equal(typeof context.module.exports.applyInstructionExpenseDefaults,'function');
+ assert.deepEqual(Array.from(context.window.HPAircraftAccounting?.SERVICE_TYPES||[]),['instruction','charter','partner','demo','exam']);
+ assert.equal(context.window.HPAircraftAccounting?.applyInstructionExpenseDefaults,undefined);
+ assert.equal(context.module.exports.applyInstructionExpenseDefaults,undefined);
 });
 
 test('resuelve las cinco tarifas por aeronave y mantiene el precio legado de instrucción',()=>{
@@ -82,30 +83,14 @@ test('rechaza gastos asignados a un tipo de servicio desconocido',()=>{
  assert.throws(()=>accounting.validateAndProtect(before,after),/gastos configurados/i);
 });
 
-test('carga una sola vez los gastos de Instrucción en los seis monomotores y conserva los demás datos',()=>{
- const school={rates:{}},first=accounting.applyInstructionExpenseDefaults(school);
- assert.deepEqual(first,{aircraftCount:6,changedAircraft:6,changedRows:30});
- for(const reg of accounting.MONOMOTOR_REGISTRATIONS){
-  const record=school.rates[reg],fixed=record.accounting.fixedExpenses,monthly=record.accounting.monthlyExpenses;
-  assert.deepEqual(fixed.map(row=>[row.name,row.amountCents,row.serviceType]),[['Fuel',7910,'instruction'],['Piloto',3000,'instruction'],['BL',1000,'instruction']]);
-  assert.deepEqual(monthly.map(row=>[row.name,row.amountCents,row.serviceType]),[['Hangar',58300,'instruction'],['Mantenimiento',142500,'instruction']]);
- }
- assert.deepEqual(accounting.applyInstructionExpenseDefaults(school),{aircraftCount:6,changedAircraft:0,changedRows:0});
-});
-
-test('reclasifica los nombres coincidentes sin duplicarlos y bloquea nombres ambiguos',()=>{
- const school={rates:{'HP-1784':{accounting:{fixedExpenses:[{id:'fuel-existing',name:'fuel',amountCents:1},{id:'other',name:'Gasto compartido',amountCents:250}],monthlyExpenses:[{id:'hangar-existing',name:'HANGAR',amountCents:2}],payments:[{id:'payment-existing'}]}}}};
- const result=accounting.applyInstructionExpenseDefaults(school),accountingRecord=school.rates['HP-1784'].accounting;
- assert.equal(result.changedAircraft,6);assert.equal(result.changedRows,30);
- assert.equal(accountingRecord.fixedExpenses.find(row=>row.id==='fuel-existing').amountCents,7910);
- assert.equal(accountingRecord.fixedExpenses.find(row=>row.id==='fuel-existing').serviceType,'instruction');
- assert.equal(accountingRecord.monthlyExpenses.some(row=>row.id==='fuel-existing'),false);
- assert.equal(accountingRecord.monthlyExpenses.find(row=>row.id==='hangar-existing').amountCents,58300);
- assert.equal(accountingRecord.fixedExpenses.find(row=>row.id==='other').amountCents,250);
- assert.deepEqual(accountingRecord.payments,[{id:'payment-existing'}]);
- const ambiguous={rates:{'HP-1784':{accounting:{fixedExpenses:[{id:'a',name:'Fuel',amountCents:1},{id:'b',name:' fuel ',amountCents:2}]}}}},before=structuredClone(ambiguous);
- assert.throws(()=>accounting.applyInstructionExpenseDefaults(ambiguous),/gastos duplicados/i);
- assert.deepEqual(ambiguous,before);
+test('la página ofrece un selector único de servicio y conserva gastos/pagos como lectura',()=>{
+ const source=fs.readFileSync(path.join(__dirname,'../students.js'),'utf8');
+ assert.match(source,/data-aircraft-expense-service/);
+ assert.match(source,/data-aircraft-expense-service-panel/);
+ assert.doesNotMatch(source,/data-expense-service aria-label/);
+ assert.doesNotMatch(source,/data-seed-instruction-expenses|Aplicar gastos de Instrucción a monomotores/);
+ assert.doesNotMatch(source,/data-aircraft-accounting-action="payment"|recordAircraftExpensePayment/);
+ assert.match(source,/Los pagos se registran en Registro de pago o al guardar una bitácora\./);
 });
 
 test('rechaza tarifas inválidas y protege la auditoría de pagos existentes',()=>{
