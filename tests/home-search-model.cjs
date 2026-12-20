@@ -6,6 +6,10 @@ test('Role priorities only reorder authorized pages; search handles accents, spa
  const pages=['aeronaves','pagos','estudiantes'].map(id=>({id,name:M.catalog[id][0]}));assert.deepEqual(M.ordered(pages,'Contabilidad').map(p=>p.id),['pagos','estudiantes','aeronaves']);
  const rows=M.build({fleet:{HP_1784:{serial:'TEST'}},school:{students:[{id:'s',name:'Belén García'}]}},{pages,director:true});assert.equal(M.search(rows,'HP1784')[0].target.reg,'HP-1784');assert.equal(M.search(rows,'belen garcia')[0].kind,'student');assert.equal(M.search(rows,'belen','aircraft').length,0);
 });
+test('Sidebar places Tariffs immediately after Aircraft when both are present',()=>{
+ const pages=[{id:'tarifas',name:'Tarifas'},{id:'honorarios',name:'Honorarios'},{id:'aeronaves',name:'Aeronaves'},{id:'horario',name:'Horario del día'}];
+ const ordered=M.sidebarOrdered(pages).map(page=>page.id);assert.equal(ordered.indexOf('tarifas'),ordered.indexOf('aeronaves')+1);
+});
 test('Hidden pages, personal identifiers, receipts and aircraft fields never enter the index',()=>{
  const policy=B.normalize({...grant('estudiantes',['account']),...grant('aeronaves',['status'])}),pages=[{id:'estudiantes'},{id:'aeronaves'}];
  const rows=M.build({fleet:{HP_1784:{serial:'HIDDEN-SERIAL',documentos:[{nombre:'HIDDEN-DOCUMENT'}]}},pilotos:[{nombre:'HIDDEN-PILOT'}],school:{students:[{id:'s',name:'Permitido',email:'hidden@example.test',identity:'HIDDEN-ID'}],paymentReceipts:[{id:'r',number:'HIDDEN-RECEIPT'}]}},{pages,policy});
