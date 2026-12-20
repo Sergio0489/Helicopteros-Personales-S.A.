@@ -257,7 +257,7 @@ async function openDashboard(data){
  const accountingScript=document.createElement('script');accountingScript.src='functions/aircraft-accounting.js?v=20261219-aircraft-service-expense-editor-1';
  await new Promise((resolve,reject)=>{accountingScript.onload=()=>window.HPAircraftAccounting?resolve():reject(Error('No se pudo preparar la contabilidad de aeronaves.'));accountingScript.onerror=()=>reject(Error('No se pudo cargar la contabilidad de aeronaves.'));document.body.appendChild(accountingScript);});
  window.STUDENTS_READY=false;
- const schoolScript=document.createElement('script');schoolScript.src='students.js?v=20261220-monthly-expenses-shared-1';
+ const schoolScript=document.createElement('script');schoolScript.src='students.js?v=20261220-aircraft-rate-clear-1';
  await new Promise((resolve,reject)=>{schoolScript.onload=()=>window.STUDENTS_READY?resolve():reject(Error('El panel de estudiantes no terminó de cargar. Recarga la página.'));schoolScript.onerror=()=>reject(Error('No se pudo cargar Estudiantes. Recarga la página.'));document.body.appendChild(schoolScript);});
  window.REGISTRO_READY=false;
  const registroScript=document.createElement('script');registroScript.src='registro.js?v=20261220-registry-history-grouping-1';
