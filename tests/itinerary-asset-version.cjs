@@ -9,14 +9,14 @@ test('the Registro page refreshes its script without invalidating unrelated page
  assert.equal(engine[1],native[1],'The role frame and Director must invalidate the same engine release');
  assert.equal(role[1],'20261220-aircraft-tariff-sidebar-1','Refresh the role loader to request the corrected sidebar assets');
  assert.notEqual(role[1],native[1],'Keep the shared role template cache key stable to avoid redownloading every page asset');
- assert.equal(dashboard[1],native[1],'Director and role views must load the same dashboard bundle');
+ assert.equal(dashboard[1],'20261220-aircraft-tariffs-central-1','Refresh the dashboard bundle to remove the duplicate aircraft tariff control');
  assert.notEqual(cloudTag[1],'20261119-exam-flight-priority-2','Refresh cloud.js when its dashboard cache key changes');
  assert.notEqual(dashboard[1],'20261119-mobile-flight-log-2','Refresh the Director dashboard bundle');
  assert.notEqual(engine[1],'20261116-priority-2','Do not retain the corrupted engine cache key');
  assert.notEqual(native[1],'20261112-maintenance-duration-1','Do not retain the older role bundle cache key');
  assert.notEqual(ui[1],'20261125-mobile-route-picker-1','The prior mobile itinerary must refresh its dossier form');
  assert.equal(html.match(/href="itinerary-mobile-fixes\.css\?v=([^"\s]+)"/)?.[1],ui[1],'Keep mobile styles and itinerary script on the same release');
- assert.equal(dashboard[1],'20261211-realtime-egress-1','Director and role cache keys must match the shared app release');
+ assert.equal(dashboard[1],'20261220-aircraft-tariffs-central-1','Director requests the dashboard with the centralized tariff release');
  assert.equal(cloud.match(/registroScript\.src='registro\.js\?v=([^']+)'/)?.[1],'20261220-registry-history-grouping-1','Director and role views must load the same corrected Registro release');
  assert.equal(cloudTag[1],'20261220-registry-history-grouping-1','Refresh cloud.js for aircraft expense service accounting');
  assert.equal(cloud.match(/registroScript\.src='registro\.js\?v=([^']+)'/)?.[1],'20261220-registry-history-grouping-1','Director loads the corrected Registro asset');
