@@ -1,5 +1,5 @@
 'use strict';
-const test=require('node:test'),assert=require('node:assert/strict'),{createHash}=require('node:crypto');
+const test=require('node:test'),assert=require('node:assert/strict'),{createHash}=require('node:crypto'),fs=require('node:fs');
 const Module=require('node:module');
 const DIRECTOR_UID=require('../functions/role-ids').DIRECTOR_UID;
 const errorLogs=[];let sendMail=async()=>({accepted:['pilot@example.test']});
@@ -42,6 +42,25 @@ test('transient SMTP connection failure is queued for at least 30 minutes with s
  assert.ok(errorLogs.some(row=>row.fields?.smtpErrorCode==='ETIMEDOUT'&&row.fields?.syscall==='connect'));
 });
 
+test('SMTP authentication rejection receives one 30-minute retry and then stops',async()=>{
+ errorLogs.length=0;let sends=0;sendMail=async()=>{sends++;const error=Error('fictional SMTP authentication rejection');error.code='EAUTH';error.responseCode=535;error.command='AUTH PLAIN';throw error;};
+ const pub=publication(),db=database(seed(pub)),startedAt=Date.now();
+ const first=await delivery.processPublication(db,pub,config);
+ assert.equal(first.pending,true);assert.equal(sends,1);
+ let retry=db.value('itineraryEmailRetryQueue/'+pub.id),receipt=db.value('itineraryEmailDeliveries/'+pub.id+'/'+recipientKey);
+ assert.equal(retry.status,'pending');assert.ok(retry.nextAttemptAt>=startedAt+30*60*1000);assert.ok(retry.nextAttemptAt<startedAt+30*60*1000+5000);
+ assert.equal(receipt.status,'retry');assert.equal(receipt.code,'smtp-auth-retry');assert.equal(receipt.attempts,1);
+ assert.equal(receipt.nextAttemptAt,retry.nextAttemptAt);
+ await db.ref('itineraryEmailRetryQueue/'+pub.id).set({...retry,nextAttemptAt:Date.now()-1});
+ await db.ref('itineraryEmailDeliveries/'+pub.id+'/'+recipientKey).set({...receipt,nextAttemptAt:Date.now()-1});
+ assert.equal(await delivery.retryDue(db,()=>config),1);assert.equal(sends,2);
+ receipt=db.value('itineraryEmailDeliveries/'+pub.id+'/'+recipientKey);
+ assert.equal(receipt.status,'failed');assert.equal(receipt.code,'smtp-rejected');assert.equal(receipt.attempts,2);
+ assert.equal(db.value('itineraryEmailRetryQueue/'+pub.id),undefined);
+ assert.equal(db.value('dashboard/itineraryEmailOutbox/'+pub.id),undefined);
+ const status=db.value('dashboard/itineraryEmailStatus/'+pub.id);
+ assert.equal(status.failedCount,1);assert.equal(status.pendingCount,0);
+});
 test('due retry sends once, clears its queue and retains the accepted receipt',async()=>{
  errorLogs.length=0;let sends=0;sendMail=async()=>{sends++;return {accepted:['pilot@example.test']};};
  const pub=publication(),db=database(seed(pub,{status:'pending',nextAttemptAt:Date.now()-1,attempts:1}));
@@ -97,4 +116,9 @@ test('expired worker claim is recovered without resending an ambiguous SMTP oper
  assert.equal(db.value('itineraryEmailDeliveries/'+pub.id+'/'+recipientKey).status,'review');
  assert.equal(db.value('itineraryEmailRetryQueue/'+pub.id),undefined);
  assert.equal(db.value('dashboard/itineraryEmailOutbox/'+pub.id),undefined);
+});
+
+test('the daily publication scheduler has 512 MiB configured',()=>{
+ const jobs=fs.readFileSync(require.resolve('../functions/itinerary-jobs.js'),'utf8');
+ assert.match(jobs,/publishDailyItinerary=onSchedule\\(\\{[^}]*memory:'512MiB'/);
 });
