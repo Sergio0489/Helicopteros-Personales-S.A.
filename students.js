@@ -99,7 +99,7 @@ async function change(mutator){
  // data() derives stages for display. Never persist those derived values on unrelated students.
  try{const next=structuredClone(previewData),school=structuredClone({...data(),students:list(previewData.school?.students)});mutator(school);next.school=school;
   if(!await commitPreview(next))throw Error('No se pudo guardar. Se conserva la información anterior.');
-  render();renderTariffs();decorateRates();renderPayments();window.Registro?.refresh();
+  render();renderTariffs();renderPayments();window.Registro?.refresh();
  }finally{busy=false;}
 }
 function options(values,value){return values.map(v=>'<option value="'+esc(v)+'"'+(v===value?' selected':'')+'>'+esc(schoolDisplayText(v))+'</option>').join('');}
@@ -615,12 +615,6 @@ tariffsPanel.addEventListener('click',event=>{
  const action=b.dataset.action,handlers={rate:()=>editRate(b.dataset.reg),'add-service':()=>editService(),'edit-service':()=>editService(b.dataset.service),'course-rate':()=>editCourseRate(b.dataset.type)};
  if(handlers[action])try{Promise.resolve(handlers[action]()).catch(e=>alert(e.message));}catch(e){alert(e.message);}
 });
-function decorateAircraftPanel(acPanel,reg){
- const header=acPanel.querySelector('.aircraft-toolbar')||acPanel.querySelector('.aircraft-detail-header');if(!header)return;
- let button=header.querySelector('.school-aircraft-rate');if(!button){button=document.createElement('button');button.className='record-btn school-aircraft-rate';button.type='button';button.onclick=()=>editRate(reg);header.appendChild(button);}
- const rate=data().rates[reg];button.textContent='Tarifa: '+(Number.isSafeInteger(rate?.serviceRatesCents?.instruction??rate?.cents)?money(rate.serviceRatesCents?.instruction??rate.cents)+'/h':'sin definir');
-}
-function decorateRates(){fleet.forEach((ac,idx)=>{const p=document.getElementById('panel-'+idx);if(p)decorateAircraftPanel(p,ac.reg);const t=document.querySelector('#sidebar-tabs .aircraft-tab[data-idx="'+idx+'"]');if(t){let label=t.querySelector('.school-tab-rate');if(!label){label=document.createElement('div');label.className='school-tab-rate';t.appendChild(label);}const rate=data().rates[ac.reg],cents=rate?.serviceRatesCents?.instruction??rate?.cents;label.textContent=Number.isSafeInteger(cents)?money(cents)+'/h':'Tarifa sin definir';}});}
 const PAYMENT_CONCEPTS={matricula:'Matrícula',material:'Material de estudio',teoria:'Curso teórico',vuelo:'Horas de vuelo',simulador:'Horas de SIM',tutoria:'Tutoría',charter:'Chárter',general:'Otros / cuenta general'};
 // Banco options based on the Superintendencia de Bancos directory; custom banks remain editable.
 const PAYMENT_BANKS=['Banco General','Banco Nacional de Panamá','Caja de Ahorros','Banistmo','BAC International Bank','Global Bank','Banesco','BANISI','Banco Davivienda (Panamá)','Banco Aliado','Credicorp Bank','Towerbank','Banco Lafise Panamá','Banco Delta'];
@@ -842,10 +836,10 @@ function openSearchTarget(target){
  if(target.kind==='client'){if(!list(data().registry?.clients).some(c=>c.id===target.id))return;view='clients';render();const b=[...panel.querySelectorAll('[data-client]')].find(e=>e.dataset.client===target.id);b?.closest('.card')?.scrollIntoView({block:'center'});}
  if(target.kind==='receipt'){const receipt=list(data().paymentReceipts).find(r=>r.id===target.id);if(!receipt)return;paymentSelection=receipt.personKey;renderPayments();const details=paymentPanel.querySelector('.payment-history');if(details)details.open=true;[...paymentPanel.querySelectorAll('[data-receipt]')].find(e=>e.dataset.receipt===target.id)?.click();}
 }
-window.School={openSearchTarget,modal,money,verifyDeletionKey:correctDeletionKey,courseName:type=>COURSES[type]?.name||type,refresh:()=>{render();renderTariffs();decorateRates();renderPayments();},decorateAircraftPanel,hasDraft:()=>!!activeDialog?.dataset.dirty};
+window.School={openSearchTarget,modal,money,verifyDeletionKey:correctDeletionKey,courseName:type=>COURSES[type]?.name||type,refresh:()=>{render();renderTariffs();renderPayments();},hasDraft:()=>!!activeDialog?.dataset.dirty};
 const oldDraft=window.hasDraftChanges;window.hasDraftChanges=()=>!!oldDraft?.()||window.School.hasDraft();
 window.addEventListener('beforeunload',event=>{if(busy||window.School.hasDraft()){event.preventDefault();event.returnValue='';}});
-render();decorateRates();window.STUDENTS_READY=true;
+render();window.STUDENTS_READY=true;
 // Pure functions exposed for deterministic local verification; no student data is exported.
 window.School.math={lowBalanceStudents,resolvePaymentService,recordReceipt,receiptHtml,paymentService,cents,courseSummary,paymentTotal,flightTotal,hoursTotal,twoMonthsBefore,noticeRows};
 })();
