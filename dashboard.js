@@ -681,7 +681,6 @@ function buildPanel(ac, data, idx) {
 
   arrangeAircraftHeader(panel);
   arrangeAircraftCards(panel);
-  window.School?.decorateAircraftPanel(panel,ac.reg);
   return panel;
 }
 

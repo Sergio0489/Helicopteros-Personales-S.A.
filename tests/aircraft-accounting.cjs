@@ -105,8 +105,8 @@ test('el editor muestra los gastos mensuales una sola vez fuera del selector de 
  assert.equal((html.match(/data-expense-service-type=""/g)||[]).length,2);
  assert.match(html,/data-aircraft-expense-list="shared-monthly"/);
  assert.match(source,/const form=add\.closest\('\[data-aircraft-rate-form\]'\),service=add\.dataset\.expenseService\|\|'shared'/);
- assert.match(cloud,/students\.js\?v=20261220-aircraft-rate-clear-2/);
- assert.match(roleView,/'students\.js':'20261220-aircraft-rate-clear-2'/);
+ assert.match(cloud,/students\.js\?v=20261220-aircraft-tariffs-central-1/);
+ assert.match(roleView,/'students\.js':'20261220-aircraft-tariffs-central-1'/);
  assert.ok(html.indexOf('data-expense-id="monthly-instruction"')>html.lastIndexOf('data-aircraft-expense-service-panel='));
  assert.ok(html.indexOf('data-expense-id="monthly-charter"')>html.lastIndexOf('data-aircraft-expense-service-panel='));
  assert.match(context.testInput('monthly',{id:'monthly-legacy',name:'Hangar',amountCents:58300,serviceType:'charter'},'charter'),/data-expense-service-type=""/);
