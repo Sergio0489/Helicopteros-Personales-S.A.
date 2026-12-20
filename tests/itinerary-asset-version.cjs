@@ -7,7 +7,7 @@ test('the Registro page refreshes its script without invalidating unrelated page
  assert(engine&&ui&&role&&cloudTag&&native&&dashboard,'All app loading paths must declare their versions');
  assert.equal(engine[1],ui[1],'Director engine and scheduling UI must invalidate together');
  assert.equal(engine[1],native[1],'The role frame and Director must invalidate the same engine release');
- assert.equal(role[1],'20261220-aircraft-tariff-sidebar-1','Refresh the role loader to request the corrected sidebar assets');
+ assert.equal(role[1],'20261220-aircraft-tariffs-central-1','Refresh the role loader for the centralized aircraft tariff assets');
  assert.notEqual(role[1],native[1],'Keep the shared role template cache key stable to avoid redownloading every page asset');
  assert.equal(dashboard[1],'20261220-aircraft-tariffs-central-1','Refresh the dashboard bundle to remove the duplicate aircraft tariff control');
  assert.notEqual(cloudTag[1],'20261119-exam-flight-priority-2','Refresh cloud.js when its dashboard cache key changes');
