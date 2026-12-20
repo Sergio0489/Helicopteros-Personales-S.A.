@@ -100,8 +100,9 @@ async function deliver({db,event,from,recipients:targets,send,report=()=>{},now=
    }
    outcome={status:'sent',acceptedAt:now(),code:'smtp-accepted'};
   }catch(error){
-   const classification=failure(error),canRetry=classification.retry&&state.attempts<8;
-   retry ||= canRetry;outcome={status:canRetry?'retry':classification.review?'review':'failed',code:canRetry?classification.code:classification.retry?'retry-limit':classification.code,...(canRetry?{nextAttemptAt:now()+30*60*1000}:{})};
+   const classification=failure(error),authRetry=error?.code==='EAUTH'&&Number(error?.responseCode)===535&&state.attempts===1,canRetry=classification.retry&&state.attempts<8||authRetry;
+   const retryCode=authRetry?'smtp-auth-retry':classification.code;
+   retry ||= canRetry;outcome={status:canRetry?'retry':classification.review?'review':'failed',code:canRetry?retryCode:classification.retry?'retry-limit':classification.code,...(canRetry?{nextAttemptAt:now()+30*60*1000}:{})};
    const diagnostics=error?.diagnostics||{responseCode:Number(error?.responseCode)||null,command:String(error?.command||'').slice(0,32)};
    if(error?.code)diagnostics.smtpErrorCode=String(error.code).slice(0,40);
    if(error?.errno)diagnostics.errno=String(error.errno).slice(0,40);
