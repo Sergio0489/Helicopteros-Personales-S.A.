@@ -14,6 +14,7 @@ const History = require(path.join(root, 'functions/inspection-history.js'));
 const Honorarios = require(path.join(root, 'functions/honorarios.js'));
 const Audit = require(path.join(root, 'functions/audit.js'));
 const ResetGuard = require(path.join(root, 'functions/inspection-resets.js'));
+const AircraftAccounting = require(path.join(root, 'functions/aircraft-accounting.js'));
 
 function section(source, start, end) {
   const from = source.indexOf(start), to = source.indexOf(end, from + start.length);
@@ -86,7 +87,7 @@ function createHarness() {
     structuredClone, Date: Clock, console,
     crypto: {randomUUID: () => 'fictional-generated-' + (++id)},
     fleet: [{reg, type: 'fixed'}, {reg: 'HP-1784', type: 'fixed'}],
-    previewData: fixture(), window: {HPInspectionHistory: History},
+    previewData: fixture(), window: {HPInspectionHistory: History, HPAircraftAccounting: AircraftAccounting},
     getFechaPanama: () => '02/12/2026', getHoraPanama: () => '9:00 a. m.',
   };
   vm.createContext(context);

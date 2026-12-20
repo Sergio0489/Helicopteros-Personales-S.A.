@@ -6,7 +6,8 @@ const {catalog}=require('../functions/boxes');
 const {boxView}=require('../functions/box-view');
 const {nativeView}=require('../functions/native-view');
 const {applyChanges}=require('../functions/box-write');
-const {applyPilotRates}=require('../functions/pilot-flight-access');
+const {applyPilotRates,aircraftContext}=require('../functions/pilot-flight-access');
+const aircraftAccounting=require('../functions/aircraft-accounting');
 
 function policyFor(formOnly=true){
  const policy={};
@@ -53,6 +54,18 @@ test('el contexto de Bitácora proyecta las lecturas TAC duales actuales con la 
  assert.equal(aircraft.tac_der_anterior,'800.00');assert.equal(aircraft.tac_der_actual,'');
  assert.equal(aircraft.hobbs_anterior,'1000.00');assert.equal(aircraft.hobbs_actual,'');
  assert.equal(aircraft.serial,undefined);assert.equal(aircraft.status,undefined);
+});
+
+test('la Bitácora del piloto recibe tarifas con vigencia programada sin ampliar permisos',()=>{
+ const source=data();source.school.rates['HP1579']={cents:25000,serviceRatesCents:{instruction:25000},rateChanges:[
+  {id:'rate-past-fake',serviceType:'instruction',amountCents:26000,effectiveAt:'2026-12-19T17:00:00.000Z',createdAt:'2026-12-19T16:00:00.000Z'},
+  {id:'rate-future-fake',serviceType:'instruction',amountCents:27000,effectiveAt:'2026-12-21T17:00:00.000Z',createdAt:'2026-12-20T12:00:00.000Z'}
+ ]};
+ const context=aircraftContext(source,Date.parse('2026-12-20T17:00:00.000Z'));
+ assert.equal(context.rates['HP-1579'].serviceRatesCents.instruction,26000,'el formulario recibe la tarifa vigente ya resuelta');
+ assert.equal(Object.hasOwn(context.rates['HP-1579'],'rateChanges'),false,'la vista de piloto no descarga el historial de tarifas');
+ assert.equal(aircraftAccounting.configuredRate(source,'HP-1579','instruction','2026-12-21T17:00:00.000Z'),27000,'el servidor conserva las vigencias futuras para calcular al guardar');
+ assert.deepEqual(Object.keys(context),['fleet','rates'],'la lectura no concede permisos sobre otras páginas');
 });
 
 test('los permisos de página conservan solo el contexto proyectado desde otras áreas',()=>{

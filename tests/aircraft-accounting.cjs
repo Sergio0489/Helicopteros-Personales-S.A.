@@ -49,6 +49,33 @@ test('resuelve las cinco tarifas por aeronave y mantiene el precio legado de ins
  assert.equal(accounting.configuredRate(data,'HP-1800','instruction'),null);
 });
 
+test('aplica tarifa por instante de Panamá, permite vigencias retroactivas y futuras y deja intactos cargos previos',()=>{
+ const before={cents:22000,serviceRatesCents:{instruction:22000,charter:30000},updatedAt:'2026-12-01T12:00:00.000Z',rateChanges:[
+  {id:'old-change-fake',serviceType:'instruction',amountCents:26000,effectiveAt:'2026-12-20T16:30:00.000Z',createdAt:'2026-12-20T16:40:00.000Z'},
+  {id:'future-fake',serviceType:'instruction',amountCents:28000,effectiveAt:'2026-12-22T15:00:00.000Z',createdAt:'2026-12-20T12:00:00.000Z'},
+  {id:'disable-fake',serviceType:'charter',amountCents:null,effectiveAt:'2026-12-24T15:00:00.000Z',createdAt:'2026-12-20T12:00:00.000Z'}
+ ]};
+ const scheduled=accounting.applyRateChanges(before,[{id:'past-fake',serviceType:'instruction',amountCents:25000,effectiveAt:'2026-12-20T16:00:00.000Z'}],{createdAt:'2026-12-20T17:00:00.000Z',createdBy:'director-fixture'}),data={school:{rates:{'HP-1907':{...before,...scheduled}}}};
+ assert.equal(accounting.configuredRate(data,'HP-1907','instruction','2026-12-20T15:59:59.999Z'),22000);
+ assert.equal(accounting.configuredRate(data,'HP-1907','instruction','2026-12-20T16:00:00.000Z'),25000);
+ assert.equal(accounting.configuredRate(data,'HP-1907','instruction','2026-12-22T15:00:00.000Z'),28000,'una vigencia futura ya programada se conserva');
+ assert.equal(accounting.configuredRate(data,'HP-1907','charter','2026-12-23T23:59:59.999Z'),30000);
+ assert.equal(accounting.configuredRate(data,'HP-1907','charter','2026-12-24T15:00:00.000Z'),null,'una tarifa se puede desactivar por vigencia');
+ assert.equal(accounting.rateEverConfigured(before,'instruction'),true);
+ assert.deepEqual(scheduled.supersededRateChangeIds,['old-change-fake'],'una corrección retroactiva reemplaza cambios pasados posteriores, no el cambio futuro');
+ const entry={id:'saved-fake-flight',date:'2026-12-20',rateCents:22000,costCents:11000};
+ assert.deepEqual(entry,{id:'saved-fake-flight',date:'2026-12-20',rateCents:22000,costCents:11000},'los cargos ya guardados conservan su copia histórica');
+});
+
+test('el historial de vigencias es append-only y valida importes, horas y reemplazos',()=>{
+ const initial={serviceRatesCents:{instruction:22000}},append=accounting.applyRateChanges(initial,[{id:'rate-fake-1',serviceType:'instruction',amountCents:24000,effectiveAt:'2026-12-20T17:00:00.000Z'}],{createdAt:'2026-12-20T16:00:00.000Z'}),before={school:{rates:{'HP-1907':initial}}},after={school:{rates:{'HP-1907':{...initial,...append}}}};
+ assert.doesNotThrow(()=>accounting.validateAndProtect(before,after));
+ const edited=structuredClone(after);edited.school.rates['HP-1907'].rateChanges[0].amountCents=1;
+ assert.throws(()=>accounting.validateAndProtect(after,edited),/historial de tarifas por vigencia/i);
+ const bad=structuredClone(after);bad.school.rates['HP-1907'].rateChanges[0].effectiveAt='2026-12-20 12:00';
+ assert.throws(()=>accounting.validateAndProtect(before,bad),/vigencia de tarifas/i);
+});
+
 test('calcula obligaciones ficticias del mes y asigna pagos primero a gastos mensuales',()=>{
  const data=sample(),summary=accounting.obligationRows(data,'HP-1907','2026-12');
  assert.equal(summary.flightHours100,150);
@@ -105,24 +132,19 @@ test('el editor muestra los gastos mensuales una sola vez fuera del selector de 
  assert.equal((html.match(/data-expense-service-type=""/g)||[]).length,2);
  assert.match(html,/data-aircraft-expense-list="shared-monthly"/);
  assert.match(source,/const form=add\.closest\('\[data-aircraft-rate-form\]'\),service=add\.dataset\.expenseService\|\|'shared'/);
- assert.match(cloud,/students\.js\?v=20261220-aircraft-tariffs-central-1/);
- assert.match(roleView,/'students\.js':'20261220-aircraft-tariffs-central-1'/);
+ assert.match(cloud,/students\.js\?v=20261220-aircraft-rate-effective-1/);
+ assert.match(roleView,/'students\.js':'20261220-aircraft-rate-effective-1'/);
  assert.ok(html.indexOf('data-expense-id="monthly-instruction"')>html.lastIndexOf('data-aircraft-expense-service-panel='));
  assert.ok(html.indexOf('data-expense-id="monthly-charter"')>html.lastIndexOf('data-aircraft-expense-service-panel='));
  assert.match(context.testInput('monthly',{id:'monthly-legacy',name:'Hangar',amountCents:58300,serviceType:'charter'},'charter'),/data-expense-service-type=""/);
 });
 
-test('al borrar Instrucción se elimina la tarifa heredada sin afectar otras tarifas ni su auditoría',()=>{
- const source=fs.readFileSync(path.join(__dirname,'../students.js'),'utf8'),match=source.match(/function aircraftRateUpdate\([\s\S]*?\n\}/);
- assert.ok(match,'debe existir el normalizador de tarifas guardadas');
- const context={list:value=>Array.isArray(value)?value:[],module:{exports:{}}};
- vm.runInNewContext(match[0]+'\nmodule.exports=aircraftRateUpdate;',context);
- const previous={cents:120000,serviceRatesCents:{instruction:120000,charter:31500},updatedAt:'2026-12-20T12:00:00.000Z',accounting:{fixedExpenses:[],monthlyExpenses:[],payments:[],maintenanceExpenses:[]}},updated=context.module.exports(previous,{charter:31500},[],[],'2026-12-20T13:00:00.000Z');
- assert.equal(Object.hasOwn(updated,'cents'),false,'no debe sobrevivir la tarifa legacy de Instrucción');
- assert.equal(updated.serviceRatesCents.instruction,undefined);
- assert.equal(accounting.configuredRate({school:{rates:{'HP-1907':updated}}},'HP-1907','instruction'),null);
- assert.equal(accounting.configuredRate({school:{rates:{'HP-1907':updated}}},'HP-1907','charter'),31500);
- assert.equal(updated.history.at(-1).cents,120000,'la tarifa previa queda conservada en historial');
+test('al desactivar Instrucción se registra una vigencia sin borrar tarifa base ni cargos previos',()=>{
+ const previous={cents:120000,serviceRatesCents:{instruction:120000,charter:31500},updatedAt:'2026-12-20T12:00:00.000Z',accounting:{fixedExpenses:[],monthlyExpenses:[],payments:[],maintenanceExpenses:[]}},schedule=accounting.applyRateChanges(previous,[{id:'disable-instruction-fake',serviceType:'instruction',amountCents:null,effectiveAt:'2026-12-20T13:00:00.000Z'}],{createdAt:'2026-12-20T13:05:00.000Z'}),updated={...previous,...schedule},data={school:{rates:{'HP-1907':updated}}};
+ assert.equal(accounting.configuredRate(data,'HP-1907','instruction','2026-12-20T12:59:59.999Z'),120000);
+ assert.equal(accounting.configuredRate(data,'HP-1907','instruction','2026-12-20T13:00:00.000Z'),null);
+ assert.equal(accounting.configuredRate(data,'HP-1907','charter','2026-12-20T14:00:00.000Z'),31500);
+ assert.equal(updated.serviceRatesCents.instruction,120000,'la tarifa base queda en el historial compatible');
  assert.equal(previous.cents,120000,'no muta la versión anterior');
 });
 

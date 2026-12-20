@@ -7,9 +7,9 @@ test('the Registro page refreshes its script without invalidating unrelated page
  assert(engine&&ui&&role&&cloudTag&&native&&dashboard,'All app loading paths must declare their versions');
  assert.equal(engine[1],ui[1],'Director engine and scheduling UI must invalidate together');
  assert.equal(engine[1],native[1],'The role frame and Director must invalidate the same engine release');
- assert.equal(role[1],'20261220-aircraft-tariffs-central-1','Refresh the role loader for the centralized aircraft tariff assets');
+ assert.equal(role[1],'20261220-aircraft-rate-effective-1','Refresh the role loader for effective aircraft tariff dates');
  assert.notEqual(role[1],native[1],'Keep the shared role template cache key stable to avoid redownloading every page asset');
- assert.equal(dashboard[1],'20261220-aircraft-tariffs-central-1','Refresh the dashboard bundle to remove the duplicate aircraft tariff control');
+ assert.equal(dashboard[1],'20261220-aircraft-tariffs-central-1','Keep the dashboard bundle on the centralized aircraft tariff release');
  assert.notEqual(cloudTag[1],'20261119-exam-flight-priority-2','Refresh cloud.js when its dashboard cache key changes');
  assert.notEqual(dashboard[1],'20261119-mobile-flight-log-2','Refresh the Director dashboard bundle');
  assert.notEqual(engine[1],'20261116-priority-2','Do not retain the corrupted engine cache key');
@@ -17,10 +17,10 @@ test('the Registro page refreshes its script without invalidating unrelated page
  assert.notEqual(ui[1],'20261125-mobile-route-picker-1','The prior mobile itinerary must refresh its dossier form');
  assert.equal(html.match(/href="itinerary-mobile-fixes\.css\?v=([^"\s]+)"/)?.[1],ui[1],'Keep mobile styles and itinerary script on the same release');
  assert.equal(dashboard[1],'20261220-aircraft-tariffs-central-1','Director requests the dashboard with the centralized tariff release');
- assert.equal(cloud.match(/registroScript\.src='registro\.js\?v=([^']+)'/)?.[1],'20261220-registry-history-grouping-1','Director and role views must load the same corrected Registro release');
- assert.equal(cloudTag[1],'20261220-registry-history-grouping-1','Refresh cloud.js for aircraft expense service accounting');
- assert.equal(cloud.match(/registroScript\.src='registro\.js\?v=([^']+)'/)?.[1],'20261220-registry-history-grouping-1','Director loads the corrected Registro asset');
- assert.equal(fs.readFileSync(path.join(root,'role-main-view.js'),'utf8').match(/'registro\.js':'([^']+)'/)?.[1],'20261220-registry-history-grouping-1','Role pages request the same corrected Registro asset without changing the shared bundle key');
+ assert.equal(cloud.match(/registroScript\.src='registro\.js\?v=([^']+)'/)?.[1],'20261220-aircraft-rate-effective-1','Director loads the date-aware aircraft tariff calculator');
+ assert.equal(cloudTag[1],'20261220-aircraft-rate-effective-1','Refresh cloud.js to load the date-aware aircraft tariff calculator');
+ assert.equal(cloud.match(/accountingScript\.src='functions\/aircraft-accounting\.js\?v=([^']+)'/)?.[1],'20261220-aircraft-rate-effective-1','Director loads the shared effective-rate calculator');
+ assert.equal(fs.readFileSync(path.join(root,'role-main-view.js'),'utf8').match(/'registro\.js':'([^']+)'/)?.[1],'20261220-aircraft-rate-effective-1','Role pages request the same corrected Registro asset');
  assert.equal(fs.readFileSync(path.join(root,'role-main-view.js'),'utf8').match(/'home-ui\.js':'([^']+)'/)?.[1],'20261220-aircraft-tariff-sidebar-1','Role pages request the corrected sidebar order code');
  const mobile=html.match(/href="itinerary-mobile-fixes\.css\?v=([^"\s]+)"/);
  assert(mobile,'The mobile itinerary stylesheet must be available to both views');

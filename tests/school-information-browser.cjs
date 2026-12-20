@@ -21,7 +21,7 @@ async function director(t,data=fixture()){
  await page.clock.install({time:new Date('2026-10-19T18:00:00Z')});
  const html=fs.readFileSync(root+'/index.html','utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace('<head>','<head><base href="'+origin+'/">');await page.setContent(html);
  await page.evaluate(data=>{crypto.randomUUID ||= ()=>'test-'+Math.random().toString(36).slice(2);window.CLOUD_INITIAL=data;window.writes=[];window.cloudWrite=async next=>{if(window.failSave)throw Error('Fallo de prueba');writes.push(structuredClone(next));};window.showCloudError=e=>{window.lastSaveError=e.message;};},data);
- for(const file of ['functions/boxes.js','functions/school-information.js','functions/school-certificates.js','dashboard.js','students.js','registro.js','pilots-ui.js','school-info.js','box-ui.js'])await page.addScriptTag({path:path.join(root,file)});
+ for(const file of ['functions/boxes.js','functions/school-information.js','functions/school-certificates.js','functions/aircraft-accounting.js','dashboard.js','students.js','registro.js','pilots-ui.js','school-info.js','box-ui.js'])await page.addScriptTag({path:path.join(root,file)});
  await page.evaluate(()=>{document.getElementById('access-screen').hidden=true;document.getElementById('dashboard-app').hidden=false;escuelaTab.click();closeDrawer();});
  t.after(async()=>{await page.close();assert.deepEqual(errors,[]);});return page;
 }

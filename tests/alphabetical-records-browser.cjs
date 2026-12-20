@@ -65,7 +65,7 @@ async function app(t, width = 1440) {
     window.showCloudError = e => { throw e; };
     window.getPaymentReceivers = () => [{ uid: 'test-receiver', label: 'Receptor de prueba' }];
   }, fixture());
-  for (const file of ['functions/boxes.js', 'dashboard.js', 'students.js', 'registro.js', 'pilots-ui.js', 'box-ui.js']) {
+  for (const file of ['functions/boxes.js', 'functions/aircraft-accounting.js', 'dashboard.js', 'students.js', 'registro.js', 'pilots-ui.js', 'box-ui.js']) {
     await page.addScriptTag({ path: path.join(root, file) });
   }
   await page.addStyleTag({ path: path.join(root, 'students.css') });

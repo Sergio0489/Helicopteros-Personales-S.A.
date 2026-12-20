@@ -57,7 +57,6 @@
 .school-progress{overflow:visible}
 .school-progress span{box-shadow:var(--green-glow)}
 .school-paid{color:var(--signal-green);text-shadow:0 0 5px rgba(16,185,87,.5)}
-
 .registro-picker-field{position:relative;min-width:0;z-index:2}
 .registro-picker-field:focus-within{z-index:20}
 .registro-picker-wrap{position:relative;min-width:0}
