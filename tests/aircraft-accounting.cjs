@@ -76,6 +76,7 @@ test('asigna gastos fijos y mensuales a cada servicio sin cambiar los gastos com
  assert.equal(result.fixedCostCents,2150);
  assert.equal(result.obligations.find(row=>row.id==='monthly:2026-12:monthly-1').serviceType,null);
  assert.equal(result.obligations.find(row=>row.id==='monthly:2026-12:monthly-demo').serviceType,'demo');
+ assert.equal(result.obligations.filter(row=>row.kind==='monthly').reduce((sum,row)=>sum+row.amountCents,0),24000);
 });
 
 test('rechaza gastos asignados a un tipo de servicio desconocido',()=>{
@@ -91,6 +92,37 @@ test('la página ofrece un selector único de servicio y conserva gastos/pagos c
  assert.doesNotMatch(source,/data-seed-instruction-expenses|Aplicar gastos de Instrucción a monomotores/);
  assert.doesNotMatch(source,/data-aircraft-accounting-action="payment"|recordAircraftExpensePayment/);
  assert.match(source,/Los pagos se registran en Registro de pago o al guardar una bitácora\./);
+});
+
+test('el editor muestra los gastos mensuales una sola vez fuera del selector de servicio',()=>{
+ const source=fs.readFileSync(path.join(__dirname,'../students.js'),'utf8'),cloud=fs.readFileSync(path.join(__dirname,'../cloud.js'),'utf8'),roleView=fs.readFileSync(path.join(__dirname,'../role-main-view.js'),'utf8'),start=source.indexOf('function aircraftExpenseInput('),end=source.indexOf('function aircraftAccountingSummary(',start);
+ assert.ok(start>=0&&end>start,'debe existir el editor de gastos de aeronave');
+ const context={AIRCRAFT_SERVICE_TYPES:['instruction','charter','partner','demo','exam'],AIRCRAFT_SERVICE_LABELS:{instruction:'Instrucción',charter:'Chárter',partner:'Socio',demo:'Demo',exam:'Examen'},list:value=>Array.isArray(value)?value:[],esc:value=>String(value??''),numeric:value=>(Number(value||0)/100).toFixed(2),uid:()=> 'fake-id'};
+ vm.runInNewContext(source.slice(start,end)+'\nthis.testEditor=aircraftExpenseEditor;this.testInput=aircraftExpenseInput;',context);
+ const html=context.testEditor({fixedExpenses:[{id:'fixed-instruction',name:'Piloto',amountCents:3000,serviceType:'instruction'}],monthlyExpenses:[{id:'monthly-instruction',name:'Hangar',amountCents:58300,serviceType:'instruction'},{id:'monthly-charter',name:'Mantenimiento',amountCents:142500,serviceType:'charter'}]});
+ assert.equal((html.match(/<h4>Gastos mensuales<\/h4>/g)||[]).length,1);
+ assert.equal((html.match(/data-aircraft-expense-row data-expense-type="monthly"/g)||[]).length,2);
+ assert.equal((html.match(/data-expense-service-type=""/g)||[]).length,2);
+ assert.match(html,/data-aircraft-expense-list="shared-monthly"/);
+ assert.match(source,/const form=add\.closest\('\[data-aircraft-rate-form\]'\),service=add\.dataset\.expenseService\|\|'shared'/);
+ assert.match(cloud,/students\.js\?v=20261220-monthly-expenses-shared-1/);
+ assert.match(roleView,/'students\.js':'20261220-monthly-expenses-shared-1'/);
+ assert.ok(html.indexOf('data-expense-id="monthly-instruction"')>html.lastIndexOf('data-aircraft-expense-service-panel='));
+ assert.ok(html.indexOf('data-expense-id="monthly-charter"')>html.lastIndexOf('data-aircraft-expense-service-panel='));
+ assert.match(context.testInput('monthly',{id:'monthly-legacy',name:'Hangar',amountCents:58300,serviceType:'charter'},'charter'),/data-expense-service-type=""/);
+});
+
+test('la contabilidad de la interfaz descuenta los gastos mensuales una vez por aeronave',()=>{
+ const source=fs.readFileSync(path.join(__dirname,'../students.js'),'utf8'),start=source.indexOf('function aircraftAccountingSummary('),end=source.indexOf('function aircraftAccountingKey(',start);
+ assert.ok(start>=0&&end>start,'debe existir el resumen contable de aeronaves');
+ const context={AIRCRAFT_SERVICE_TYPES:['instruction','charter','partner','demo','exam'],AIRCRAFT_SERVICE_LABELS:{instruction:'Instrucción',charter:'Chárter',partner:'Socio',demo:'Demo',exam:'Examen'},list:value=>Array.isArray(value)?value:[],previewData:{inventory:{movements:[],items:[]}},aircraftAccountingKey:value=>String(value||'').replace(/[^a-z0-9]/gi,'').toUpperCase()};
+ vm.runInNewContext(source.slice(start,end)+'\nthis.testSummary=aircraftAccountingSummary;',context);
+ const school={rates:{'HP-1907':{accounting:{fixedExpenses:[],monthlyExpenses:[{id:'hangar',name:'Hangar',amountCents:58300,serviceType:'instruction'},{id:'mantenimiento',name:'Mantenimiento',amountCents:142500,serviceType:'charter'}],payments:[],maintenanceExpenses:[]}}},registry:{entries:[{id:'flight-instruction',aircraft:'HP-1907',bookStatus:'flown',date:'2026-12-01',serviceType:'instruction',hours100:100,charge:true,costCents:22000},{id:'flight-charter',aircraft:'HP-1907',bookStatus:'flown',date:'2026-12-02',serviceType:'charter',hours100:100,charge:true,costCents:30000}]}};
+ const summary=context.testSummary('HP-1907','2026-12',school);
+ assert.equal(summary.monthlyDueCents,200800);
+ assert.equal(summary.sharedMonthlyCents,200800);
+ assert.ok(summary.serviceSummaries.every(row=>row.monthlyExpenseCents===0));
+ assert.ok(summary.obligations.filter(row=>row.kind==='Gasto mensual').every(row=>row.serviceType===null));
 });
 
 test('rechaza tarifas inválidas y protege la auditoría de pagos existentes',()=>{
