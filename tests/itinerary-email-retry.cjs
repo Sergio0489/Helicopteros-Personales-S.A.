@@ -120,5 +120,5 @@ test('expired worker claim is recovered without resending an ambiguous SMTP oper
 
 test('the daily publication scheduler has 512 MiB configured',()=>{
  const jobs=fs.readFileSync(require.resolve('../functions/itinerary-jobs.js'),'utf8');
- assert.match(jobs,/publishDailyItinerary=onSchedule\\(\\{[^}]*memory:'512MiB'/);
+ assert.match(jobs,/publishDailyItinerary=onSchedule\(\{[^}]*memory:'512MiB'/);
 });
