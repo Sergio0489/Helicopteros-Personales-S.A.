@@ -54,6 +54,8 @@ function nativeView(data,account,policy,page){
    out.school.rates=Object.fromEntries(Object.entries(s.rates||{}).map(([registration,record])=>[registration,{
     ...(record?.cents!==undefined?{cents:record.cents}:{}),
     ...(record?.serviceRatesCents?{serviceRatesCents:copy(record.serviceRatesCents)}:{}),
+    ...(Array.isArray(record?.rateChanges)?{rateChanges:copy(record.rateChanges)}:{}),
+    ...(Array.isArray(record?.supersededRateChangeIds)?{supersededRateChangeIds:copy(record.supersededRateChangeIds)}:{}),
     ...(record?.accounting?{accounting:{
      fixedExpenses:copy(list(record.accounting.fixedExpenses)),monthlyExpenses:copy(list(record.accounting.monthlyExpenses)),
      payments:copy(list(record.accounting.payments)),maintenanceExpenses:copy(list(record.accounting.maintenanceExpenses))

@@ -7,6 +7,7 @@ const list=value=>Array.isArray(value)?value:[];
 const aircraftKey=value=>String(value||'').replace(/[^a-z0-9]/gi,'').toUpperCase();
 const validCents=value=>Number.isSafeInteger(value)&&value>=0&&value<=1000000000;
 const validDate=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T12:00:00Z'))&&new Date(value+'T12:00:00Z').toISOString().slice(0,10)===value;
+const validInstant=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString()===value;
 const validPeriod=value=>typeof value==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(value);
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 
@@ -14,10 +15,41 @@ function rateRecord(data,registration){
  const key=aircraftKey(registration),matches=Object.entries(data?.school?.rates||{}).filter(([name])=>aircraftKey(name)===key);
  return matches.length===1?matches[0][1]:null;
 }
-function configuredRate(data,registration,serviceType='instruction'){
- const record=rateRecord(data,registration),service=SERVICE_TYPES.includes(serviceType)?serviceType:'instruction';
- const raw=record?.serviceRatesCents?.[service]??(service==='instruction'?record?.cents:undefined);if(raw===undefined||raw===null)return null;
- const value=Number(raw);return Number.isSafeInteger(value)&&value>=0&&value<=100000000?value:null;
+function snapshotRate(record,service){
+ const raw=record?.serviceRatesCents?.[service]??(service==='instruction'?record?.cents:undefined);
+ if(raw===undefined||raw===null)return null;
+ const value=Number(raw);return validCents(value)&&value<=100000000?value:null;
+}
+function legacyRateAt(record,service,at){
+ const snapshots=[...list(record?.history),record].map((row,index)=>({row,index,instant:Date.parse(row?.updatedAt||row?.createdAt||'')})).filter(item=>Number.isFinite(item.instant)).sort((a,b)=>a.instant-b.instant||a.index-b.index);
+ if(!snapshots.length)return snapshotRate(record,service);
+ const selected=snapshots.filter(item=>item.instant<=at).at(-1);
+ return selected?snapshotRate(selected.row,service):null;
+}
+function configuredRate(data,registration,serviceType='instruction',at=Date.now()){
+ const record=rateRecord(data,registration),service=SERVICE_TYPES.includes(serviceType)?serviceType:'instruction',instant=at instanceof Date?at.getTime():typeof at==='number'?at:Date.parse(at);
+ if(!record||!Number.isFinite(instant))return null;
+ const superseded=new Set(list(record.supersededRateChangeIds).map(String));
+ const change=list(record.rateChanges).map((row,index)=>({...row,index,instant:Date.parse(row?.effectiveAt||'')})).filter(row=>row.serviceType===service&&row.id&&!superseded.has(String(row.id))&&Number.isFinite(row.instant)&&row.instant<=instant).sort((a,b)=>a.instant-b.instant||Date.parse(a.createdAt||'')-Date.parse(b.createdAt||'')||a.index-b.index).at(-1);
+ if(change)return change.amountCents===null?null:validCents(change.amountCents)&&change.amountCents<=100000000?change.amountCents:null;
+ return legacyRateAt(record,service,instant);
+}
+function rateEverConfigured(record,serviceType){
+ const service=SERVICE_TYPES.includes(serviceType)?serviceType:'instruction';
+ if(snapshotRate(record,service)!==null)return true;
+ if(list(record?.history).some(row=>snapshotRate(row,service)!==null))return true;
+ return list(record?.rateChanges).some(row=>row?.serviceType===service&&row?.amountCents!==null&&validCents(row?.amountCents)&&row.amountCents<=100000000);
+}
+function applyRateChanges(record,changes,{createdAt=new Date().toISOString(),createdBy=''}={}){
+ if(!validInstant(createdAt)||!Array.isArray(changes))throw Error('El historial de tarifas no es válido.');
+ const rateChanges=[...list(record?.rateChanges)],superseded=new Set(list(record?.supersededRateChangeIds).map(String)),ids=new Set(rateChanges.map(row=>String(row?.id||''))),createdAtMs=Date.parse(createdAt);
+ for(const change of changes){
+  if(!change||typeof change.id!=='string'||!change.id||ids.has(change.id)||!SERVICE_TYPES.includes(change.serviceType)||!validInstant(change.effectiveAt)||!(change.amountCents===null||validCents(change.amountCents)&&change.amountCents<=100000000))throw Error('La modificación de tarifa no es válida.');
+  const effectiveAtMs=Date.parse(change.effectiveAt);
+  for(const old of rateChanges)if(old.serviceType===change.serviceType&&!superseded.has(String(old.id))&&Date.parse(old.effectiveAt)>=effectiveAtMs&&Date.parse(old.effectiveAt)<=createdAtMs)superseded.add(String(old.id));
+  rateChanges.push({...change,createdAt,...(createdBy?{createdBy:String(createdBy).slice(0,160)}:{})});ids.add(change.id);
+ }
+ return {rateChanges,supersededRateChangeIds:[...superseded]};
 }
 function serviceTypeOf(row){return SERVICE_TYPES.includes(row?.serviceType)?row.serviceType:row?.operationType==='charter'?'charter':'instruction';}
 function obligationRows(data,registration,period){
@@ -59,11 +91,17 @@ function validateAndProtect(before,after){
   const services=record?.serviceRatesCents;
   if(services!==undefined&&(!services||typeof services!=='object'||Array.isArray(services)||Object.keys(services).some(type=>!SERVICE_TYPES.includes(type)||!validCents(services[type])||services[type]>100000000)))throw Error('La tarifa por tipo de servicio de '+reg+' no es válida.');
   const accounting=record?.accounting||{};
+  const rateChanges=list(record?.rateChanges),rateIds=new Set();
+  for(const row of rateChanges){if(!row||typeof row.id!=='string'||!row.id||rateIds.has(row.id)||!SERVICE_TYPES.includes(row.serviceType)||!validInstant(row.effectiveAt)||!validInstant(row.createdAt)||!(row.amountCents===null||validCents(row.amountCents)&&row.amountCents<=100000000)||row.createdBy!==undefined&&(typeof row.createdBy!=='string'||row.createdBy.length>160))throw Error('La vigencia de tarifas de '+reg+' no es válida.');rateIds.add(row.id);}
+  const supersededIds=list(record?.supersededRateChangeIds);if(new Set(supersededIds.map(String)).size!==supersededIds.length||supersededIds.some(id=>!rateIds.has(String(id))))throw Error('El historial de tarifas reemplazadas de '+reg+' no es válido.');
   for(const kind of ['fixedExpenses','monthlyExpenses'])if(accounting[kind]!==undefined){const rows=list(accounting[kind]),ids=new Set();for(const row of rows){if(!row||typeof row.id!=='string'||!row.id||ids.has(row.id)||!String(row.name||'').trim()||!validCents(row.amountCents)||row.serviceType!=null&&row.serviceType!==''&&!SERVICE_TYPES.includes(row.serviceType))throw Error('Revisa los gastos configurados para '+reg+'.');ids.add(row.id);}}
  }
  for(const reg of new Set([...Object.keys(beforeRates),...Object.keys(afterRates)])){
   const oldRecord=beforeRates[reg]||{};
   const next=afterRates[reg]||{},oldAccounting=oldRecord?.accounting||{},nextAccounting=next.accounting||{};
+  const oldRateChanges=list(oldRecord.rateChanges),nextRateChanges=list(next.rateChanges),oldSuperseded=list(oldRecord.supersededRateChangeIds),nextSuperseded=list(next.supersededRateChangeIds);
+  if(nextRateChanges.length<oldRateChanges.length||oldRateChanges.some((row,index)=>!same(row,nextRateChanges[index]))||nextSuperseded.length<oldSuperseded.length||oldSuperseded.some((id,index)=>String(id)!==String(nextSuperseded[index])))throw Error('El historial de tarifas por vigencia se conserva como auditoría.');
+  for(const id of nextSuperseded.slice(oldSuperseded.length))if(!nextRateChanges.slice(0,oldRateChanges.length).some(row=>String(row.id)===String(id)))throw Error('Solo se pueden reemplazar vigencias de tarifas existentes.');
   const oldPayments=list(oldAccounting.payments),nextPayments=list(nextAccounting.payments);
   if(nextPayments.length<oldPayments.length||oldPayments.some((row,index)=>!same(row,nextPayments[index])))throw Error('El historial de pagos de aeronaves es inalterable.');
   const oldMaintenance=list(oldAccounting.maintenanceExpenses),nextMaintenance=list(nextAccounting.maintenanceExpenses);
@@ -83,7 +121,7 @@ function validateAndProtect(before,after){
  }
 }
 
-const api={SERVICE_TYPES,SERVICE_LABELS,aircraftKey,configuredRate,obligationRows,paymentAllocations,validateAndProtect,validCents,validDate,validPeriod};
+const api={SERVICE_TYPES,SERVICE_LABELS,aircraftKey,configuredRate,rateEverConfigured,applyRateChanges,obligationRows,paymentAllocations,validateAndProtect,validCents,validDate,validInstant,validPeriod};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 if(root)root.HPAircraftAccounting=api;
 })(typeof window!=='undefined'?window:null);

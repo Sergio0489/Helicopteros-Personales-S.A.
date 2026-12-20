@@ -45,7 +45,7 @@ function aircraftContext(data){
     const raw=rate?.serviceRatesCents?.[service]??(service==='instruction'?rate?.cents:undefined),value=Number(raw);
     if(raw!==undefined&&raw!==null&&Number.isSafeInteger(value)&&value>=0&&value<=100000000)serviceRatesCents[service]=value;
    }
-   if(Object.keys(serviceRatesCents).length)rates[registration]={cents:serviceRatesCents.instruction??null,serviceRatesCents};
+   if(Object.keys(serviceRatesCents).length||Array.isArray(rate?.rateChanges)&&rate.rateChanges.length)rates[registration]={cents:serviceRatesCents.instruction??null,serviceRatesCents,...(Array.isArray(rate?.rateChanges)?{rateChanges:clone(rate.rateChanges)}:{}),...(Array.isArray(rate?.supersededRateChangeIds)?{supersededRateChangeIds:clone(rate.supersededRateChangeIds)}:{})};
   }
  }
  const rpaRate=ratesByKey.get('RPA');

@@ -95,10 +95,10 @@ function destinations(data=previewData){return [...new Set([...airports.map(a=>a
 const isRPA=reg=>reg==='RPA';
 const isSim=reg=>reg==='Simulador';
 const isVirtual=reg=>isRPA(reg)||isSim(reg);
-function configuredRateCents(data,registration,serviceType='instruction'){
+function configuredRateCents(data,registration,serviceType='instruction',at=new Date()){
  if(isSim(registration))return serviceType==='instruction'?9000:null;
  const key=String(registration||'').replace(/[^a-z0-9]/gi,'').toUpperCase(),matches=Object.entries(data?.school?.rates||{}).filter(([name])=>String(name||'').replace(/[^a-z0-9]/gi,'').toUpperCase()===key);
- if(matches.length!==1)return null;const record=matches[0][1]||{},raw=record.serviceRatesCents?.[serviceType]??(serviceType==='instruction'?record.cents:undefined);if(raw===undefined||raw===null)return null;const cents=Number(raw);return Number.isSafeInteger(cents)&&cents>=0?cents:null;
+ if(matches.length!==1)return null;return window.HPAircraftAccounting?.configuredRate(data,registration,serviceType,at)??null;
 }
 const equipmentName=reg=>isRPA(reg)?'RPA (Drone)':reg;
 const isMono=reg=>fleet.some(a=>a.reg===reg&&a.type==='fixed')&&!isMultimotor(reg);
