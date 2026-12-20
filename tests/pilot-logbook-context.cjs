@@ -61,10 +61,10 @@ test('la Bitácora del piloto recibe tarifas con vigencia programada sin ampliar
   {id:'rate-past-fake',serviceType:'instruction',amountCents:26000,effectiveAt:'2026-12-19T17:00:00.000Z',createdAt:'2026-12-19T16:00:00.000Z'},
   {id:'rate-future-fake',serviceType:'instruction',amountCents:27000,effectiveAt:'2026-12-21T17:00:00.000Z',createdAt:'2026-12-20T12:00:00.000Z'}
  ]};
- const context=aircraftContext(source),projected={school:{rates:context.rates}};
- assert.equal(context.rates['HP-1579'].rateChanges.length,2);
- assert.equal(aircraftAccounting.configuredRate(projected,'HP-1579','instruction','2026-12-20T17:00:00.000Z'),26000);
- assert.equal(aircraftAccounting.configuredRate(projected,'HP-1579','instruction','2026-12-21T17:00:00.000Z'),27000);
+ const context=aircraftContext(source,Date.parse('2026-12-20T17:00:00.000Z'));
+ assert.equal(context.rates['HP-1579'].serviceRatesCents.instruction,26000,'el formulario recibe la tarifa vigente ya resuelta');
+ assert.equal(Object.hasOwn(context.rates['HP-1579'],'rateChanges'),false,'la vista de piloto no descarga el historial de tarifas');
+ assert.equal(aircraftAccounting.configuredRate(source,'HP-1579','instruction','2026-12-21T17:00:00.000Z'),27000,'el servidor conserva las vigencias futuras para calcular al guardar');
  assert.deepEqual(Object.keys(context),['fleet','rates'],'la lectura no concede permisos sobre otras páginas');
 });
 

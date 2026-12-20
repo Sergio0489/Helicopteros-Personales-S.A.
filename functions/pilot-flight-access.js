@@ -26,7 +26,7 @@ function ownsNewEntry(entry,data,account){
  return !!pilot&&String(entry?.pilotId||'')===String(pilot.id)&&normalized(entry?.pilot,'name')===normalized(pilot.nombre||pilot.name,'name');
 }
 
-function aircraftContext(data){
+function aircraftContext(data,at=Date.now()){
  // Read-only values used by the flight form to calculate a new flight. Keep
  // this projection small; aircraft identity, status and maintenance remain
  // behind their own page permissions.
@@ -36,16 +36,14 @@ function aircraftContext(data){
   const normalizedKey=aircraftKey(key);if(!normalizedKey)continue;
   if(ratesByKey.has(normalizedKey))ambiguous.add(normalizedKey);else ratesByKey.set(normalizedKey,value);
  }
+ const accounting=require('./aircraft-accounting');
  for(const [key,aircraft] of Object.entries(data?.fleet||{})){
   fleet[key]=Object.fromEntries(fields.filter(field=>aircraft?.[field]!==undefined).map(field=>[field,aircraft[field]]));
   const normalizedKey=aircraftKey(key),rate=ratesByKey.get(normalizedKey),registration=String(key).replace(/_/g,'-');
   if(rate&&!ambiguous.has(normalizedKey)){
    const serviceRatesCents={};
-   for(const service of require('./aircraft-accounting').SERVICE_TYPES){
-    const raw=rate?.serviceRatesCents?.[service]??(service==='instruction'?rate?.cents:undefined),value=Number(raw);
-    if(raw!==undefined&&raw!==null&&Number.isSafeInteger(value)&&value>=0&&value<=100000000)serviceRatesCents[service]=value;
-   }
-   if(Object.keys(serviceRatesCents).length||Array.isArray(rate?.rateChanges)&&rate.rateChanges.length)rates[registration]={cents:serviceRatesCents.instruction??null,serviceRatesCents,...(Array.isArray(rate?.rateChanges)?{rateChanges:clone(rate.rateChanges)}:{}),...(Array.isArray(rate?.supersededRateChangeIds)?{supersededRateChangeIds:clone(rate.supersededRateChangeIds)}:{})};
+   for(const service of accounting.SERVICE_TYPES){const value=accounting.configuredRate(data,registration,service,at);if(value!==null)serviceRatesCents[service]=value;}
+   if(Object.keys(serviceRatesCents).length)rates[registration]={cents:serviceRatesCents.instruction??null,serviceRatesCents};
   }
  }
  const rpaRate=ratesByKey.get('RPA');
