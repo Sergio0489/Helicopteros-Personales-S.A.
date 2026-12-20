@@ -34,6 +34,15 @@ function automaticStage(student,stage,enrolledDate,explicit=false){
  return 'Interesado';
 }
 function data(){const school={version:1,students:[],rates:{},intakes:[],brochureUrl:'',...previewData.school};return {...school,rates:{Simulador:{cents:9000},...school.rates},students:list(school.students).map(s=>({...s,stage:automaticStage(s,s.stage,s.enrolledDate)}))};}
+function configuredAircraftRate(school,registration,serviceType='instruction',at=new Date()){
+ return window.HPAircraftAccounting?.configuredRate({school},registration,serviceType,at)??null;
+}
+function courseSessionRate(school,service,at=new Date()){
+ if(!service)return null;
+ if(fleet.some(aircraft=>aircraftAccountingKey(aircraft.reg)===aircraftAccountingKey(service.id)))return configuredAircraftRate(school,service.id,'instruction',at);
+ const value=Number(school.rates?.[service.id]?.cents);
+ return Number.isSafeInteger(value)&&value>=0&&value<=100000000?value:null;
+}
 function completionOptions(student){
  const courses=list(student.courses).map(c=>({courseId:c.id,type:c.type,name:COURSES[c.type]?.name||c.type}));
  for(const c of list(student.completedCourses))if(!courses.some(x=>x.courseId===c.courseId))courses.push(c);
@@ -357,8 +366,9 @@ function sessionDescription(f,c){if(registryMovement(f).operationType==='charter
 function logFlight(sid,cid,kind='vuelo'){
  const school=data(),student=studentById(school,sid),course=courseById(student,cid),sim=kind==='simulador',services=rateServices(school).filter(x=>sim?x.category==='simulador':['vuelo','rpa'].includes(x.category));
  const selectedService=sim?'Simulador':course.type==='rpa'?'RPA':'';
+ const initialRate=courseSessionRate(school,services.find(x=>x.id===selectedService));
  const selector='<label>'+ (sim?'Servicio de simulador':'Aeronave / servicio')+'<select name="serviceId"'+(!sim?' required':'')+'><option value="">'+(sim?'Ingresar equipo y tarifa manualmente':'Seleccionar…')+'</option>'+services.map(x=>'<option value="'+esc(x.id)+'"'+(x.id===selectedService?' selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select></label>';
- modal(sim?'Registrar horas de simulador':course.type==='rpa'?'Registrar horas de RPA':'Registrar horas de vuelo / RPA',dateField('date','Fecha de la sesión',today(),true)+selector+(sim?input('equipment','Simulador / equipo','Simulador','text','required maxlength="160"'):'')+input('hours','Horas realizadas','','number','min="0.1" max="99999.9" step="0.1" inputmode="decimal" required')+amountField('rate','Tarifa por hora (USD)',school.rates[selectedService]?.cents)+'<p class="school-full school-muted" id="school-flight-estimate"></p>'+input('instructor','Instructor / referencia')+'<label class="school-full">Observación<textarea name="note" maxlength="2000"></textarea></label>',async f=>{
+ modal(sim?'Registrar horas de simulador':course.type==='rpa'?'Registrar horas de RPA':'Registrar horas de vuelo / RPA',dateField('date','Fecha de la sesión',today(),true)+selector+(sim?input('equipment','Simulador / equipo','Simulador','text','required maxlength="160"'):'')+input('hours','Horas realizadas','','number','min="0.1" max="99999.9" step="0.1" inputmode="decimal" required')+amountField('rate','Tarifa por hora (USD)',initialRate===null?'':numeric(initialRate))+'<p class="school-full school-muted" id="school-flight-estimate"></p>'+input('instructor','Instructor / referencia')+'<label class="school-full">Observación<textarea name="note" maxlength="2000"></textarea></label>',async f=>{
   errorDate(f,[['date',true]]);const hours100=flightDuration(f.hours),rate=cents(f.rate),service=services.find(x=>x.id===f.serviceId);
   if(!hours100||rate===null)throw Error('Revisa las horas y la tarifa.');if(!sim&&!service)throw Error('Selecciona una aeronave o servicio.');if(sim&&!f.equipment.trim())throw Error('Ingresa el simulador o equipo.');if(rate===0&&!f.note.trim())throw Error('Explica en la observación por qué la sesión no tiene cargo.');
   const costCents=Math.round(hours100*rate/100);if(!Number.isSafeInteger(costCents))throw Error('El importe excede el rango permitido.');const latest=courseById(studentById(data(),sid),cid),balance=paymentTotal(latest,kind)-flightTotal(latest,kind);
@@ -367,7 +377,7 @@ function logFlight(sid,cid,kind='vuelo'){
  },dialog=>{
   const calc=()=>{const h=cents(dialog.querySelector('[name="hours"]').value)||0,r=cents(dialog.querySelector('[name="rate"]').value)||0;dialog.querySelector('#school-flight-estimate').textContent='Cargo: '+money(Math.round(h*r/100))+' · Saldo actual: '+money(paymentTotal(course,kind)-flightTotal(course,kind));};
   dialog.querySelector('[name="hours"]').addEventListener('input',calc);dialog.querySelector('[name="rate"]').addEventListener('input',calc);
-  dialog.querySelector('[name="serviceId"]').onchange=e=>{const service=services.find(x=>x.id===e.target.value),rate=school.rates[service?.id]?.cents;dialog.querySelector('[name="rate"]').value=rate==null?'':numeric(rate);if(sim)dialog.querySelector('[name="equipment"]').value=service?.name||'';calc();};calc();
+  dialog.querySelector('[name="serviceId"]').onchange=e=>{const service=services.find(x=>x.id===e.target.value),rate=courseSessionRate(school,service);dialog.querySelector('[name="rate"]').value=rate==null?'':numeric(rate);if(sim)dialog.querySelector('[name="equipment"]').value=service?.name||'';calc();};calc();
  });
 }
 function voidEntry(sid,cid,kind,id){
@@ -534,7 +544,7 @@ function renderTariffs(){
  const periodInput=tariffsPanel.querySelector('[data-aircraft-accounting-period]');if(periodInput)periodInput.onchange=()=>{if(/^\d{4}-(0[1-9]|1[0-2])$/.test(periodInput.value)){accountingPeriod=periodInput.value;renderTariffs();}};
  tariffsPanel.querySelectorAll('[data-aircraft-expense-service]').forEach(select=>select.onchange=()=>{const form=select.closest('[data-aircraft-rate-form]');if(!form)return;form.querySelectorAll('[data-aircraft-expense-service-panel]').forEach(panel=>{panel.hidden=panel.dataset.aircraftExpenseServicePanel!==select.value;});});
  tariffsPanel.querySelectorAll('[data-aircraft-rate-form]').forEach(form=>{
-  const syncEffectiveField=()=>{const reg=form.dataset.reg,record=data().rates[reg]||{},math=window.HPAircraftAccounting,now=new Date(),changes=[];for(const type of AIRCRAFT_SERVICE_TYPES){const field=form.querySelector('[name="service_'+type+'"]'),raw=String(field?.value||'').trim(),next=raw?cents(raw):null,current=math.configuredRate(data(),reg,type,now);if(next!==current&&math.rateEverConfigured(record,type))changes.push(type);}const wrap=form.querySelector('[data-rate-effective-field]'),field=form.querySelector('[name="rateEffectiveAt"]');if(wrap){wrap.hidden=!changes.length;if(field)field.required=!!changes.length;if(!changes.length&&field)field.value='';}};
+  const syncEffectiveField=()=>{const reg=form.dataset.reg,record=data().rates[reg]||{},math=window.HPAircraftAccounting,now=new Date(),changes=[];for(const type of AIRCRAFT_SERVICE_TYPES){const field=form.querySelector('[name="service_'+type+'"]'),raw=String(field?.value||'').trim(),next=raw?cents(raw):null,current=math.configuredRate({school:data()},reg,type,now);if(next!==current&&math.rateEverConfigured(record,type))changes.push(type);}const wrap=form.querySelector('[data-rate-effective-field]'),field=form.querySelector('[name="rateEffectiveAt"]');if(wrap){wrap.hidden=!changes.length;if(field)field.required=!!changes.length;if(!changes.length&&field)field.value='';}};
   form.querySelectorAll('[name^="service_"]').forEach(field=>{field.addEventListener('input',syncEffectiveField);field.addEventListener('change',syncEffectiveField);});
   form.onsubmit=async event=>{event.preventDefault();if(busy)return;const reg=form.dataset.reg,serviceRatesCents={},fixedExpenses=[],monthlyExpenses=[];
   try{
@@ -542,7 +552,7 @@ function renderTariffs(){
    for(const row of form.querySelectorAll('[data-aircraft-expense-row]')){const name=String(row.querySelector('[data-expense-name]')?.value||'').trim(),raw=String(row.querySelector('[data-expense-amount]')?.value||'').trim(),expenseType=row.dataset.expenseType,serviceType=expenseType==='fixed'?String(row.dataset.expenseServiceType||''):'';if(!name&&!raw)continue;if(!name||!raw)throw Error('Completa el nombre y el monto de cada gasto, o deja ambos vacíos.');const amountCents=cents(raw);if(amountCents===null)throw Error('Revisa los montos de los gastos.');if(serviceType&&!AIRCRAFT_SERVICE_TYPES.includes(serviceType))throw Error('El gasto tiene un tipo de servicio no válido.');const value={id:row.dataset.expenseId||uid(),name,amountCents,...(serviceType?{serviceType}:{})};(expenseType==='fixed'?fixedExpenses:monthlyExpenses).push(value);}
    if(!Object.keys(serviceRatesCents).length)throw Error('Configura al menos una tarifa de servicio antes de guardar.');
    const school=data(),record=school.rates[reg]||{},math=window.HPAircraftAccounting,now=new Date().toISOString(),changes=[];let selectedEffectiveAt=null,requiresDate=false;
-   for(const type of AIRCRAFT_SERVICE_TYPES){const next=Object.hasOwn(serviceRatesCents,type)?serviceRatesCents[type]:null,current=math.configuredRate(school,reg,type,now);if(next===current)continue;const existed=math.rateEverConfigured(record,type);if(existed)requiresDate=true;changes.push({id:uid(),serviceType:type,amountCents:next,existed});}
+   for(const type of AIRCRAFT_SERVICE_TYPES){const next=Object.hasOwn(serviceRatesCents,type)?serviceRatesCents[type]:null,current=math.configuredRate({school},reg,type,now);if(next===current)continue;const existed=math.rateEverConfigured(record,type);if(existed)requiresDate=true;changes.push({id:uid(),serviceType:type,amountCents:next,existed});}
    if(requiresDate){const field=form.querySelector('[name="rateEffectiveAt"]');selectedEffectiveAt=panamaEffectiveInstant(field?.value);if(!selectedEffectiveAt)throw Error('Elige una fecha y hora de vigencia válidas en hora de Panamá. Puedes elegir una fecha pasada, presente o futura.');}
    const rateChanges=changes.map(change=>({id:change.id,serviceType:change.serviceType,amountCents:change.amountCents,effectiveAt:change.existed?selectedEffectiveAt:now}));
    if(changes.length){const message=changes.map(change=>AIRCRAFT_SERVICE_LABELS[change.serviceType]+': '+(change.amountCents===null?'sin tarifa':money(change.amountCents))+' · desde '+panamaDateTimeLabel(change.existed?selectedEffectiveAt:now)+(change.existed?'':' (tarifa nueva)')).join('\n');if(!window.confirm('Confirma la vigencia de las tarifas de '+reg+':\n\n'+message+'\n\n¿Guardar este cambio?'))return;}
@@ -578,7 +588,7 @@ function aircraftAccountingKey(value){return String(value||'').replace(/[^a-z0-9
 function aircraftFinanceHtml(school,period){
  const yearMonth=/^\d{4}-(0[1-9]|1[0-2])$/.test(period)?period:today().slice(0,7);
  return '<section class="card school-aircraft-accounting"><div class="school-row"><div><h3>Tarifas y contabilidad de aeronaves</h3><p class="school-muted">Las tarifas se aplican a nuevos vuelos. Los cargos históricos conservan su precio original.</p></div><label>Mes contable<input type="month" value="'+esc(yearMonth)+'" data-aircraft-accounting-period></label></div><div class="school-aircraft-accounting-grid">'+fleet.map(aircraft=>{
-  const reg=aircraft.reg,record=school.rates[reg]||{},accounting=record.accounting||{},summary=aircraftAccountingSummary(reg,yearMonth,school),rates=Object.fromEntries(AIRCRAFT_SERVICE_TYPES.map(type=>[type,window.HPAircraftAccounting.configuredRate(school,reg,type,new Date())]));
+  const reg=aircraft.reg,record=school.rates[reg]||{},accounting=record.accounting||{},summary=aircraftAccountingSummary(reg,yearMonth,school),rates=Object.fromEntries(AIRCRAFT_SERVICE_TYPES.map(type=>[type,configuredAircraftRate(school,reg,type,new Date())]));
   const tariffFields=AIRCRAFT_SERVICE_TYPES.map(type=>input('service_'+type,AIRCRAFT_SERVICE_LABELS[type]+' · USD/h',rates[type]==null?'':numeric(rates[type]),'number','min="0" max="999999999.99" step="0.01" inputmode="decimal"')).join('');
   const schedule=aircraftRateScheduleHtml(record);
   const rows=summary.obligations.map(row=>'<tr><td>'+esc(row.kind==='Gasto mensual'?'Gasto mensual · Aeronave':row.kind)+'</td><td>'+esc(row.label)+'</td><td>'+money(row.amountCents)+'</td><td>'+money(row.paidCents)+'</td><td>'+money(row.dueCents)+'</td></tr>').join(''),serviceRows=summary.serviceSummaries.map(row=>'<tr><th>'+esc(row.label)+'</th><td>'+flightHours(row.flightHours100)+' h</td><td>'+money(row.revenueCents)+'</td><td>'+money(row.fixedCostCents)+'</td><td>'+money(row.resultCents)+'</td></tr>').join('');
@@ -865,7 +875,7 @@ const oldDraft=window.hasDraftChanges;window.hasDraftChanges=()=>!!oldDraft?.()|
 window.addEventListener('beforeunload',event=>{if(busy||window.School.hasDraft()){event.preventDefault();event.returnValue='';}});
 render();window.STUDENTS_READY=true;
 // Pure functions exposed for deterministic local verification; no student data is exported.
-window.School.math={lowBalanceStudents,resolvePaymentService,recordReceipt,receiptHtml,paymentService,cents,courseSummary,paymentTotal,flightTotal,hoursTotal,twoMonthsBefore,noticeRows};
+window.School.math={lowBalanceStudents,resolvePaymentService,recordReceipt,receiptHtml,paymentService,cents,courseSummary,paymentTotal,flightTotal,hoursTotal,twoMonthsBefore,noticeRows,configuredAircraftRate,courseSessionRate};
 })();
 
 

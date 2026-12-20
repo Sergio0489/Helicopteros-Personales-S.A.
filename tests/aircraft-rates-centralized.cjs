@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
+const Accounting=require('../functions/aircraft-accounting.js');
 
 const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
 
@@ -38,4 +39,16 @@ test('el formulario pregunta fecha y hora de vigencia solo cuando se modifica un
  assert.equal(context.module.exports.panamaDateTimeValue(new Date('2026-12-20T17:30:00.000Z')),'2026-12-20T12:30');
  assert.equal(context.module.exports.panamaEffectiveInstant('2026-12-20T12:30'),'2026-12-20T17:30:00.000Z');
  assert.equal(context.module.exports.panamaEffectiveInstant('2026-02-30T12:30'),null);
+});
+
+test('las consultas del editor y las sesiones de curso usan el objeto school y la vigencia efectiva',()=>{
+ const students=read('students.js'),extract=name=>{const fragment=students.match(new RegExp('function '+name+'\\\\([\\\\s\\\\S]*?\\\\n\\\\}'))?.[0];assert.ok(fragment,'falta '+name);return fragment;};
+ const context={module:{exports:{}},window:{HPAircraftAccounting:Accounting},fleet:[{reg:'HP-1907'}],aircraftAccountingKey:value=>String(value||'').replace(/[^a-z0-9]/gi,'').toUpperCase()};
+ vm.runInNewContext(extract('configuredAircraftRate')+'\\n'+extract('courseSessionRate')+'\\nmodule.exports={configuredAircraftRate,courseSessionRate};',context);
+ const scheduled=Accounting.applyRateChanges({serviceRatesCents:{instruction:22000}},[{id:'rate-fictional',serviceType:'instruction',amountCents:26000,effectiveAt:'2026-12-21T15:00:00.000Z'}],{createdAt:'2026-12-20T14:00:00.000Z'});
+ const school={rates:{'HP-1907':{serviceRatesCents:{instruction:22000},...scheduled},RPA:{cents:9000}}},api=context.module.exports;
+ assert.equal(api.configuredAircraftRate(school,'HP-1907','instruction','2026-12-20T14:00:00.000Z'),22000);
+ assert.equal(api.courseSessionRate(school,{id:'HP-1907'},'2026-12-21T15:00:00.000Z'),26000);
+ assert.equal(api.courseSessionRate(school,{id:'RPA'},'2026-12-21T15:00:00.000Z'),9000);
+ assert.equal(api.courseSessionRate(school,{id:'HP-1907'},'2026-12-21T14:59:59.999Z'),22000);
 });
