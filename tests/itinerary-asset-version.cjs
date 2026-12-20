@@ -7,7 +7,7 @@ test('the Registro page refreshes its script without invalidating unrelated page
  assert(engine&&ui&&role&&cloudTag&&native&&dashboard,'All app loading paths must declare their versions');
  assert.equal(engine[1],ui[1],'Director engine and scheduling UI must invalidate together');
  assert.equal(engine[1],native[1],'The role frame and Director must invalidate the same engine release');
- assert.equal(role[1],'20261220-registry-history-grouping-1','Refresh the role loader to request the corrected Registro asset');
+ assert.equal(role[1],'20261220-aircraft-tariff-sidebar-1','Refresh the role loader to request the corrected sidebar assets');
  assert.notEqual(role[1],native[1],'Keep the shared role template cache key stable to avoid redownloading every page asset');
  assert.equal(dashboard[1],native[1],'Director and role views must load the same dashboard bundle');
  assert.notEqual(cloudTag[1],'20261119-exam-flight-priority-2','Refresh cloud.js when its dashboard cache key changes');
@@ -21,6 +21,7 @@ test('the Registro page refreshes its script without invalidating unrelated page
  assert.equal(cloudTag[1],'20261220-registry-history-grouping-1','Refresh cloud.js for aircraft expense service accounting');
  assert.equal(cloud.match(/registroScript\.src='registro\.js\?v=([^']+)'/)?.[1],'20261220-registry-history-grouping-1','Director loads the corrected Registro asset');
  assert.equal(fs.readFileSync(path.join(root,'role-main-view.js'),'utf8').match(/'registro\.js':'([^']+)'/)?.[1],'20261220-registry-history-grouping-1','Role pages request the same corrected Registro asset without changing the shared bundle key');
+ assert.equal(fs.readFileSync(path.join(root,'role-main-view.js'),'utf8').match(/'home-ui\.js':'([^']+)'/)?.[1],'20261220-aircraft-tariff-sidebar-1','Role pages request the corrected sidebar order code');
  const mobile=html.match(/href="itinerary-mobile-fixes\.css\?v=([^"\s]+)"/);
  assert(mobile,'The mobile itinerary stylesheet must be available to both views');
  assert.equal(mobile[1],ui[1],'Director stylesheet and itinerary UI must refresh together');
