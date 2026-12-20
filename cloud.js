@@ -249,7 +249,7 @@ async function openDashboard(data){
  await new Promise((resolve,reject)=>{historyScript.onload=()=>window.HPInspectionHistory?resolve():reject(Error('No se pudo preparar el historial de inspecciones. Recarga la página.'));historyScript.onerror=()=>reject(Error('No se pudo cargar el historial de inspecciones. Recarga la página.'));document.body.appendChild(historyScript);});
  const catalogScript=document.createElement('script');catalogScript.src='functions/inventory-catalog.js?v=20261211-realtime-egress-1';
  await new Promise((resolve,reject)=>{catalogScript.onload=()=>window.HPInventoryCatalog?resolve():reject(Error('No se pudo preparar la coincidencia de productos. Recarga la página.'));catalogScript.onerror=()=>reject(Error('No se pudo cargar la coincidencia de productos.'));document.body.appendChild(catalogScript);});
- const script=document.createElement('script');script.src='dashboard.js?v=20261211-realtime-egress-1';
+ const script=document.createElement('script');script.src='dashboard.js?v=20261220-aircraft-tariffs-central-1';
  await new Promise((resolve,reject)=>{script.onload=()=>window.DASHBOARD_READY?resolve():reject(Error('El panel no terminó de cargar. Recarga la página; los datos guardados se conservan.'));script.onerror=()=>reject(Error('No se pudo cargar el panel. Recarga la página.'));document.body.appendChild(script);});
  const inventoryScript=document.createElement('script');inventoryScript.src='inventory-ui.js?v=20261211-realtime-egress-1';
  await new Promise((resolve,reject)=>{inventoryScript.onload=()=>window.InventoryUI?resolve():reject(Error('No se pudo preparar Inventario.'));inventoryScript.onerror=()=>reject(Error('No se pudo cargar Inventario.'));document.body.appendChild(inventoryScript);});
@@ -257,7 +257,7 @@ async function openDashboard(data){
  const accountingScript=document.createElement('script');accountingScript.src='functions/aircraft-accounting.js?v=20261219-aircraft-service-expense-editor-1';
  await new Promise((resolve,reject)=>{accountingScript.onload=()=>window.HPAircraftAccounting?resolve():reject(Error('No se pudo preparar la contabilidad de aeronaves.'));accountingScript.onerror=()=>reject(Error('No se pudo cargar la contabilidad de aeronaves.'));document.body.appendChild(accountingScript);});
  window.STUDENTS_READY=false;
- const schoolScript=document.createElement('script');schoolScript.src='students.js?v=20261220-aircraft-rate-clear-2';
+ const schoolScript=document.createElement('script');schoolScript.src='students.js?v=20261220-aircraft-tariffs-central-1';
  await new Promise((resolve,reject)=>{schoolScript.onload=()=>window.STUDENTS_READY?resolve():reject(Error('El panel de estudiantes no terminó de cargar. Recarga la página.'));schoolScript.onerror=()=>reject(Error('No se pudo cargar Estudiantes. Recarga la página.'));document.body.appendChild(schoolScript);});
  window.REGISTRO_READY=false;
  const registroScript=document.createElement('script');registroScript.src='registro.js?v=20261220-registry-history-grouping-1';
