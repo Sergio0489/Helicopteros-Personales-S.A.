@@ -3,17 +3,8 @@
 
 const SERVICE_TYPES=['instruction','charter','partner','demo','exam'];
 const SERVICE_LABELS={instruction:'Instrucción',charter:'Chárter',partner:'Socio',demo:'Demo',exam:'Examen'};
-const MONOMOTOR_REGISTRATIONS=['HP-1784','HP-1819','HP-1930','HP-1815','HP-1579','HP-1907'];
-const INSTRUCTION_EXPENSE_DEFAULTS=[
- {key:'fuel',name:'Fuel',kind:'fixedExpenses',amountCents:7910},
- {key:'pilot',name:'Piloto',kind:'fixedExpenses',amountCents:3000},
- {key:'bl',name:'BL',kind:'fixedExpenses',amountCents:1000},
- {key:'hangar',name:'Hangar',kind:'monthlyExpenses',amountCents:58300},
- {key:'maintenance',name:'Mantenimiento',kind:'monthlyExpenses',amountCents:142500},
-];
 const list=value=>Array.isArray(value)?value:[];
 const aircraftKey=value=>String(value||'').replace(/[^a-z0-9]/gi,'').toUpperCase();
-const expenseNameKey=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLocaleLowerCase('es');
 const validCents=value=>Number.isSafeInteger(value)&&value>=0&&value<=1000000000;
 const validDate=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T12:00:00Z'))&&new Date(value+'T12:00:00Z').toISOString().slice(0,10)===value;
 const validPeriod=value=>typeof value==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(value);
@@ -27,38 +18,6 @@ function configuredRate(data,registration,serviceType='instruction'){
  const record=rateRecord(data,registration),service=SERVICE_TYPES.includes(serviceType)?serviceType:'instruction';
  const raw=record?.serviceRatesCents?.[service]??(service==='instruction'?record?.cents:undefined);if(raw===undefined||raw===null)return null;
  const value=Number(raw);return Number.isSafeInteger(value)&&value>=0&&value<=100000000?value:null;
-}
-function applyInstructionExpenseDefaults(school){
- if(!school||typeof school!=='object'||Array.isArray(school)||school.rates!=null&&(typeof school.rates!=='object'||Array.isArray(school.rates)))throw Error('No se pudo preparar la contabilidad de aeronaves.');
- const rates=school.rates||{},plans=[];let changedRows=0,changedAircraft=0;
- for(const registration of MONOMOTOR_REGISTRATIONS){
-  const matches=Object.entries(rates).filter(([name])=>aircraftKey(name)===aircraftKey(registration));
-  if(matches.length>1)throw Error('Hay más de una tarifa para '+registration+'. Revisa los registros antes de aplicar los gastos.');
-  const rateKey=matches[0]?.[0]||registration,record=matches[0]?.[1]||{},accounting=record.accounting||{};
-  if(accounting.fixedExpenses!=null&&!Array.isArray(accounting.fixedExpenses)||accounting.monthlyExpenses!=null&&!Array.isArray(accounting.monthlyExpenses))throw Error('La lista de gastos de '+registration+' no es válida.');
-  let fixedExpenses=list(accounting.fixedExpenses).slice(),monthlyExpenses=list(accounting.monthlyExpenses).slice(),aircraftChanges=0;
-  for(const expense of INSTRUCTION_EXPENSE_DEFAULTS){
-   const all=[...fixedExpenses.map((row,index)=>({row,index,kind:'fixedExpenses'})),...monthlyExpenses.map((row,index)=>({row,index,kind:'monthlyExpenses'}))];
-   const named=all.filter(item=>expenseNameKey(item.row?.name)===expenseNameKey(expense.name));
-   if(named.length>1)throw Error('Hay gastos duplicados llamados “'+expense.name+'” en '+registration+'. Corrige esos duplicados antes de aplicar los valores.');
-   let updated,current=null;
-   if(named.length){
-    const existing=named[0];updated={...existing.row,name:expense.name,amountCents:expense.amountCents,serviceType:'instruction'};
-    if(existing.kind===expense.kind){const target=expense.kind==='fixedExpenses'?fixedExpenses:monthlyExpenses;target[existing.index]=updated;current=existing.row;}
-    else if(existing.kind==='fixedExpenses'){fixedExpenses=fixedExpenses.filter((_,index)=>index!==existing.index);monthlyExpenses.push(updated);}
-    else{monthlyExpenses=monthlyExpenses.filter((_,index)=>index!==existing.index);fixedExpenses.push(updated);}
-   }else{
-    const id='instruction-default-'+aircraftKey(registration).toLowerCase()+'-'+expense.key;
-    if(all.some(item=>item.row?.id===id))throw Error('El identificador del gasto '+expense.name+' ya está usado en '+registration+'.');
-    updated={id,name:expense.name,amountCents:expense.amountCents,serviceType:'instruction'};
-    const target=expense.kind==='fixedExpenses'?fixedExpenses:monthlyExpenses;target.push(updated);
-   }
-   if(!current||!same(current,updated))aircraftChanges++;
-  }
-  if(aircraftChanges){changedRows+=aircraftChanges;changedAircraft++;plans.push({rateKey,record,accounting,fixedExpenses,monthlyExpenses});}
- }
- if(changedAircraft){school.rates=rates;for(const plan of plans)rates[plan.rateKey]={...plan.record,accounting:{...plan.accounting,fixedExpenses:plan.fixedExpenses,monthlyExpenses:plan.monthlyExpenses}};}
- return {aircraftCount:MONOMOTOR_REGISTRATIONS.length,changedAircraft,changedRows};
 }
 function serviceTypeOf(row){return SERVICE_TYPES.includes(row?.serviceType)?row.serviceType:row?.operationType==='charter'?'charter':'instruction';}
 function obligationRows(data,registration,period){
@@ -124,7 +83,7 @@ function validateAndProtect(before,after){
  }
 }
 
-const api={SERVICE_TYPES,SERVICE_LABELS,MONOMOTOR_REGISTRATIONS,INSTRUCTION_EXPENSE_DEFAULTS,aircraftKey,configuredRate,applyInstructionExpenseDefaults,obligationRows,paymentAllocations,validateAndProtect,validCents,validDate,validPeriod};
+const api={SERVICE_TYPES,SERVICE_LABELS,aircraftKey,configuredRate,obligationRows,paymentAllocations,validateAndProtect,validCents,validDate,validPeriod};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 if(root)root.HPAircraftAccounting=api;
 })(typeof window!=='undefined'?window:null);
