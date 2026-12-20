@@ -30,7 +30,7 @@ function testCostProjectionIsDefaultDeny(){
 }
 
 function testSecurityDashboardAssetUsesFreshCacheKey(){
- const cacheKey='20261211-realtime-egress-1',cloudCacheKey='20261219-aircraft-service-expense-editor-1',registrationCacheKey='20261219-pilot-logbook-context-1',roleLoaderKey='20261219-pilot-logbook-context-1';
+ const cacheKey='20261211-realtime-egress-1',cloudCacheKey='20261220-registry-history-grouping-1',registrationCacheKey='20261220-registry-history-grouping-1',roleLoaderKey='20261220-registry-history-grouping-1';
  const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
  const cloud=fs.readFileSync(path.join(__dirname,'../cloud.js'),'utf8');
  const loader=fs.readFileSync(path.join(__dirname,'../role-main-view.js'),'utf8');
