@@ -8,7 +8,7 @@
  a('motor','Motor / motores','Motores y hélices','.header-motor');a('propeller','Hélice / hélices','Motores y hélices','.header-propeller');
  for(const [id,name,area]of [
  ['inspection','Inspección de 50 / 100 horas','Horas e inspecciones'],['flight','Bitácora de horas de vuelo','Horas e inspecciones'],['venc','Vencimientos en horas','Horas e inspecciones'],['status','Estatus','Información y estatus'],['tac','Bitácora de tacómetros','Horas e inspecciones'],['inspections','Bitácora de inspecciones','Horas e inspecciones'],['pending','Pendientes de taller','Mantenimiento y taller'],['maintenance','Bitácora de mantenimiento','Mantenimiento y taller'],['tracking','Seguimiento de pedidos','Pedidos'],['orders','Bitácora de pedidos recibidos','Pedidos'],['hours-history','Bitácora de vencimientos en horas','Horas e inspecciones'],['documents','Documentos y certificados','Documentos y emergencia']])a(id,name,area,'[data-section="'+id+'"]');
- a('emergency','Equipos de emergencia','Documentos y emergencia','.emerg-section');a('rate','Tarifa de la aeronave','Tarifas','.school-aircraft-rate');
+ a('emergency','Equipos de emergencia','Documentos y emergencia','.emerg-section');
  add('pilotos','dossier','Expediente de pilotos','Expedientes','#pilot-dossiers');
  add('pilotos','pilots','Datos de pilotos','Datos personales','#pilotos-list');add('pilotos','licenses','Licencias y habilitaciones','Licencias y habilitaciones','#pilotos-list');add('pilotos','documents','Vencimientos y documentos','Vencimientos y documentos','#pilotos-list');
  add('itinerario','requests','Solicitudes de vuelos','Solicitudes de vuelos','[data-itinerary-requests]');
