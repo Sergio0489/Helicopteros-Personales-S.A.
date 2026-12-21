@@ -21,27 +21,36 @@ function day(data,d){date(d);const s=setup(data);s.days ||= {};return s.days[d] 
 function compareSpanishNames(a,b){const left=String(a||''),right=String(b||'');return left.localeCompare(right,'es',{sensitivity:'base'})||left.localeCompare(right,'es');}
 function pilots(data){return arr(data.pilotos).map((p,i)=>({id:String(p.id||'legacy-pilot-'+i),name:p.nombre||p.name||'',categories:['Monomotor','Multimotor','Helicóptero'],valid:true})).sort((a,b)=>compareSpanishNames(a.name,b.name)||a.id.localeCompare(b.id));}
 function hasPendingNoShow(student){return arr(student?.expenses).some(e=>e?.noShowId&&!e.voidedAt&&!e.acceptance?.acceptedAt);}
-function students(data){return [...arr(data.school?.students).map(p=>({id:'student:'+p.id,name:p.name,kind:'student',blockedForFlights:hasPendingNoShow(p)})),...arr(data.school?.registry?.clients).map(p=>({id:'client:'+p.id,name:p.name,kind:'client',blockedForFlights:false}))].sort((a,b)=>compareSpanishNames(a.name,b.name)||a.kind.localeCompare(b.kind)||a.id.localeCompare(b.id));}
+function students(data){
+ const schoolRecords=arr(data.school?.students),schoolStudents=schoolRecords.map(p=>({id:'student:'+p.id,name:p.name,kind:'student',blockedForFlights:hasPendingNoShow(p)})),clients=arr(data.school?.registry?.clients),clientRows=clients.map(p=>({id:'client:'+p.id,name:p.name,kind:'client',blockedForFlights:false}));
+ const email=value=>String(value||'').trim().toLocaleLowerCase('es'),identity=value=>identityKey(value),identityLinks=Object.values(data.school?.identityLinks||{});
+ const pilotRows=arr(data.pilotos).filter(pilot=>pilot?.id&&String(pilot.nombre||pilot.name||'').trim()).map(pilot=>{
+  const linkedClient=clients.some(client=>String(client.pilotId||'')===String(pilot.id)||email(pilot.email)&&email(pilot.email)===email(client.email)||identity(pilot.identity)&&identity(pilot.identity)===identity(client.identity)),linkedStudentIds=new Set(identityLinks.filter(link=>arr(link?.records).some(ref=>ref?.kind==='pilot'&&String(ref.id)===String(pilot.id))).flatMap(link=>arr(link?.records).filter(ref=>ref?.kind==='student').map(ref=>String(ref.id)))),blockedForFlights=schoolRecords.some(student=>linkedStudentIds.has(String(student.id))&&hasPendingNoShow(student));
+  return {id:'pilot:'+pilot.id,name:String(pilot.nombre||pilot.name).trim(),kind:'pilot',blockedForFlights,...(linkedClient?{selectable:false}:{})};
+ });
+ return [...schoolStudents,...clientRows,...pilotRows].sort((a,b)=>compareSpanishNames(a.name,b.name)||a.kind.localeCompare(b.kind)||a.id.localeCompare(b.id));
+}
 function personNameKey(value){return String(value||'').normalize('NFKD').replace(/\p{M}/gu,'').toLocaleLowerCase('es').replace(/[^\p{L}\p{N}]+/gu,' ').trim().replace(/\s+/g,' ');}
 function identityKey(value){return String(value||'').normalize('NFKD').replace(/\p{M}/gu,'').toLocaleLowerCase('es').replace(/[^\p{L}\p{N}]+/gu,'');}
 function validInternationalPhone(value){const raw=String(value||'').trim();return /^[+0-9().\s-]+$/.test(raw)&&/^\+?\d{7,15}$/.test(raw.replace(/[().\s-]/g,''));}
+function recordName(row){return String(row?.kind==='pilot'?row.record?.nombre||row.record?.name||'':row?.record?.name||'').trim();}
 function resolvePerson(data,input,actor,actionId,now){
  const submitted=String(input?.studentName||'').trim().replace(/\s+/g,' '),studentId=String(input?.studentId||''),normalized=personNameKey(submitted);
  if(submitted.length>120)error('Escribe el nombre completo del estudiante o cliente (máximo 120 caracteres).');
  let person=null;
- const all=[...arr(data.school?.students).map(record=>({kind:'student',record})),...arr(data.school?.registry?.clients).map(record=>({kind:'client',record}))];
+ const all=[...arr(data.school?.students).map(record=>({kind:'student',record})),...arr(data.school?.registry?.clients).map(record=>({kind:'client',record})),...arr(data.pilotos).map(record=>({kind:'pilot',record}))];
  if(studentId){
   const split=studentId.indexOf(':'),kind=studentId.slice(0,split),id=studentId.slice(split+1);
   person=all.find(row=>row.kind===kind&&String(row.record.id)===id)||null;
   if(!person)error('El expediente seleccionado ya no existe. Actualiza la página y vuelve a elegirlo.');
  }else{
   if(!normalized)error('Escribe el nombre completo del estudiante o cliente.');
-  const matches=all.filter(row=>personNameKey(row.record.name)===normalized);
+  const matches=all.filter(row=>personNameKey(recordName(row))===normalized);
   if(matches.length>1)error('Hay más de un expediente con ese nombre. Selecciona uno de la lista.');
   if(matches.length)person=matches[0];
  }
  if(person){
-  const canonicalName=String(person.record.name||'').trim();
+  const canonicalName=recordName(person);
   if(!canonicalName||canonicalName.length>120)error('El expediente seleccionado no tiene un nombre válido.');
   if(submitted&&personNameKey(canonicalName)!==normalized)error('El nombre no coincide con el expediente seleccionado.');
   if(person.record.identity&&input.personIdentity&&identityKey(person.record.identity)!==identityKey(input.personIdentity))error('La cédula no coincide con el expediente seleccionado.');
@@ -621,5 +630,5 @@ function calendar(data,actor,year,now){
  }
  return {version:1,year,days};
 }
-module.exports={E,date,key,day,setup,stateFor,scope,view,calendar,apply,publish,publicationEmail,groundedReminderEvents,groundedCancellationEmail,createDraftPlan,previewPublicationEmail,queueModifiedEmail,flushModifiedEmail,protect,reconcile,operational,visibleNotices,storeFlights,assertPilot};
+module.exports={E,date,key,day,setup,students,stateFor,scope,view,calendar,apply,publish,publicationEmail,groundedReminderEvents,groundedCancellationEmail,createDraftPlan,previewPublicationEmail,queueModifiedEmail,flushModifiedEmail,protect,reconcile,operational,visibleNotices,storeFlights,assertPilot};
 
