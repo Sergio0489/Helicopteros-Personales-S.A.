@@ -42,6 +42,15 @@ function resolvePerson(data,input,actor,actionId,now){
  if(studentId){
   const split=studentId.indexOf(':'),kind=studentId.slice(0,split),id=studentId.slice(split+1);
   person=all.find(row=>row.kind===kind&&String(row.record.id)===id)||null;
+  // A pilot row may have been selected with a temporary legacy-pilot-N id.
+  // Its index can change between the picker read and this transaction, so
+  // recover only by one exact normalized pilot-name match, never by prefix.
+  if((!person||person.kind==='pilot'&&submitted&&personNameKey(recordName(person))!==normalized)&&kind==='pilot'&&normalized){
+   const matchingPilots=all.filter(row=>row.kind==='pilot'&&personNameKey(recordName(row))===normalized);
+   if(matchingPilots.length===1)person=matchingPilots[0];
+   else if(matchingPilots.length>1)error('Hay más de un expediente de piloto con ese nombre. Selecciona uno de la lista.');
+   else person=null;
+  }
   if(!person)error('El expediente seleccionado ya no existe. Actualiza la página y vuelve a elegirlo.');
  }else{
   if(!normalized)error('Escribe el nombre completo del estudiante o cliente.');
