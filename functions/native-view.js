@@ -50,6 +50,7 @@ function nativeView(data,account,policy,page){
   };
   if(page==='estudiantes'||has('Estudiantes'))out.school.students=students.map(project);
   if(page==='estudiantes'||has('Clientes'))out.school.registry.clients=clients.map(project);
+  if(page==='estudiantes'&&account.role!=='Estudiante')out.pilotos=list(data.pilotos).map(p=>pick(p,'id nombre'));
   if(page==='estudiantes'&&permissions(policy,'estudiantes','clients').view&&account.role!=='Estudiante'){
    const normalizedEmail=value=>String(value||'').trim().toLowerCase(),normalizedIdentity=value=>String(value||'').normalize('NFKC').toUpperCase().replace(/[^\p{L}\p{N}]/gu,'');
    out.school.registry.clients=clients.map(client=>{
@@ -57,7 +58,6 @@ function nativeView(data,account,policy,page){
     const matches=list(data.pilotos).filter(pilot=>normalizedEmail(pilot.email)&&normalizedEmail(pilot.email)===normalizedEmail(client.email)||normalizedIdentity(pilot.identity)&&normalizedIdentity(pilot.identity)===normalizedIdentity(client.identity));
     if(matches.length===1)row.pilotId=String(matches[0].id||'');return row;
    });
-   out.pilotos=list(data.pilotos).map(p=>pick(p,'id nombre'));
   }
   if(finance)out.school.registry.entries=entries.map(e=>pick(e,entryKeys+' costCents rateCents charge'));
   if(page==='estudiantes'&&has('Tarifas de aeronaves')){

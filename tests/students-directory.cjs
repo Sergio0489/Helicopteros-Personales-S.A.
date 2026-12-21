@@ -62,6 +62,19 @@ test('pilot dossiers appear as client candidates without duplicate client record
  assert.match(ui,/nuevo estado de cuenta empezará sin cargos ni pagos/);
 });
 
+test('pilot dossiers always appear in the student directory and the search filters them by name',()=>{
+ const ui=fs.readFileSync(require.resolve('../students.js'),'utf8'),helper=ui.match(/function pilotDossiersHtml\(search='?'?\)\{[\s\S]*?\n\}/)?.[0];
+ assert.ok(helper,'student pilot directory renderer exists');
+ const list=value=>Array.isArray(value)?value:[],esc=value=>String(value||''),compare=(a,b)=>String(a.name).localeCompare(String(b.name),'es');
+ const render=new Function('list','esc','comparePersonNames','previewData',helper+';return pilotDossiersHtml;')(
+  list,esc,compare,{pilotos:[{id:'pilot-rafael',nombre:'Rafael Bárcenas'},{id:'pilot-ana',nombre:'Ana Piloto'}]}
+ );
+ const html=render('rafael');
+ assert.match(html,/Rafael Bárcenas/);
+ assert.doesNotMatch(html,/Ana Piloto/);
+ assert.match(ui,/Buscar estudiante o piloto/);
+});
+
 test('client-page role projection exposes only pilot names and preserves an explicit pilot link',()=>{
  const {nativeView}=require('../functions/native-view'),{normalize}=require('../functions/boxes');
  const policy=normalize({estudiantes:{actions:{view:true},boxes:{clients:{view:true}}}}),source={fleet:{},pilotos:[{id:'pilot-fixture',nombre:'Piloto Ficticio',email:'private@example.test',identity:'PRIVATE-DOC'}],school:{students:[],registry:{clients:[{id:'client-fixture',name:'Cliente Ficticio',email:'private@example.test',identity:'PRIVATE-DOC'}]}}};
@@ -72,4 +85,12 @@ test('client-page role projection exposes only pilot names and preserves an expl
  assert.equal(view.pilotos[0].email,undefined);
  const student=nativeView(source,{role:'Estudiante'},policy,'estudiantes').data;
  assert.deepEqual(student.pilotos,[],'student accounts must not enumerate pilot dossiers');
+});
+
+test('a role with access to Estudiantes sees pilots without needing the Clients sub-permission',()=>{
+ const {nativeView}=require('../functions/native-view'),{normalize}=require('../functions/boxes');
+ const policy=normalize({estudiantes:{actions:{view:true},boxes:{personal:{view:true}}}}),source={fleet:{},pilotos:[{id:'pilot-rafael',nombre:'Rafael Bárcenas',email:'private@example.test',identity:'PRIVATE-DOC'}],school:{students:[],registry:{clients:[]}}};
+ const view=nativeView(source,{role:'Gerente'},policy,'estudiantes').data;
+ assert.deepEqual(view.pilotos,[{id:'pilot-rafael',nombre:'Rafael Bárcenas'}]);
+ assert.equal(view.pilotos[0].email,undefined);
 });
