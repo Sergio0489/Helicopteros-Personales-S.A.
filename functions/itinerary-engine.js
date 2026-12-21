@@ -371,7 +371,10 @@ function studentNameKey(q){
 }
 function sameStudent(a,b){
  const aId=String(a?.studentId||'').trim(),bId=String(b?.studentId||'').trim();
- if(aId&&bId)return aId===bId;
+ if(aId&&bId&&aId===bId)return true;
+ const aPilot=aId.startsWith('pilot:')?aId.slice(6):'',bPilot=bId.startsWith('pilot:')?bId.slice(6):'';
+ if(aPilot&&aPilot===String(b?.pilot||'')||bPilot&&bPilot===String(a?.pilot||''))return true;
+ if(aId&&bId)return false;
  const aName=studentNameKey(a),bName=studentNameKey(b);
  return !!aName&&aName===bName;
 }
