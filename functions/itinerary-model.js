@@ -24,9 +24,9 @@ function hasPendingNoShow(student){return arr(student?.expenses).some(e=>e?.noSh
 function students(data){
  const schoolRecords=arr(data.school?.students),schoolStudents=schoolRecords.map(p=>({id:'student:'+p.id,name:p.name,kind:'student',blockedForFlights:hasPendingNoShow(p)})),clients=arr(data.school?.registry?.clients),clientRows=clients.map(p=>({id:'client:'+p.id,name:p.name,kind:'client',blockedForFlights:false}));
  const email=value=>String(value||'').trim().toLocaleLowerCase('es'),identity=value=>identityKey(value),identityLinks=Object.values(data.school?.identityLinks||{});
- const pilotRows=arr(data.pilotos).filter(pilot=>pilot?.id&&String(pilot.nombre||pilot.name||'').trim()).map(pilot=>{
-  const pilotName=String(pilot.nombre||pilot.name).trim(),isLinkedClient=client=>String(client.pilotId||'')===String(pilot.id)||email(pilot.email)&&email(pilot.email)===email(client.email)||identity(pilot.identity)&&identity(pilot.identity)===identity(client.identity),duplicateClient=clients.some(client=>isLinkedClient(client)&&personNameKey(client.name)===personNameKey(pilotName)),linkedStudentIds=new Set(identityLinks.filter(link=>arr(link?.records).some(ref=>ref?.kind==='pilot'&&String(ref.id)===String(pilot.id))).flatMap(link=>arr(link?.records).filter(ref=>ref?.kind==='student').map(ref=>String(ref.id)))),blockedForFlights=schoolRecords.some(student=>linkedStudentIds.has(String(student.id))&&hasPendingNoShow(student));
-  return {id:'pilot:'+pilot.id,name:pilotName,kind:'pilot',blockedForFlights,...(duplicateClient?{selectable:false}:{})};
+ const pilotRows=arr(data.pilotos).map((pilot,index)=>({pilot,pilotId:String(pilot?.id||'legacy-pilot-'+index)})).filter(({pilot})=>String(pilot?.nombre||pilot?.name||'').trim()).map(({pilot,pilotId})=>{
+  const pilotName=String(pilot.nombre||pilot.name).trim(),isLinkedClient=client=>String(client.pilotId||'')===pilotId||email(pilot.email)&&email(pilot.email)===email(client.email)||identity(pilot.identity)&&identity(pilot.identity)===identity(client.identity),duplicateClient=clients.some(client=>isLinkedClient(client)&&personNameKey(client.name)===personNameKey(pilotName)),linkedStudentIds=new Set(identityLinks.filter(link=>arr(link?.records).some(ref=>ref?.kind==='pilot'&&String(ref.id)===pilotId)).flatMap(link=>arr(link?.records).filter(ref=>ref?.kind==='student').map(ref=>String(ref.id)))),blockedForFlights=schoolRecords.some(student=>linkedStudentIds.has(String(student.id))&&hasPendingNoShow(student));
+  return {id:'pilot:'+pilotId,name:pilotName,kind:'pilot',blockedForFlights,...(duplicateClient?{selectable:false}:{})};
  });
  return [...schoolStudents,...clientRows,...pilotRows].sort((a,b)=>compareSpanishNames(a.name,b.name)||a.kind.localeCompare(b.kind)||a.id.localeCompare(b.id));
 }
@@ -38,7 +38,7 @@ function resolvePerson(data,input,actor,actionId,now){
  const submitted=String(input?.studentName||'').trim().replace(/\s+/g,' '),studentId=String(input?.studentId||''),normalized=personNameKey(submitted);
  if(submitted.length>120)error('Escribe el nombre completo del estudiante o cliente (máximo 120 caracteres).');
  let person=null;
- const all=[...arr(data.school?.students).map(record=>({kind:'student',record})),...arr(data.school?.registry?.clients).map(record=>({kind:'client',record})),...arr(data.pilotos).map(record=>({kind:'pilot',record}))];
+ const all=[...arr(data.school?.students).map(record=>({kind:'student',record})),...arr(data.school?.registry?.clients).map(record=>({kind:'client',record})),...arr(data.pilotos).map((record,index)=>({kind:'pilot',record:{...record,id:String(record?.id||'legacy-pilot-'+index)}}))];
  if(studentId){
   const split=studentId.indexOf(':'),kind=studentId.slice(0,split),id=studentId.slice(split+1);
   person=all.find(row=>row.kind===kind&&String(row.record.id)===id)||null;
