@@ -214,6 +214,20 @@ test('pilot and student/client choices are alphabetic and the itinerary exposes 
  assert.match(ui,/panamaRouteCodes\.slice\(\)\.sort\(\(a,b\)=>a\.name\.localeCompare\(b\.name,'es',\{sensitivity:'base'\}\)/);
 });
 
+test('pilot dossiers appear as selectable people unless an existing client is already linked',()=>{
+ const data=fixture();data.pilotos.push({id:'pilot-rafael',nombre:'Rafael Bárcenas',email:'rafael@example.test'},{id:'pilot-linked',nombre:'Piloto Ya Cliente',email:'linked@example.test'});
+ data.school.registry.clients.push({id:'client-linked',name:'Piloto Ya Cliente',pilotId:'pilot-linked'});
+ const rows=M.students(data),rafael=rows.find(row=>row.id==='pilot:pilot-rafael');
+ assert.deepEqual(rafael,{id:'pilot:pilot-rafael',name:'Rafael Bárcenas',kind:'pilot',blockedForFlights:false});
+ assert.equal(rows.some(row=>row.id==='pilot:pilot-linked'),false,'a linked pilot is represented by the existing client dossier');
+ assert.equal(rows.some(row=>row.id==='client:client-linked'),true);
+ assert.ok(M.view(data,director,date,now).state.students.some(row=>row.id==='pilot:pilot-rafael'),'the booking view includes pilot dossiers');
+ apply(data,director,'flight',{flight:flight('carlos','HP1784','09:30','11:00',{studentId:'pilot:pilot-rafael',studentName:'Rafael Bárcenas'})});
+ const saved=data.itinerarios.at(-1);
+ assert.equal(saved.estudiante,'Rafael Bárcenas');assert.equal(saved.personKind,'pilot');assert.equal(saved.personId,'pilot-rafael');
+ assert.equal(data.school.registry.clients.some(row=>row.name==='Rafael Bárcenas'),false,'choosing a pilot does not create or alter a real client record');
+});
+
 test('new itinerary dossiers require complete contact data and reject a duplicate dossier email',()=>{
  const testPhone='6'+'1'.repeat(7),data=fixture(),newPerson={studentId:'',studentName:'Persona Nueva',newPersonKind:'student',personIdentity:'TEST-ID-ONE',personEmail:'nueva@example.test',personPhone:testPhone};
  apply(data,pilot('carlos'),'request',{flight:flight('carlos','HP1784','06:30','09:30',newPerson)});
