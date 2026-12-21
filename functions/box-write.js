@@ -32,6 +32,7 @@ function boxFor(path,root){
   return ['inventario','catalog'];
  }
  if(top==='school'){
+  if(key==='identityLinks')return ['estudiantes','clients'];
   if(key==='personnel')return ['charter','personnel'];
   if(key==='charter')return ['charter',field==='certificates'||field==='information'&&['certificates','certificatesEmpty'].includes(path[3])?'certificates':'information'];
   if(key==='information')return ['escuela',field==='certificates'?'certificates':'information'];
@@ -45,6 +46,7 @@ function boxFor(path,root){
   if(key==='balanceAlertDismissals')return ['saldos',String(field).startsWith('client:')?'clients':'students'];
   const client=key==='registry'&&field==='clients',student=key==='students';
   if(client||student){const i=client?4:3,k=path[i];if(k==='id')return ['estudiantes',client?'clients':'personal'];if(personal.has(k))return ['estudiantes',client?'clients':'personal'];
+   if(client&&k==='pilotId')return ['estudiantes','clients'];
    if(k==='courses'){const sub=path[i+2];return ['estudiantes',sub==='payments'||sub==='budgets'||sub==='tutoriaEnabled'?'account':sub==='flights'?'hours':'courses'];}
    if(k==='deletedCourses')return ['estudiantes','archived'];if(k==='expenses')return ['estudiantes','expenses'];if(['extraPayments','payments'].includes(k))return ['estudiantes','account'];if(['registryFlights','flights'].includes(k))return ['estudiantes','hours'];
   }
@@ -140,6 +142,7 @@ function applyChanges(current,before,after,policy,account){
   checkTree(next===undefined?actual:next,path,context);return clone(next);
  }
  const result=merge(root,before,after,[],mergeContext);
+ require('./pilot-client-links').validate(current,result,account);
  pilotFlightAccess.applyPilotRates(current,result,account);
  pilotFlightAccess.validatePilotFlightMutation(current,result,pilotFlight);
  require('./inspection-records').protectDeletion(current,result,account);

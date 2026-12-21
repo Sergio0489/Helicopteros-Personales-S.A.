@@ -42,6 +42,7 @@ function nativeView(data,account,policy,page){
   if(page==='saldos')out.school.balanceAlertDismissals=Object.fromEntries(Object.entries(s.balanceAlertDismissals||{}).filter(([key])=>ids.has(key)));
   const project=p=>{
    const q=pick(p,personal?personKeys:finance?'id name identity directoryKind':'id name stage phone directoryKind');q.courses=[];
+   if(p.pilotId!=null)q.pilotId=String(p.pilotId);
    if(finance)Object.assign(q,pick(p,moneyKeys));
    if(hours&&!finance)q.registryFlights=list(p.registryFlights).map(f=>pick(f,'id date aircraft equipment hours100 kind fee note voidedAt'));
    if(finance||courses||hours)q.courses=list(p.courses).map(c=>({...pick(c,courseKeys),payments:finance?copy(list(c.payments)):[],flights:finance?copy(list(c.flights)):hours?list(c.flights).map(f=>pick(f,'id date aircraft equipment hours100 kind fee note voidedAt')):[],...(finance?pick(c,'budgets tutoriaEnabled'): {})}));
@@ -49,6 +50,15 @@ function nativeView(data,account,policy,page){
   };
   if(page==='estudiantes'||has('Estudiantes'))out.school.students=students.map(project);
   if(page==='estudiantes'||has('Clientes'))out.school.registry.clients=clients.map(project);
+  if(page==='estudiantes'&&permissions(policy,'estudiantes','clients').view&&account.role!=='Estudiante'){
+   const normalizedEmail=value=>String(value||'').trim().toLowerCase(),normalizedIdentity=value=>String(value||'').normalize('NFKC').toUpperCase().replace(/[^\p{L}\p{N}]/gu,'');
+   out.school.registry.clients=clients.map(client=>{
+    const row=project(client);if(row.pilotId)return row;
+    const matches=list(data.pilotos).filter(pilot=>normalizedEmail(pilot.email)&&normalizedEmail(pilot.email)===normalizedEmail(client.email)||normalizedIdentity(pilot.identity)&&normalizedIdentity(pilot.identity)===normalizedIdentity(client.identity));
+    if(matches.length===1)row.pilotId=String(matches[0].id||'');return row;
+   });
+   out.pilotos=list(data.pilotos).map(p=>pick(p,'id nombre'));
+  }
   if(finance)out.school.registry.entries=entries.map(e=>pick(e,entryKeys+' costCents rateCents charge'));
   if(page==='estudiantes'&&has('Tarifas de aeronaves')){
    out.school.rates=Object.fromEntries(Object.entries(s.rates||{}).map(([registration,record])=>[registration,{

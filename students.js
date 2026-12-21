@@ -508,7 +508,7 @@ function systemUsers(school){
  if(window.ROLE_VIEW)return [];
  const represented=representedDirectoryDossiers(school);
  const sameEmail=(a,b)=>String(a||'').trim().toLowerCase()&&String(a||'').trim().toLowerCase()===String(b||'').trim().toLowerCase();
- const isRepresented=user=>represented.some(({kind,record})=>user.uid&&record.authUid===user.uid||user.recordKind===kind&&user.recordId&&String(record.id)===String(user.recordId)||sameEmail(user.email,record.email));
+ const isRepresented=user=>represented.some(({kind,record})=>user.uid&&record.authUid===user.uid||user.recordKind===kind&&user.recordId&&String(record.id)===String(user.recordId)||user.recordKind==='pilot'&&String(record.pilotId||'')===String(user.recordId||'')||sameEmail(user.email,record.email));
  const rows=directoryUsers.filter(user=>!isRepresented(user)).map(user=>({...user,name:user.name||user.email||'Usuario sin nombre'})),addDossierUser=user=>{if(user.name&&!isRepresented(user))rows.push(user);};
  for(const pilot of list(previewData.pilotos))addDossierUser({uid:pilot.authUid||'',recordKind:'pilot',recordId:String(pilot.id||''),name:pilot.nombre||pilot.name||'',email:pilot.email||'',role:'Piloto'});
  for(const person of list(school.personnel))addDossierUser({uid:person.authUid||'',recordKind:'personnel',recordId:String(person.id||''),name:person.name||person.nombre||'',email:person.email||'',role:person.position||person.role||'Personal'});
@@ -518,14 +518,41 @@ function systemUsers(school){
  });
  return unique.sort(comparePersonNames);
 }
+function pilotClientCandidates(school){
+ const clients=list(school.registry?.clients),email=value=>String(value||'').trim().toLocaleLowerCase('es'),identity=value=>String(value||'').normalize('NFKC').toLocaleUpperCase('es').replace(/[^\p{L}\p{N}]/gu,'');
+ const hasClient=pilot=>clients.some(client=>String(client.pilotId||'')===String(pilot.id)||email(pilot.email)&&email(pilot.email)===email(client.email)||identity(pilot.identity)&&identity(pilot.identity)===identity(client.identity));
+ return list(previewData.pilotos).filter(pilot=>pilot?.id&&String(pilot.nombre||pilot.name||'').trim()&&!hasClient(pilot)).sort((a,b)=>comparePersonNames({name:a.nombre||a.name},{name:b.nombre||b.name}));
+}
+function pilotForClient(client){
+ const email=value=>String(value||'').trim().toLocaleLowerCase('es'),identity=value=>String(value||'').normalize('NFKC').toLocaleUpperCase('es').replace(/[^\p{L}\p{N}]/gu,'');
+ return list(previewData.pilotos).find(pilot=>String(client.pilotId||'')===String(pilot.id)||email(pilot.email)&&email(pilot.email)===email(client.email)||identity(pilot.identity)&&identity(pilot.identity)===identity(client.identity))||null;
+}
+async function createPilotClient(pilotId){
+ if(window.ROLE_VIEW)return;
+ const id=String(pilotId||''),pilot=list(previewData.pilotos).find(row=>String(row?.id||'')===id),name=String(pilot?.nombre||pilot?.name||'').trim();
+ if(!pilot||!id||!name)throw Error('No se encontró el expediente del piloto. Actualiza la página e inténtalo de nuevo.');
+ if(!window.confirm('¿Crear un expediente de cliente para '+name+'? El expediente del piloto se conservará y el nuevo estado de cuenta empezará sin cargos ni pagos.'))return;
+ await change(school=>{
+  school.registry ||= {entries:[],clients:[],destinations:[]};school.registry.clients ||= [];
+  const email=value=>String(value||'').trim().toLocaleLowerCase('es'),identity=value=>String(value||'').normalize('NFKC').toLocaleUpperCase('es').replace(/[^\p{L}\p{N}]/gu,'');
+  if(school.registry.clients.some(client=>String(client.pilotId||'')===id||email(pilot.email)&&email(pilot.email)===email(client.email)||identity(pilot.identity)&&identity(pilot.identity)===identity(client.identity)))throw Error('El piloto ya tiene un expediente de cliente vinculado. Actualiza la página para verlo.');
+  const existingLink=Object.entries(school.identityLinks||{}).find(([,link])=>list(link.records).some(ref=>ref.kind==='pilot'&&String(ref.id)===id)),linkedKeys=new Set(list(existingLink?.[1]?.records).map(ref=>ref.kind+':'+ref.id)),otherRows=[...list(school.students).map(record=>({kind:'student',record})),...list(school.personnel).map(record=>({kind:'personnel',record})),...school.registry.clients.map(record=>({kind:'client',record})),...list(previewData.pilotos).filter(row=>String(row?.id||'')!==id).map(record=>({kind:'pilot',record}))];
+  if(existingLink&&list(existingLink[1]?.records).some(ref=>ref.kind==='client'))throw Error('El piloto ya tiene un expediente de cliente vinculado. Actualiza la página para verlo.');
+  if(otherRows.some(({kind,record})=>!linkedKeys.has(kind+':'+record.id)&&(pilot.authUid&&record.authUid===pilot.authUid||email(pilot.email)&&email(record.email)===email(pilot.email)||identity(pilot.identity)&&identity(record.identity)===identity(pilot.identity))))throw Error('Los datos del piloto coinciden con otro expediente. Dirección debe revisar la vinculación antes de crear un cliente.');
+  const client=newClientRecord(school,{name,email:pilot.email||'',identity:pilot.identity||'',phone:pilot.celular||pilot.telefono||pilot.phone||'',address:'',notes:''},uid());
+  client.pilotId=id;school.registry.clients.push(client);school.identityLinks ||= {};
+  if(existingLink)existingLink[1].records.push({kind:'client',id:client.id});
+  else school.identityLinks['person-'+client.id]={records:[{kind:'pilot',id},{kind:'client',id:client.id}],linkedAt:new Date().toISOString()};
+ });
+}
 function systemUsersHtml(school,search=''){
  if(window.ROLE_VIEW)return '';
  if(!directoryUsersLoaded)return '<section class="card school-system-users"><h3>Usuarios del sistema</h3><p class="school-muted">Cargando pilotos y demás usuarios…</p></section>';
  if(directoryUsersError)return '<section class="card school-system-users"><h3>Usuarios del sistema</h3><p class="school-muted" role="status">No se pudo cargar la lista de usuarios. Actualiza la página e inténtalo de nuevo.</p></section>';
- const term=String(search||'').trim().toLocaleLowerCase('es'),rows=systemUsers(school).filter(user=>[user.name,user.email,user.role].join(' ').toLocaleLowerCase('es').includes(term));
+ const term=String(search||'').trim().toLocaleLowerCase('es'),rows=systemUsers(school).filter(user=>(view!=='clients'||user.role!=='Piloto')&&[user.name,user.email,user.role].join(' ').toLocaleLowerCase('es').includes(term));
  return '<section class="card school-system-users" aria-label="Usuarios del sistema"><h3>Usuarios del sistema · '+rows.length+'</h3><p class="school-muted">Incluye pilotos, personal y demás cuentas, que pueden registrarse como estudiantes o clientes.</p><div>'+rows.map(user=>'<div class="school-row school-ledger-entry"><div><b>'+esc(user.name)+'</b><small class="school-muted">'+esc(user.role)+(user.disabled?' · Cuenta deshabilitada':'')+'</small></div></div>').join('')+'</div>'+(rows.length?'':'<p class="school-muted">No hay usuarios adicionales para mostrar.</p>')+'</section>';
 }
-function clientsHtml(){const school=data(),clients=[...list(school.registry?.clients)].sort(comparePersonNames);return '<div class="school-actions">'+button('+ Agregar cliente','new-client')+'</div><div class="school-rate-grid">'+clients.map(c=>{const st=statementData(clientStatement(c));return '<section class="card"><h3>'+esc(c.name)+'</h3><p>Saldo: '+statementBalance(st.servicesBalance)+'</p>'+equipmentHoursHtml(clientStatement(c))+'<div class="school-actions">'+button('Estado de cuenta','client-statement','data-client="'+esc(c.id)+'"')+button('Registrar pago','client-payment','data-client="'+esc(c.id)+'"')+'</div></section>';}).join('')+'</div>'+(!clients.length?'<div class="card">Todavía no hay clientes. Usa Agregar cliente o guarda un registro de chárter con un nombre nuevo.</div>':'')+systemUsersHtml(school);}
+function clientsHtml(){const school=data(),clients=[...list(school.registry?.clients)].sort(comparePersonNames),pilots=pilotClientCandidates(school);return '<div class="school-actions">'+button('+ Agregar cliente','new-client')+'</div><div class="school-rate-grid">'+clients.map(c=>{const st=statementData(clientStatement(c)),linkedPilot=pilotForClient(c);return '<section class="card"><h3>'+esc(c.name)+'</h3>'+(linkedPilot?'<p class="school-muted">Expediente vinculado a piloto'+(String(c.pilotId||'')?'':' · coincidencia por correo o identificación')+'</p>':'')+'<p>Saldo: '+statementBalance(st.servicesBalance)+'</p>'+equipmentHoursHtml(clientStatement(c))+'<div class="school-actions">'+button('Estado de cuenta','client-statement','data-client="'+esc(c.id)+'"')+button('Registrar pago','client-payment','data-client="'+esc(c.id)+'"')+'</div></section>';}).join('')+'</div>'+(!clients.length?'<div class="card">Todavía no hay clientes. Usa Agregar cliente o guarda un registro de chárter con un nombre nuevo.</div>':'')+(pilots.length?'<section class="card school-system-users"><h3>Pilotos disponibles como clientes · '+pilots.length+'</h3><p class="school-muted">Crear un expediente conserva el expediente del piloto y abre un estado de cuenta independiente.</p><div>'+pilots.map(pilot=>'<div class="school-row school-ledger-entry"><div><b>'+esc(pilot.nombre||pilot.name)+'</b><small class="school-muted">Piloto · disponible como cliente</small></div>'+(!window.ROLE_VIEW?button('Crear expediente de cliente','pilot-client','data-pilot="'+esc(pilot.id)+'"'):'')+'</div>').join('')+'</div></section>':'')+systemUsersHtml(school);}
 const panel=document.createElement('div');panel.id='panel-estudiantes';panel.className='aircraft-panel';contentEl.appendChild(panel);
 const tab=document.createElement('div');tab.className='aircraft-tab';tab.innerHTML='<div class="tab-reg" style="font-size:10px">🎓 ESTUDIANTES / CLIENTES</div>';itinerariosTab.insertAdjacentElement('afterend',tab);
 tab.addEventListener('click',()=>{document.querySelectorAll('.aircraft-tab').forEach(t=>t.classList.remove('active'));document.querySelectorAll('.aircraft-panel').forEach(p=>p.classList.remove('active'));tab.classList.add('active');panel.classList.add('active');render();});
@@ -636,6 +663,7 @@ function handleSchoolAction(event){
  const handlers={
  'registry-edit':()=>window.Registro.edit(b.dataset.entry),'no-show-accept':()=>acceptNoShow(s,b.dataset.noShow),'no-show-remove':()=>removeNoShow(s,b.dataset.noShow),
   'new-client':()=>addClient(),'client-statement':()=>showStatementRecord(()=>clientStatement(clientById(data(),b.dataset.client))),'client-payment':()=>addClientPayment(b.dataset.client),
+  'pilot-client':()=>createPilotClient(b.dataset.pilot),
   'add-service':()=>editService(),'edit-service':()=>editService(b.dataset.service),
   'blank-registration':()=>printSchoolHtml(blankRegistrationHtml(),'school-blank-print'),'delete-student':()=>deleteStudent(s),'delete-archived-course':()=>deleteArchivedCourse(s,c),statement:()=>showStatement(s),'course-rate':()=>editCourseRate(b.dataset.type),expense:()=>addExtra(s,'expenses'),'extra-payment':()=>addExtra(s,'extraPayments'),'void-extra':()=>voidExtra(s,b.dataset.kind,b.dataset.entry),
   'new-student':()=>editStudent(), 'edit-student':()=>editStudent(s),'print-student':()=>printStudent(s),select:()=>{selected=s;render();requestAnimationFrame(()=>{const profile=panel.querySelector('#school-student-profile');if(profile){profile.style.scrollMarginTop='80px';profile.scrollIntoView({block:'start',behavior:'instant'});}});},view:()=>{view=b.dataset.view;render();},
