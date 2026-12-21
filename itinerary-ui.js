@@ -241,7 +241,7 @@
  function detailsDialog(a,b){const s=model.state;modal(a.id+' · '+range(b),'<div class="hp-notice">'+esc(a.status)+(a.release?.enabled?' · Disponible '+clock(a.release.from)+' – '+clock(a.release.until||a.slots.at(-1)?.end||'18:30'):'')+'</div>'+s.confirmed.filter(q=>q.aircraft===a.id&&E.overlaps(q,b)).map(q=>'<p><b>'+range(q)+'</b> · '+esc(pilotName(q.pilot))+'</p>').join('')+'<p>'+s.requests.filter(q=>q.aircraft===a.id&&E.overlaps(q,b)&&!s.cancelled.includes(q.id)).length+' solicitudes en este bloque.</p>');}
  function personKey(value){return String(value||'').normalize('NFKD').replace(/\p{M}/gu,'').toLocaleLowerCase('es').replace(/[^\p{L}\p{N}]+/gu,' ').trim().replace(/\s+/g,' ');}
  function validPersonPhone(value){const raw=String(value||'').trim();return /^[+0-9().\s-]+$/.test(raw)&&/^\+?\d{7,15}$/.test(raw.replace(/[().\s-]/g,''));}
- function personRows(){return model.state.students.slice().sort((a,b)=>a.name.localeCompare(b.name,'es',{sensitivity:'base'})||a.id.localeCompare(b.id,'es'));}
+ function personRows(){return model.state.students.filter(p=>p.selectable!==false).slice().sort((a,b)=>a.name.localeCompare(b.name,'es',{sensitivity:'base'})||a.id.localeCompare(b.id,'es'));}
  function personFieldsMarkup(q={}){
   const s=model.state,rows=personRows(),person=s.students.find(p=>p.id===q.studentId),initialName=person?.name||q.studentName||(q.flightType==='socio'?q.socioName:'')||'',kindDefault=['charter','socio'].includes(q.flightType)?'client':'student';
   const personType=p=>p.kind==='client'?'Cliente':p.kind==='pilot'?'Piloto':'Estudiante',matchOptions=rows.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+' · '+personType(p)+'</option>').join('');
@@ -284,7 +284,7 @@
    matchWrap.hidden=true;matchSelect.required=false;matchSelect.disabled=true;newFields.hidden=true;status.textContent='Expediente seleccionado: '+selected.name+'.';
   }else{
    delete nameField.dataset.personSelectedKey;
-   const matches=normalized?model.state.students.filter(p=>personKey(p.name)===normalized):[];
+   const matches=normalized?personRows().filter(p=>personKey(p.name)===normalized):[];
    if(matches.length===1){
     idField.value=matches[0].id;nameField.dataset.personSelectedKey=normalized;
     matchWrap.hidden=true;matchSelect.required=false;matchSelect.disabled=true;newFields.hidden=true;status.textContent='Expediente encontrado: '+matches[0].name+'.';
@@ -300,7 +300,7 @@
     idField.value='';matchWrap.hidden=true;matchSelect.required=false;matchSelect.disabled=true;newFields.hidden=true;status.textContent='';
    }
   }
-  const exactMatch=normalized&&model.state.students.some(p=>personKey(p.name)===normalized),hasPrefixMatch=normalized&&personRows().some(p=>personKey(p.name).startsWith(normalized)),isNew=!!normalized&&!exactMatch&&(!hasPrefixMatch||form.dataset.personCreateNewKey===normalized);
+  const exactMatch=normalized&&personRows().some(p=>personKey(p.name)===normalized),hasPrefixMatch=normalized&&personRows().some(p=>personKey(p.name).startsWith(normalized)),isNew=!!normalized&&!exactMatch&&(!hasPrefixMatch||form.dataset.personCreateNewKey===normalized);
   for(const name of ['newPersonKind','personIdentity','personEmail','personPhone']){const field=form.elements[name];if(field){field.disabled=!isNew;field.required=isNew;if(name==='personPhone')field.setCustomValidity(isNew&&field.value&&!validPersonPhone(field.value)?'Escribe un número de 7 a 15 dígitos; se aceptan números de Panamá o del extranjero.':'');}}
   if(isNew&&!form.dataset.personKindTouched)form.elements.newPersonKind.value=['charter','socio'].includes(flightType)?'client':'student';
   form.elements.socioName.value=flightType==='socio'?nameField.value.trim():'';
