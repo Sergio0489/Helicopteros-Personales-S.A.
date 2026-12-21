@@ -119,3 +119,12 @@ test('a protected itinerary edit aborts pilot and itinerary migration together',
  assert.equal(h.store.dashboard.operation,'fixture-operation-1');
 });
 
+test('a pilot linked to a client under another name remains selectable by the pilot name',()=>{
+ const data=fixture(),pilot=data.pilotos[0];pilot.id='pilot-linked-fictitious';
+ data.school.registry.clients=[{id:'client-fictitious',pilotId:pilot.id,name:'Cliente Vinculado Ficticio',email:pilot.email}];
+ const linked=M.students(data).find(person=>person.id==='pilot:'+pilot.id);
+ assert.equal(linked?.name,pilot.nombre);assert.equal(linked?.kind,'pilot');assert.notEqual(linked?.selectable,false);
+ data.school.registry.clients[0].name=pilot.nombre;
+ const duplicate=M.students(data).find(person=>person.id==='pilot:'+pilot.id);
+ assert.equal(duplicate?.selectable,false,'the picker keeps one option when the linked client already uses the pilot name');
+});
