@@ -22,9 +22,12 @@ function compareSpanishNames(a,b){const left=String(a||''),right=String(b||'');r
 function pilots(data){return arr(data.pilotos).map((p,i)=>({id:String(p.id||'legacy-pilot-'+i),name:p.nombre||p.name||'',categories:['Monomotor','Multimotor','Helicóptero'],valid:true})).sort((a,b)=>compareSpanishNames(a.name,b.name)||a.id.localeCompare(b.id));}
 function hasPendingNoShow(student){return arr(student?.expenses).some(e=>e?.noShowId&&!e.voidedAt&&!e.acceptance?.acceptedAt);}
 function students(data){
- const schoolStudents=arr(data.school?.students).map(p=>({id:'student:'+p.id,name:p.name,kind:'student',blockedForFlights:hasPendingNoShow(p)})),clients=arr(data.school?.registry?.clients),clientRows=clients.map(p=>({id:'client:'+p.id,name:p.name,kind:'client',blockedForFlights:false}));
- const email=value=>String(value||'').trim().toLocaleLowerCase('es'),identity=value=>identityKey(value);
- const pilotRows=arr(data.pilotos).filter(pilot=>pilot?.id&&String(pilot.nombre||pilot.name||'').trim()&&!clients.some(client=>String(client.pilotId||'')===String(pilot.id)||email(pilot.email)&&email(pilot.email)===email(client.email)||identity(pilot.identity)&&identity(pilot.identity)===identity(client.identity))).map(pilot=>({id:'pilot:'+pilot.id,name:String(pilot.nombre||pilot.name).trim(),kind:'pilot',blockedForFlights:false}));
+ const schoolRecords=arr(data.school?.students),schoolStudents=schoolRecords.map(p=>({id:'student:'+p.id,name:p.name,kind:'student',blockedForFlights:hasPendingNoShow(p)})),clients=arr(data.school?.registry?.clients),clientRows=clients.map(p=>({id:'client:'+p.id,name:p.name,kind:'client',blockedForFlights:false}));
+ const email=value=>String(value||'').trim().toLocaleLowerCase('es'),identity=value=>identityKey(value),identityLinks=Object.values(data.school?.identityLinks||{});
+ const pilotRows=arr(data.pilotos).filter(pilot=>pilot?.id&&String(pilot.nombre||pilot.name||'').trim()).map(pilot=>{
+  const linkedClient=clients.some(client=>String(client.pilotId||'')===String(pilot.id)||email(pilot.email)&&email(pilot.email)===email(client.email)||identity(pilot.identity)&&identity(pilot.identity)===identity(client.identity)),linkedStudentIds=new Set(identityLinks.filter(link=>arr(link?.records).some(ref=>ref?.kind==='pilot'&&String(ref.id)===String(pilot.id))).flatMap(link=>arr(link?.records).filter(ref=>ref?.kind==='student').map(ref=>String(ref.id)))),blockedForFlights=schoolRecords.some(student=>linkedStudentIds.has(String(student.id))&&hasPendingNoShow(student));
+  return {id:'pilot:'+pilot.id,name:String(pilot.nombre||pilot.name).trim(),kind:'pilot',blockedForFlights,...(linkedClient?{selectable:false}:{})};
+ });
  return [...schoolStudents,...clientRows,...pilotRows].sort((a,b)=>compareSpanishNames(a.name,b.name)||a.kind.localeCompare(b.kind)||a.id.localeCompare(b.id));
 }
 function personNameKey(value){return String(value||'').normalize('NFKD').replace(/\p{M}/gu,'').toLocaleLowerCase('es').replace(/[^\p{L}\p{N}]+/gu,' ').trim().replace(/\s+/g,' ');}
