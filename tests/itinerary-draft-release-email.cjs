@@ -216,16 +216,37 @@ test('pilot and student/client choices are alphabetic and the itinerary exposes 
 
 test('pilot dossiers appear as selectable people unless an existing client is already linked',()=>{
  const data=fixture();data.pilotos.push({id:'pilot-rafael',nombre:'Rafael Bárcenas',email:'rafael@example.test'},{id:'pilot-linked',nombre:'Piloto Ya Cliente',email:'linked@example.test'});
+ apply(data,director,'flight',{flight:flight('carlos','HP1784','09:30','11:00',{studentId:'pilot:pilot-linked',studentName:'Piloto Ya Cliente'})});
  data.school.registry.clients.push({id:'client-linked',name:'Piloto Ya Cliente',pilotId:'pilot-linked'});
  const rows=M.students(data),rafael=rows.find(row=>row.id==='pilot:pilot-rafael');
  assert.deepEqual(rafael,{id:'pilot:pilot-rafael',name:'Rafael Bárcenas',kind:'pilot',blockedForFlights:false});
- assert.equal(rows.some(row=>row.id==='pilot:pilot-linked'),false,'a linked pilot is represented by the existing client dossier');
+ assert.equal(rows.find(row=>row.id==='pilot:pilot-linked')?.selectable,false,'a linked pilot remains resolvable for saved records but is not shown as a duplicate picker choice');
  assert.equal(rows.some(row=>row.id==='client:client-linked'),true);
+ assert.equal(M.view(data,director,date,now).state.students.some(row=>row.id==='pilot:pilot-linked'),true,'saved pilot references remain available to the flight serializer');
  assert.ok(M.view(data,director,date,now).state.students.some(row=>row.id==='pilot:pilot-rafael'),'the booking view includes pilot dossiers');
- apply(data,director,'flight',{flight:flight('carlos','HP1784','09:30','11:00',{studentId:'pilot:pilot-rafael',studentName:'Rafael Bárcenas'})});
+ apply(data,director,'flight',{flight:flight('sergio','HP1815','09:30','11:00',{studentId:'pilot:pilot-rafael',studentName:'Rafael Bárcenas'})});
+ const preserved=data.itinerarios.find(row=>row.personId==='pilot-linked');
+ assert.equal(preserved?.estudiante,'Piloto Ya Cliente');assert.equal(preserved?.personKind,'pilot');
  const saved=data.itinerarios.at(-1);
  assert.equal(saved.estudiante,'Rafael Bárcenas');assert.equal(saved.personKind,'pilot');assert.equal(saved.personId,'pilot-rafael');
  assert.equal(data.school.registry.clients.some(row=>row.name==='Rafael Bárcenas'),false,'choosing a pilot does not create or alter a real client record');
+});
+
+test('pilot picker inherits a linked student no-show restriction',()=>{
+ const data=fixture(),blockedStudent={id:'student-blocked',name:'Rafael Bárcenas',expenses:[{noShowId:'no-show-test',voidedAt:null,acceptance:{}}]};
+ data.pilotos.push({id:'pilot-rafael',nombre:'Rafael Bárcenas',email:'rafael@example.test'});data.school.students.push(blockedStudent);
+ data.school.identityLinks={'rafael-linked':{records:[{kind:'pilot',id:'pilot-rafael'},{kind:'student',id:'student-blocked'}]}};
+ assert.equal(M.students(data).find(row=>row.id==='pilot:pilot-rafael')?.blockedForFlights,true);
+ assert.throws(()=>apply(data,director,'flight',{flight:flight('carlos','HP1784','09:30','11:00',{studentId:'pilot:pilot-rafael',studentName:'Rafael Bárcenas'})}),/no show pendiente/);
+});
+
+test('a pilot booked as a student conflicts with that same person assigned as pilot in another flight',()=>{
+ const data=fixture();
+ apply(data,director,'flight',{flight:flight('carlos','HP1784','09:30','11:00')});
+ assert.throws(()=>apply(data,director,'flight',{flight:flight('sergio','HP1819','09:30','11:00',{studentId:'pilot:carlos',studentName:'Carlos Díaz'})}),/estudiante ya tiene otro vuelo/);
+ const reverse=fixture();
+ apply(reverse,director,'flight',{flight:flight('sergio','HP1819','09:30','11:00',{studentId:'pilot:carlos',studentName:'Carlos Díaz'})});
+ assert.throws(()=>apply(reverse,director,'flight',{flight:flight('carlos','HP1784','09:30','11:00')}),/estudiante ya tiene otro vuelo/);
 });
 
 test('new itinerary dossiers require complete contact data and reject a duplicate dossier email',()=>{
