@@ -39,3 +39,37 @@ test('all-user directory endpoint is Director-only and reads auth pages without 
  assert.match(action,/getAuth\(\)\.listUsers/);
  assert.doesNotMatch(action,/syncAccount|transaction\(/,'listing users must remain read-only');
 });
+
+test('pilot dossiers appear as client candidates without duplicate client records',()=>{
+ const ui=fs.readFileSync(require.resolve('../students.js'),'utf8'),helper=ui.match(/function pilotClientCandidates\(school\)\{[\s\S]*?\n\}/)?.[0];
+ assert.ok(helper,'pilot candidate helper exists');
+ const list=value=>Array.isArray(value)?value:[],compare=(a,b)=>String(a.name).localeCompare(String(b.name),'es');
+ const select=new Function('list','previewData','comparePersonNames',helper+';return pilotClientCandidates;');
+ const pilots=[
+  {id:'pilot-z',nombre:'Zoe Piloto',email:'zoe@example.test',identity:'DOC-Z'},
+  {id:'pilot-email',nombre:'Piloto ya cliente',email:'client@example.test',identity:'DOC-E'},
+  {id:'pilot-id',nombre:'Piloto con cédula repetida',email:'other@example.test',identity:'DOC-C'},
+  {id:'pilot-linked',nombre:'Piloto vinculado',email:'linked@example.test',identity:'DOC-L'},
+  {id:'pilot-a',nombre:'Ana Piloto',email:'ana@example.test',identity:'DOC-A'}
+ ];
+ const candidates=select(list,{pilotos:pilots},compare)({registry:{clients:[
+  {id:'existing-email',email:'CLIENT@example.test'},
+  {id:'existing-identity',identity:'DOC-C'},
+  {id:'existing-link',pilotId:'pilot-linked'}
+ ]}});
+ assert.deepEqual(candidates.map(row=>row.id),['pilot-a','pilot-z']);
+ assert.match(ui,/Crear expediente de cliente/);
+ assert.match(ui,/nuevo estado de cuenta empezará sin cargos ni pagos/);
+});
+
+test('client-page role projection exposes only pilot names and preserves an explicit pilot link',()=>{
+ const {nativeView}=require('../functions/native-view'),{normalize}=require('../functions/boxes');
+ const policy=normalize({estudiantes:{actions:{view:true},boxes:{clients:{view:true}}}}),source={fleet:{},pilotos:[{id:'pilot-fixture',nombre:'Piloto Ficticio',email:'private@example.test',identity:'PRIVATE-DOC'}],school:{students:[],registry:{clients:[{id:'client-fixture',name:'Cliente Ficticio',email:'private@example.test',identity:'PRIVATE-DOC'}]}}};
+ const view=nativeView(source,{role:'Gerente'},policy,'estudiantes').data;
+ assert.deepEqual(view.pilotos,[{id:'pilot-fixture',nombre:'Piloto Ficticio'}]);
+ assert.equal(view.school.registry.clients[0].pilotId,'pilot-fixture');
+ assert.equal(view.school.registry.clients[0].identity,'PRIVATE-DOC','users with client dossier permission can see the client record fields');
+ assert.equal(view.pilotos[0].email,undefined);
+ const student=nativeView(source,{role:'Estudiante'},policy,'estudiantes').data;
+ assert.deepEqual(student.pilotos,[],'student accounts must not enumerate pilot dossiers');
+});
