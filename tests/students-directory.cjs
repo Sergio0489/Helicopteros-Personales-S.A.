@@ -66,12 +66,17 @@ test('pilot dossiers always appear in the student directory and the search filte
  const ui=fs.readFileSync(require.resolve('../students.js'),'utf8'),helper=ui.match(/function pilotDossiersHtml\(search='?'?\)\{[\s\S]*?\n\}/)?.[0];
  assert.ok(helper,'student pilot directory renderer exists');
  const list=value=>Array.isArray(value)?value:[],esc=value=>String(value||''),compare=(a,b)=>String(a.name).localeCompare(String(b.name),'es');
- const render=new Function('list','esc','comparePersonNames','previewData',helper+';return pilotDossiersHtml;')(
-  list,esc,compare,{pilotos:[{id:'pilot-rafael',nombre:'Rafael Bárcenas'},{id:'pilot-ana',nombre:'Ana Piloto'}]}
+ const render=new Function('list','esc','comparePersonNames','previewData','systemUsers','data',helper+';return pilotDossiersHtml;')(
+  list,esc,compare,{pilotos:[{id:'pilot-rafael',nombre:'Rafael Bárcenas'},{id:'pilot-ana',nombre:'Ana Piloto'}]},()=>[
+   {id:'pilot-rafael',recordId:'pilot-rafael',name:'Rafael Bárcenas',email:'rafael@example.test',role:'Piloto'},
+   {id:'pilot-ana',recordId:'pilot-ana',name:'Ana Piloto',email:'ana@example.test',role:'Piloto'}
+  ],()=>({})
  );
  const html=render('rafael');
  assert.match(html,/Rafael Bárcenas/);
  assert.doesNotMatch(html,/Ana Piloto/);
+ assert.match(render('rafael@example.test'),/Rafael Bárcenas/,'the advertised email search keeps the pilot dossier visible');
+ assert.doesNotMatch(render('rafael@example.test'),/Ana Piloto/);
  assert.match(ui,/Buscar estudiante o piloto/);
 });
 
