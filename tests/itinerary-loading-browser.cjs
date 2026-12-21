@@ -157,7 +157,8 @@ test('Student/client autocomplete filters prefixes alphabetically and supports c
  result.state.students=[
   {id:'student:zoe',name:'Zoe Vela',kind:'student'},
   {id:'client:ana-perez',name:'Ana Pérez',kind:'client'},
-  {id:'student:ana-fernandez',name:'Ana Fernández',kind:'student'}
+  {id:'student:ana-fernandez',name:'Ana Fernández',kind:'student'},
+  {id:'pilot:pilot-rafael',name:'Rafael Bárcenas',kind:'pilot'}
  ];
  await page.evaluate(result=>resolveRead(result),result);await page.locator('[data-date]').waitFor();
  await page.getByRole('button',{name:'Agendar vuelo',exact:true}).click();
@@ -167,6 +168,12 @@ test('Student/client autocomplete filters prefixes alphabetically and supports c
  await list.locator('[data-person-suggestion="client:ana-perez"]').click();
  assert.equal(await input.inputValue(),'Ana Pérez');assert.equal(await form.locator('[name="studentId"]').inputValue(),'client:ana-perez');
  assert.equal(await form.locator('[data-person-new]').isVisible(),false);
+ await input.fill('Rafa');await list.waitFor({state:'visible'});
+ assert.deepEqual(await list.locator('[data-person-suggestion] span').allTextContents(),['Rafael Bárcenas']);
+ assert.equal(await list.locator('[data-person-suggestion="pilot:pilot-rafael"] small').textContent(),'Piloto');
+ await list.locator('[data-person-suggestion="pilot:pilot-rafael"]').click();
+ assert.equal(await input.inputValue(),'Rafael Bárcenas');assert.equal(await form.locator('[name="studentId"]').inputValue(),'pilot:pilot-rafael');
+ assert.equal(await form.locator('[data-person-new]').isVisible(),false,'selecting a pilot does not offer to create a duplicate student/client dossier');
  await input.fill('María Valdez');await list.locator('[data-person-create]').waitFor({state:'visible'});await list.locator('[data-person-create]').click();
  assert.equal(await form.locator('[data-person-new]').isVisible(),true);
  for(const name of ['personIdentity','personEmail','personPhone'])assert.equal(await form.locator('[name="'+name+'"]').evaluate(el=>el.required),true);
