@@ -9,7 +9,7 @@ before(async()=>{browser=await chromium.launch({...(process.env.CHROME_BIN?{exec
 after(async()=>await browser?.close());
 
 test('Director creates a linked pilot client in the live directory without touching other records',async t=>{
- const page=await browser.newPage({viewport:{width:1280,height:900}}),errors=[],data={fleet:{},pilotos:[{id:'pilot-fixture',nombre:'Piloto Ficticio',email:'pilot@example.test',identity:'TEST-PILOT',celular:'TEST-PHONE'}],itinerarios:[],school:{version:1,students:[],rates:{},intakes:[],registry:{entries:[],clients:[]}}};
+ const page=await browser.newPage({viewport:{width:1280,height:900}}),errors=[],data={fleet:{},pilotos:[{id:'pilot-fixture',nombre:'Rafael Bárcenas',email:'pilot@example.test',identity:'TEST-PILOT',celular:'TEST-PHONE'}],itinerarios:[],school:{version:1,students:[],rates:{},intakes:[],registry:{entries:[],clients:[]}}};
  page.on('pageerror',error=>errors.push(error.message));page.on('dialog',async dialog=>{if(dialog.type()==='confirm')await dialog.accept();else{errors.push(dialog.message());await dialog.dismiss();}});
  await page.route('**/*',route=>route.fulfill({body:''}));
  const html=fs.readFileSync(path.join(root,'index.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');await page.setContent(html);
@@ -19,15 +19,17 @@ test('Director creates a linked pilot client in the live directory without touch
  await page.evaluate(()=>{document.getElementById('access-screen').hidden=true;document.getElementById('dashboard-app').hidden=false;pilotosTab.click();closeDrawer();});
  t.after(async()=>{await page.close();assert.deepEqual(errors,[],'The page should not emit errors or unexpected alerts.');});
  await page.locator('.aircraft-tab').filter({hasText:'ESTUDIANTES / CLIENTES'}).click();
+ await page.locator('.school-pilot-directory').getByText('Rafael Bárcenas').waitFor();
+ assert.equal(await page.locator('.school-pilot-directory').getByText('Rafael Bárcenas').count(),1,'The pilot dossier must be visible in the Students directory.');
  await page.locator('[data-action=view][data-view=clients]').click();
  assert.equal(await page.getByText('Pilotos disponibles como clientes · 1').count(),1);
  await page.locator('[data-action=pilot-client][data-pilot="pilot-fixture"]').click();
  await page.waitForFunction(()=>writes.length===1);
  const saved=await page.evaluate(()=>structuredClone(previewData));
- assert.equal(saved.school.registry.clients.length,1);assert.equal(saved.school.registry.clients[0].name,'Piloto Ficticio');
+ assert.equal(saved.school.registry.clients.length,1);assert.equal(saved.school.registry.clients[0].name,'Rafael Bárcenas');
  assert.equal(saved.school.registry.clients[0].pilotId,'pilot-fixture');assert.deepEqual(saved.school.registry.clients[0].payments,[]);assert.deepEqual(saved.school.registry.clients[0].flights,[]);
  assert.equal(saved.pilotos.length,1,'The original pilot record is retained.');
  assert.deepEqual(saved.school.identityLinks['person-'+saved.school.registry.clients[0].id].records,[{kind:'pilot',id:'pilot-fixture'},{kind:'client',id:saved.school.registry.clients[0].id}]);
  assert.equal(await page.getByText('Pilotos disponibles como clientes · 1').count(),0,'The pilot no longer appears as an unlinked candidate.');
- assert.equal(await page.locator('.school-rate-grid h3').allTextContents().then(rows=>rows.includes('Piloto Ficticio')),true);
+ assert.equal(await page.locator('.school-rate-grid h3').allTextContents().then(rows=>rows.includes('Rafael Bárcenas')),true);
 });
