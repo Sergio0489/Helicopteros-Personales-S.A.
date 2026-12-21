@@ -255,6 +255,16 @@ test('a pilot booked as a student conflicts with that same person assigned as pi
  assert.throws(()=>apply(reverse,director,'flight',{flight:flight('carlos','HP1784','09:30','11:00')}),/estudiante ya tiene otro vuelo/);
 });
 
+test('a pilot picker selection recovers a stale legacy ID only from one exact pilot-name match',()=>{
+ const data=fixture();data.pilotos.push({id:'pilot-rafael',nombre:'Rafael Bárcenas',email:'rafael@example.test'});
+ // The picker had a temporary index that now points at a different pilot.
+ apply(data,director,'flight',{flight:flight('sergio','HP11BL','09:30','12:30',{flightType:'socio',socioName:'Rafael Bárcenas',studentId:'pilot:legacy-pilot-0',studentName:'Rafael Barcenas'})});
+ const saved=data.itinerarios.at(-1);assert.equal(saved.personKind,'pilot');assert.equal(saved.personId,'pilot-rafael');assert.equal(saved.estudiante,'Rafael Bárcenas');
+ const ambiguous=fixture();ambiguous.pilotos.push({id:'pilot-rafael-1',nombre:'Rafael Bárcenas'},{id:'pilot-rafael-2',nombre:'Rafael Barcenas'});
+ assert.throws(()=>apply(ambiguous,director,'flight',{flight:flight('sergio','HP11BL','09:30','12:30',{flightType:'socio',studentId:'pilot:legacy-pilot-19',studentName:'Rafael Bárcenas'})}),/más de un expediente de piloto con ese nombre/);
+ assert.equal(ambiguous.itinerarios.length,0,'an ambiguous stale reference is rejected without writing a flight');
+});
+
 test('new itinerary dossiers require complete contact data and reject a duplicate dossier email',()=>{
  const testPhone='6'+'1'.repeat(7),data=fixture(),newPerson={studentId:'',studentName:'Persona Nueva',newPersonKind:'student',personIdentity:'TEST-ID-ONE',personEmail:'nueva@example.test',personPhone:testPhone};
  apply(data,pilot('carlos'),'request',{flight:flight('carlos','HP1784','06:30','09:30',newPerson)});
