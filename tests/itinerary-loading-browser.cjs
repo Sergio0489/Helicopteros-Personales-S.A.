@@ -459,3 +459,12 @@ test('Pilot submits a 90-minute request spanning two short blocks',async t=>{
  const [command]=await page.evaluate(()=>itineraryCommands);
  assert.deepEqual([command.flight.start,command.flight.end],['11:45','13:15']);
 });
+
+test('Director can select a pilot as student when the itinerary projection omits pilot rows',async t=>{
+ const result=response();result.state.pilots=[{id:'legacy-pilot-0',name:'Rafael Bárcenas',categories:['Helicóptero'],valid:true}];result.state.students=[];
+ const page=await app(t);await page.evaluate(result=>resolveRead(result),result);await page.locator('[data-date]').waitFor();
+ await page.getByRole('button',{name:'Agendar vuelo',exact:true}).click();
+ const form=page.locator('dialog form'),input=form.locator('[name="studentName"]'),list=form.locator('[data-person-suggestions]');await input.fill('Rafael');await list.waitFor({state:'visible'});
+ const option=list.locator('[data-person-suggestion="pilot:legacy-pilot-0"]');assert.equal(await option.count(),1);assert.equal(await option.locator('small').textContent(),'Piloto');await option.click();
+ assert.equal(await form.locator('[name="studentId"]').inputValue(),'pilot:legacy-pilot-0');assert.equal(await form.locator('[data-person-new]').isVisible(),false);
+});
