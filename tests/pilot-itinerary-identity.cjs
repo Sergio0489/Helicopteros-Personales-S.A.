@@ -128,3 +128,15 @@ test('a pilot linked to a client under another name remains selectable by the pi
  const duplicate=M.students(data).find(person=>person.id==='pilot:'+pilot.id);
  assert.equal(duplicate?.selectable,false,'the picker keeps one option when the linked client already uses the pilot name');
 });
+
+test('a pilot without a stored id remains selectable as student/client and the server resolves the same fallback id',()=>{
+ const data=fixture(),pilot=data.pilotos[0];delete pilot.id;
+ const option=M.students(data).find(person=>person.id==='pilot:legacy-pilot-0');
+ assert.equal(option?.name,'Ana Ficticia');assert.equal(option?.kind,'pilot');assert.notEqual(option?.selectable,false);
+ const actor={user:{uid:'test-director',email:'director@example.test',emailVerified:true},account:{role:'Director',assignedAt:'fixture'},director:true};
+ const saved=M.apply(data,actor,{date,command:'flight',actionId:'legacy-pilot-as-student-001',revision:data.itinerary.days[date].revision,flight:{aircraft:'HP1907',pilot:'legacy-pilot-0',start:'12:30',end:'14:00',flightType:'socio',socioName:'Ana Ficticia',route:'MPMG - MPCE - MPMG',studentId:'pilot:legacy-pilot-0',studentName:'Ana Ficticia',note:''}},now);
+ assert.equal(saved.duplicate,false);
+ const flight=data.itinerarios.find(item=>item.id==='flight-legacy-pilot-as-student-001');
+ assert.equal(flight.personId,'legacy-pilot-0');assert.equal(flight.personKind,'pilot');assert.equal(flight.estudiante,'Ana Ficticia');
+});
+
