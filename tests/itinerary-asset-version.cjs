@@ -1,27 +1,27 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'..');
-test('the Registro page refreshes its script without invalidating unrelated page assets',()=>{
+test('fuel logging refreshes Registro and statistics assets without invalidating unrelated page assets',()=>{
  const html=fs.readFileSync(path.join(root,'index.html'),'utf8'),loader=fs.readFileSync(path.join(root,'role-main-view.js'),'utf8'),cloud=fs.readFileSync(path.join(root,'cloud.js'),'utf8');
  const engine=html.match(/src="functions\/itinerary-engine\.js\?v=([^"\s]+)"/),ui=html.match(/src="itinerary-ui\.js\?v=([^"\s]+)"/),role=html.match(/src="role-main-view\.js\?v=([^"\s]+)"/),cloudTag=html.match(/src="cloud\.js\?v=([^"\s]+)"/),native=loader.match(/fetch\(path\+'\?native=([^']+)'/),dashboard=cloud.match(/script\.src='dashboard\.js\?v=([^']+)'/),embeddedEngine=loader.match(/'functions\/itinerary-engine\.js':'([^']+)'/),embeddedUI=loader.match(/'itinerary-ui\.js':'([^']+)'/);
  assert(engine&&ui&&role&&cloudTag&&native&&dashboard,'All app loading paths must declare their versions');
  assert.equal(engine[1],ui[1],'Director engine and scheduling UI must invalidate together');
  assert.equal(engine[1],embeddedEngine?.[1],'The role frame and Director must invalidate the same engine release');
  assert.equal(ui[1],embeddedUI?.[1],'The role frame and Director must invalidate the same scheduling UI release');
- assert.equal(role[1],'20261221-pilot-picker-1','Refresh the role loader when its itinerary bundle keys change');
+ assert.equal(role[1],'20261223-fuel-log-1','Refresh the role loader for the fuel log and statistics assets');
  assert.notEqual(role[1],native[1],'Keep the shared role template cache key stable to avoid redownloading every page asset');
- assert.equal(dashboard[1],'20261220-aircraft-tariffs-central-1','Keep the dashboard bundle on the centralized aircraft tariff release');
+ assert.equal(dashboard[1],'20261223-fuel-statistics-1','Director loads the fuel statistics dashboard release');
  assert.notEqual(cloudTag[1],'20261119-exam-flight-priority-2','Refresh cloud.js when its dashboard cache key changes');
  assert.notEqual(dashboard[1],'20261119-mobile-flight-log-2','Refresh the Director dashboard bundle');
  assert.notEqual(engine[1],'20261116-priority-2','Do not retain the corrupted engine cache key');
  assert.notEqual(native[1],'20261112-maintenance-duration-1','Do not retain the older role bundle cache key');
  assert.notEqual(ui[1],'20261125-mobile-route-picker-1','The prior mobile itinerary must refresh its dossier form');
  assert.equal(html.match(/href="itinerary-mobile-fixes\.css\?v=([^"\s]+)"/)?.[1],'20261211-realtime-egress-1','Leave unchanged mobile styles on their existing cache key');
- assert.equal(dashboard[1],'20261220-aircraft-tariffs-central-1','Director requests the dashboard with the centralized tariff release');
- assert.equal(cloud.match(/registroScript\.src='registro\.js\?v=([^']+)'/)?.[1],'20261220-aircraft-rate-effective-1','Director loads the date-aware aircraft tariff calculator');
- assert.equal(cloudTag[1],'20261220-aircraft-rate-effective-1','Refresh cloud.js to load the date-aware aircraft tariff calculator');
+ assert.equal(dashboard[1],'20261223-fuel-statistics-1','Director requests the dashboard with the fuel statistics release');
+ assert.equal(cloud.match(/registroScript\.src='registro\.js\?v=([^']+)'/)?.[1],'20261223-fuel-log-1','Director loads the fuel logbook asset');
+ assert.equal(cloudTag[1],'20261223-fuel-log-1','Refresh cloud.js to load the fuel logbook and statistics');
  assert.equal(cloud.match(/accountingScript\.src='functions\/aircraft-accounting\.js\?v=([^']+)'/)?.[1],'20261220-aircraft-rate-effective-1','Director loads the shared effective-rate calculator');
- assert.equal(fs.readFileSync(path.join(root,'role-main-view.js'),'utf8').match(/'registro\.js':'([^']+)'/)?.[1],'20261220-aircraft-rate-effective-1','Role pages request the same corrected Registro asset');
+ assert.equal(fs.readFileSync(path.join(root,'role-main-view.js'),'utf8').match(/'registro\.js':'([^']+)'/)?.[1],'20261223-fuel-log-1','Role pages request the same fuel logbook asset');
  assert.equal(fs.readFileSync(path.join(root,'role-main-view.js'),'utf8').match(/'home-ui\.js':'([^']+)'/)?.[1],'20261220-aircraft-tariff-sidebar-1','Role pages request the corrected sidebar order code');
  const mobile=html.match(/href="itinerary-mobile-fixes\.css\?v=([^"\s]+)"/);
  assert(mobile,'The mobile itinerary stylesheet must be available to both views');

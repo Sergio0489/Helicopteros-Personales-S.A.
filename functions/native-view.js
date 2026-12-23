@@ -18,7 +18,7 @@ function nativeView(data,account,policy,page){
  const personKeys='directoryKind peso estatura medicalClass medicalExpiry obtainedCredentials id name identity birthDate nationality address previousSchool phone residentialPhone email fatherName motherName emergencyName emergencyPhone referredBy enrolledDate createdAt stage funding interests notes observation observations withdrawalReason completedDate completedCourses';
  const moneyKeys='expenses extraPayments registryFlights deletedCourses';
  const courseKeys='id type status state startDate endDate licenseDate licenseNumber createdAt';
- const entryKeys='id date aircraft book pilot pilotId copilot copilotId personName personId personKind origin destinations equipmentKind operationType serviceType observation paxOut paxBack hours100 tacPrevious100 tacCurrent100 aircraftHours100 tacLeftPrevious100 tacLeftCurrent100 tacLeftHours100 tacRightPrevious100 tacRightCurrent100 tacRightHours100 hobbsPrevious100 hobbsCurrent100 hobbsHours100 hobbsMeasuredHours100 hobbsAccountingSource voidedAt deletedAt createdAt';
+ const entryKeys='id date aircraft book bookStatus pilot pilotId copilot copilotId personName personId personKind origin destinations equipmentKind operationType serviceType observation paxOut paxBack hours100 tacPrevious100 tacCurrent100 aircraftHours100 tacLeftPrevious100 tacLeftCurrent100 tacLeftHours100 tacRightPrevious100 tacRightCurrent100 tacRightHours100 hobbsPrevious100 hobbsCurrent100 hobbsHours100 hobbsMeasuredHours100 hobbsAccountingSource voidedAt deletedAt createdAt';
  if(page==='aeronaves'){
   const groups={
    'Información y estatus':'status serial year voltaje estatus_nota horas_desde_revision horas_hasta_revision',
@@ -107,7 +107,7 @@ function nativeView(data,account,policy,page){
   const formContext=page==='bitacora'&&permissions(policy,'bitacora','form').view;
   const contextKeys='id date aircraft book bookStatus pilot pilotId tacCurrent100 tacLeftCurrent100 tacRightCurrent100 hobbsCurrent100';
   const ownsPilotFlight=page==='bitacora'&&account.role==='Piloto'?require('./pilot-flight-access').owns:null;
-  out.school.registry.entries=entries.map(e=>({...pick(e,history?entryKeys:formContext?contextKeys:'id date aircraft book voidedAt'),...(ownsPilotFlight?{pilotCanEdit:ownsPilotFlight(e,data,account)}:{}),...(page==='bitacora'&&has('Tacómetros y horas')?pick(e,'tacPrevious100 tacCurrent100 aircraftHours100 tacLeftPrevious100 tacLeftCurrent100 tacLeftHours100 tacRightPrevious100 tacRightCurrent100 tacRightHours100 hobbsPrevious100 hobbsCurrent100 hobbsHours100 hours100'):{}),...(page==='bitacora'&&has('Cargos por servicios')?pick(e,'personName rateCents costCents charge'): {})}));
+  out.school.registry.entries=entries.map(e=>({...pick(e,history?entryKeys:formContext?contextKeys:'id date aircraft book voidedAt'),...(page==='estadisticas'&&has('Estadísticas generales')?pick(e,'fuelGallons100 fuelStatus'):{}),...(ownsPilotFlight?{pilotCanEdit:ownsPilotFlight(e,data,account)}:{}),...(page==='bitacora'&&has('Tacómetros y horas')?pick(e,'tacPrevious100 tacCurrent100 aircraftHours100 tacLeftPrevious100 tacLeftCurrent100 tacLeftHours100 tacRightPrevious100 tacRightCurrent100 tacRightHours100 hobbsPrevious100 hobbsCurrent100 hobbsHours100 hours100'):{}),...(page==='bitacora'&&has('Cargos por servicios')?pick(e,'personName rateCents costCents charge'): {})}));
  }
  if(page==='pagos'){
   const receipts=list(s.paymentReceipts).filter(r=>account.role!=='Estudiante'||ids.has(r.personKey));
