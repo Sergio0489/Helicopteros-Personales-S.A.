@@ -66,4 +66,12 @@ test('el reporte de combustible respeta permiso de estadísticas generales y exc
  const result=calculate(statsView.school.registry.entries,[{reg:'HP-1784'}]).ordered[0];
  assert.equal(result.flightHours100,100,'bookStatus se proyecta para descartar vuelos cancelados');
  assert.equal(result.gallons100,250);
+ assert.ok(dashboard.includes('escapeRecord(row.reg)'), 'el identificador de aeronave debe escapar HTML antes de insertarse en la página de Dirección');
+ assert.ok(dashboard.includes('const row=rows.get(key);if(!row)continue;'),'las bitácoras con matrícula no registrada no deben crear filas de estadísticas');
+});
+
+test('una corrección de piloto no puede guardar una matrícula arbitraria en su bitácora',()=>{
+ const before={fleet:{HP_1784:{}},pilotos:[{id:'pilot-fake',nombre:'Piloto Ficticio'}],school:{registry:{entries:[{id:'flight-fake',pilot:'Piloto Ficticio',pilotId:'pilot-fake',aircraft:'HP-1784',charge:false,serviceType:'instruction',hours100:100}]}}};
+ const after=structuredClone(before);after.school.registry.entries[0].aircraft='<img src=x onerror=alert(1)>';
+ assert.throws(()=>access.applyPilotRates(before,after,{role:'Piloto',syncStatus:'matched',recordKind:'pilot',recordId:'pilot-fake'}),/coincidir con una matrícula registrada/);
 });

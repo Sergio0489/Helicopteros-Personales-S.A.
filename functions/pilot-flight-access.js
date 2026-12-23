@@ -226,6 +226,12 @@ function applyPilotRates(before,after,account){
    if(!isPilot)continue;
    if(JSON.stringify(old)===JSON.stringify(entry))continue;
    if(!owns(old,before,account))throw Error('Solo puedes corregir o eliminar una bitácora que te pertenece.');
+   if(String(old.aircraft||'')!==String(entry.aircraft||'')){
+    const key=fleetKey(entry.aircraft),canonical=Object.entries(before?.fleet||{}).find(([name])=>fleetKey(name)===key)?.[0];
+    if(key==='RPA'||key==='SIMULADOR'){
+     if(String(entry.aircraft)!==(key==='RPA'?'RPA':'Simulador'))throw Error('La aeronave corregida debe usar su identificador oficial.');
+    }else if(!canonical||String(entry.aircraft)!==String(canonical).replace(/_/g,'-'))throw Error('La aeronave corregida debe coincidir con una matrícula registrada.');
+   }
    touched.add(id);
    if(JSON.stringify(old.charge)!==JSON.stringify(entry.charge))throw Error('Un piloto no puede cambiar el tipo de cargo de una bitácora guardada.');
    if(JSON.stringify(old.rateCents)!==JSON.stringify(entry.rateCents)||JSON.stringify(old.serviceType)!==JSON.stringify(entry.serviceType))throw Error('La tarifa guardada y el tipo de servicio de una bitácora no se pueden cambiar.');
