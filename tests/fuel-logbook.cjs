@@ -45,3 +45,25 @@ test('la bitácora ofrece combustible agregado por defecto y la opción No se ga
  assert.match(source,/<option value="no-refuel">No se gaseó<\/option>/);
  assert.match(source,/será obligatoria a partir del 1 de enero de 2027/i);
 });
+
+test('el reporte de combustible respeta permiso de estadísticas generales y excluye registros cancelados',()=>{
+ const {nativeView}=require(path.join(root,'functions/native-view.js'));
+ const {normalize}=require(path.join(root,'functions/boxes.js'));
+ const data={school:{registry:{entries:[
+  {id:'fake-flown',aircraft:'HP-1784',bookStatus:'flown',hours100:100,fuelStatus:'refueled',fuelGallons100:250},
+  {id:'fake-cancelled',aircraft:'HP-1784',bookStatus:'cancelled',hours100:100,fuelStatus:'refueled',fuelGallons100:999}
+ ]}}};
+ const account={role:'Gerente'};
+ const winnersOnly=normalize({estadisticas:{actions:{view:true},boxes:{winners:{view:true}}}});
+ const winnersView=nativeView(data,account,winnersOnly,'estadisticas').data;
+ assert.equal(winnersView.school.registry.entries.some(entry=>'fuelGallons100' in entry),false,'sin el cuadro general no se proyectan cantidades de combustible');
+ const generalStats=normalize({estadisticas:{actions:{view:true},boxes:{monthly:{view:true}}}});
+ const statsView=nativeView(data,account,generalStats,'estadisticas').data;
+ assert.deepEqual(statsView.school.registry.entries.map(entry=>[entry.bookStatus,entry.fuelGallons100]),[['flown',250],['cancelled',999]]);
+ const dashboard=fs.readFileSync(path.join(root,'dashboard.js'),'utf8');
+ const start=dashboard.indexOf('function calculateFuelStatistics('),end=dashboard.indexOf('\nfunction renderFuelStatistics()',start);
+ const calculate=vm.runInNewContext(dashboard.slice(start,end)+'\ncalculateFuelStatistics;',{Intl,Map,Number,String});
+ const result=calculate(statsView.school.registry.entries,[{reg:'HP-1784'}]).ordered[0];
+ assert.equal(result.flightHours100,100,'bookStatus se proyecta para descartar vuelos cancelados');
+ assert.equal(result.gallons100,250);
+});
