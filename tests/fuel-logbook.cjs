@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const path=require('node:path');
+const {chromium}=require('playwright');
 
 const root=path.resolve(__dirname,'..');
 const access=require(path.join(root,'functions/pilot-flight-access.js'));
@@ -43,7 +44,33 @@ test('la bitácora ofrece combustible agregado por defecto y la opción No se ga
  const source=fs.readFileSync(path.join(root,'registro.js'),'utf8');
  assert.match(source,/field\('fuelGallons','Combustible agregado · galones','0\.00'/);
  assert.match(source,/<option value="no-refuel">No se gaseó<\/option>/);
+ assert.match(source,/name="fuelStatus"[^>]*appearance:none[^>]*background-image:url\(data:image\/svg\+xml/);
+ assert.match(source,/background-size:14px 14px/);
+ assert.doesNotMatch(source,/background-image:url\([^)]*\s[^)]*\)/,'el data URI no debe contener espacios CSS sin codificar');
  assert.match(source,/será obligatoria a partir del 1 de enero de 2027/i);
+});
+
+test('el selector de combustible renderiza la flecha y permite elegir No se gaseó',async()=>{
+ const source=fs.readFileSync(path.join(root,'registro.js'),'utf8');
+ const style=source.match(/<select name="fuelStatus"[^>]*style="([^"]+)"/)?.[1];
+ assert.ok(style,'el selector debe incluir su estilo de flecha');
+ const browser=await chromium.launch({...(process.env.CHROME_BIN?{executablePath:process.env.CHROME_BIN}:{}),headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+ try{
+  const page=await browser.newPage();
+  await page.setContent('<select id="fuelStatus" style="'+style+'"><option value="">Selecciona…</option><option value="no-refuel">No se gaseó</option></select>');
+  const rendered=await page.locator('#fuelStatus').evaluate(async select=>{
+   const background=getComputedStyle(select).backgroundImage;
+   let imageUrl=background.startsWith('url(')?background.slice(4,-1):'';
+   if((imageUrl.startsWith('"')&&imageUrl.endsWith('"'))||(imageUrl.startsWith("'")&&imageUrl.endsWith("'")))imageUrl=imageUrl.slice(1,-1);
+   if(!imageUrl)return {appearance:getComputedStyle(select).appearance,imageDecoded:false};
+   const image=new Image();image.src=imageUrl;try{await image.decode();}catch{return {appearance:getComputedStyle(select).appearance,imageDecoded:false};}
+   return {appearance:getComputedStyle(select).appearance,imageDecoded:image.naturalWidth>0};
+  });
+  assert.equal(rendered.appearance,'none');
+  assert.equal(rendered.imageDecoded,true,'el SVG de la flecha debe ser válido para el navegador');
+  await page.locator('#fuelStatus').selectOption('no-refuel');
+  assert.equal(await page.locator('#fuelStatus').inputValue(),'no-refuel');
+ }finally{await browser.close();}
 });
 
 test('el reporte de combustible respeta permiso de estadísticas generales y excluye registros cancelados',()=>{
