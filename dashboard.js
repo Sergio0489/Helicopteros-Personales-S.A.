@@ -2566,11 +2566,38 @@ statsPanel.innerHTML = `
     <div class="card-title" style="margin-bottom:10px">📈 Total de Horas Voladas — Flota Completa</div>
     <div style="height:260px"><canvas id="stats-chart-total"></canvas></div>
   </div>
+  <section class="card" id="stats-fuel-report" style="margin-bottom:18px;padding:18px"></section>
   <section class="card" id="registro-transport-report" style="margin-bottom:18px;padding:18px"></section>
 `;
 contentEl.insertBefore(statsPanel, resumenPanel.nextSibling);
 
+function calculateFuelStatistics(entries,aircrafts){
+ const normalize=value=>String(value||'').replace(/[^a-z0-9]/gi,'').toUpperCase();
+ const visibleAircrafts=(aircrafts||[]).filter(aircraft=>!['RPA','SIMULADOR'].includes(normalize(aircraft.reg)));
+ const rows=new Map(visibleAircrafts.map(aircraft=>[normalize(aircraft.reg),{reg:aircraft.reg,gallons100:0,flightHours100:0,refuels:0,noRefuel:0,unreported:0}]));
+ for(const entry of entries||[]){
+  if(entry?.voidedAt||entry?.deletedAt||entry?.bookStatus&&entry.bookStatus!=='flown'||['RPA','SIMULADOR'].includes(normalize(entry?.aircraft)))continue;
+  const key=normalize(entry?.aircraft);if(!key)continue;
+  let row=rows.get(key);if(!row){row={reg:String(entry.aircraft),gallons100:0,flightHours100:0,refuels:0,noRefuel:0,unreported:0};rows.set(key,row);}
+  const hours=Number(entry?.hours100);if(Number.isSafeInteger(hours)&&hours>0)row.flightHours100+=hours;
+  const gallons=Number(entry?.fuelGallons100);
+  if(entry?.fuelStatus==='refueled'&&Number.isSafeInteger(gallons)&&gallons>0){row.gallons100+=gallons;row.refuels++;}
+  else if(entry?.fuelStatus==='no-refuel')row.noRefuel++;
+  else row.unreported++;
+ }
+ const number=value=>new Intl.NumberFormat('es-PA',{minimumFractionDigits:2,maximumFractionDigits:2}).format(value);
+ const ordered=[...rows.values()].sort((a,b)=>{const ai=visibleAircrafts.findIndex(ac=>normalize(ac.reg)===normalize(a.reg)),bi=visibleAircrafts.findIndex(ac=>normalize(ac.reg)===normalize(b.reg));return (ai<0?Number.MAX_SAFE_INTEGER:ai)-(bi<0?Number.MAX_SAFE_INTEGER:bi)||a.reg.localeCompare(b.reg,undefined,{numeric:true});});
+ const total=ordered.reduce((sum,row)=>({gallons100:sum.gallons100+row.gallons100,flightHours100:sum.flightHours100+row.flightHours100,refuels:sum.refuels+row.refuels,noRefuel:sum.noRefuel+row.noRefuel,unreported:sum.unreported+row.unreported}),{gallons100:0,flightHours100:0,refuels:0,noRefuel:0,unreported:0});
+ return {ordered,total,number};
+}
+function renderFuelStatistics(){
+ const target=document.getElementById('stats-fuel-report');if(!target)return;
+ const {ordered,total,number}=calculateFuelStatistics(previewData?.school?.registry?.entries||[],fleet);
+ target.innerHTML='<h3>Combustible por aeronave</h3><p class="school-muted">Promedio = todos los galones agregados ÷ todas las horas de vuelo registradas. Incluye las horas de bitácoras marcadas “No se gaseó” y las históricas sin dato de combustible; ambas siguen consumiendo combustible cargado antes. Este promedio no es una lectura directa del motor.</p><div style="overflow-x:auto"><table class="aac-table"><thead><tr>'+['Aeronave','Gaseos registrados','Galones agregados','Horas de vuelo contadas','Promedio (gal/h)','No se gaseó','Sin dato de gaseo'].map(label=>'<th>'+label+'</th>').join('')+'</tr></thead><tbody>'+ordered.map(row=>'<tr><td>'+row.reg+'</td><td>'+row.refuels+'</td><td>'+number(row.gallons100/100)+'</td><td>'+(row.flightHours100/100).toFixed(1)+'</td><td>'+(row.flightHours100?number(row.gallons100/row.flightHours100):'—')+'</td><td>'+row.noRefuel+'</td><td>'+row.unreported+'</td></tr>').join('')+'</tbody><tfoot><tr><th>Total</th><td>'+total.refuels+'</td><td>'+number(total.gallons100/100)+'</td><td>'+(total.flightHours100/100).toFixed(1)+'</td><td>'+(total.flightHours100?number(total.gallons100/total.flightHours100):'—')+'</td><td>'+total.noRefuel+'</td><td>'+total.unreported+'</td></tr></tfoot></table></div>';
+}
+
 function buildEstadisticas() {
+  renderFuelStatistics();
   window.Registro?.renderReport();
 
   // Parse "MM/DD/YYYY" (es-PA locale format used by getFechaPanama) -> {year, month, monthKey "YYYY-MM"}

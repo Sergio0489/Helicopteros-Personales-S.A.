@@ -53,9 +53,21 @@ function aircraftContext(data,at=Date.now()){
 
 const flightAircraftFields=new Set('tac_anterior tac_izq_anterior tac_der_anterior hobbs_anterior tac_izq_actual tac_der_actual hobbs_actual horas_diarias fecha_diaria horas_acum_50 horas_acum_100 horas_totales horas_limite ciclos_totales ciclos_limite helice1_ciclos helice2_ciclos fecha_motor fecha_helices fecha_helice1 fecha_helice2 ultimo_venc_hv ultimo_venc_fecha ultimo_venc_registry_id bitacora_horas bitacora_tac bitacora_vencimientos'.split(' '));
 const linkedFlightFields=new Set('id registryId observation operationType serviceType book pilot pilotId origin destinations fee date aircraft equipmentKind hours100 timeOnGround100 rateCents costCents instructor note createdAt'.split(' '));
-const entryFields=new Set('id observation operationType serviceType aircraftBefore aircraftPreviousTacId aircraft equipmentKind book bookStatus timeOnGround100 date pilot pilotId copilot copilotId personId personKind personName courseId origin destinations cancellationReason createdAt modifications tacPrevious100 tacCurrent100 aircraftHours100 tacLeftPrevious100 tacLeftCurrent100 tacLeftHours100 tacRightPrevious100 tacRightCurrent100 tacRightHours100 hobbsPrevious100 hobbsCurrent100 hobbsHours100 hobbsMeasuredHours100 hobbsAccountingSource hours100 rateCents costCents charge paxOut paxBack'.split(' '));
+const entryFields=new Set('id observation operationType serviceType aircraftBefore aircraftPreviousTacId aircraft equipmentKind book bookStatus timeOnGround100 fuelGallons100 fuelStatus date pilot pilotId copilot copilotId personId personKind personName courseId origin destinations cancellationReason createdAt modifications tacPrevious100 tacCurrent100 aircraftHours100 tacLeftPrevious100 tacLeftCurrent100 tacLeftHours100 tacRightPrevious100 tacRightCurrent100 tacRightHours100 hobbsPrevious100 hobbsCurrent100 hobbsHours100 hobbsMeasuredHours100 hobbsAccountingSource hours100 rateCents costCents charge paxOut paxBack'.split(' '));
 const aircraftBeforeFields=new Set('tac_anterior tac_izq_anterior tac_der_anterior hobbs_anterior tac_izq_actual tac_der_actual hobbs_actual horas_diarias fecha_diaria horas_acum_50 horas_acum_100 ciclos_totales ciclos_limite helice1_ciclos helice2_ciclos fecha_motor fecha_helices fecha_helice1 fecha_helice2 ultimo_venc_hv ultimo_venc_fecha ultimo_venc_registry_id'.split(' '));
 const fleetKey=value=>String(value||'').replace(/[^a-z0-9]/gi,'').toUpperCase();
+const FUEL_REQUIRED_FROM='2027-01-01';
+function panamaToday(now=Date.now()){return new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Panama'}).format(new Date(now));}
+function validateFuelEntry(entry,now=Date.now()){
+ if(entry?.bookStatus!=='flown')return;
+ const status=entry.fuelStatus,raw=entry.fuelGallons100,amount=raw===undefined?0:Number(raw);
+ if(!Number.isSafeInteger(amount)||amount<0||amount>9999999)throw Error('La cantidad de combustible debe estar registrada en centésimas de galón.');
+ if(status==='refueled'){if(amount<=0)throw Error('Indica los galones agregados; para registrar cero, selecciona “No se gaseó”.');return;}
+ if(status==='no-refuel'){if(amount!==0)throw Error('El registro “No se gaseó” debe tener 0.00 galones.');return;}
+ if(status!==undefined&&status!=='unreported')throw Error('Selecciona una opción válida para el registro de combustible.');
+ if(amount!==0)throw Error('El estado del combustible no coincide con la cantidad de galones.');
+ if(panamaToday(now)>=FUEL_REQUIRED_FROM)throw Error('Registra los galones o selecciona “No se gaseó”. Este dato es obligatorio desde el 1 de enero de 2027.');
+}
 function flightContext(before,after,data,account){
  if(account?.role!=='Piloto')return null;
  const oldRows=list(before?.school?.registry?.entries),nextRows=list(after?.school?.registry?.entries),oldById=new Map(oldRows.map(entry=>[String(entry?.id||''),entry]));
@@ -67,6 +79,7 @@ function flightContext(before,after,data,account){
  if(added.length!==1)throw Error('Guarda una sola bitácora por operación.');
  const entry=added[0];if(list(data?.school?.registry?.entries).some(old=>String(old?.id||'')===String(entry.id)))throw Error('La bitácora ya existe. Actualiza la página antes de volver a guardar.');
  if(Object.keys(entry).some(key=>!entryFields.has(key))||entry.aircraftBefore&&Object.keys(entry.aircraftBefore).some(key=>!aircraftBeforeFields.has(key))||Array.isArray(entry.modifications)&&entry.modifications.length)throw Error('La bitácora contiene campos que no forman parte del registro de vuelo.');
+ validateFuelEntry(entry);
  if(!ownsNewEntry(entry,data,account))throw Error('Como piloto, solo puedes registrar bitácoras a tu nombre.');
  if(entry.bookStatus==='flown'){
   const people=entry.personKind==='student'?list(data?.school?.students):list(data?.school?.registry?.clients),person=people.find(row=>String(row?.id||'')===String(entry.personId||''));
@@ -84,6 +97,7 @@ function logbookWriteContext(before,after,data,account){
  if(added.length!==1)throw Error('Guarda una sola bitácora por operación.');
  const entry=added[0];if(list(data?.school?.registry?.entries).some(old=>String(old?.id||'')===String(entry.id)))throw Error('La bitácora ya existe. Actualiza la página antes de volver a guardar.');
  if(Object.keys(entry).some(key=>!entryFields.has(key))||entry.aircraftBefore&&Object.keys(entry.aircraftBefore).some(key=>!aircraftBeforeFields.has(key))||Array.isArray(entry.modifications)&&entry.modifications.length)throw Error('La bitácora contiene campos que no forman parte del registro de vuelo.');
+ validateFuelEntry(entry);
  if(entry.bookStatus==='flown'){
   const people=entry.personKind==='student'?list(data?.school?.students):list(data?.school?.registry?.clients),person=people.find(row=>String(row?.id||'')===String(entry.personId||''));
   if(!person)throw Error('El expediente del estudiante o cliente no está disponible para esta bitácora.');
@@ -254,4 +268,4 @@ function applyPilotRates(before,after,account){
  }
 }
 
-module.exports={matchedPilot,owns,ownsNewEntry,aircraftContext,flightContext,logbookWriteContext,allowsPilotPath,appendedFlightArray,appendedRegistryEntry,assertOwnedMutation,applyPilotRates,validatePilotFlightMutation};
+module.exports={matchedPilot,owns,ownsNewEntry,aircraftContext,flightContext,logbookWriteContext,allowsPilotPath,appendedFlightArray,appendedRegistryEntry,assertOwnedMutation,applyPilotRates,validatePilotFlightMutation,validateFuelEntry};

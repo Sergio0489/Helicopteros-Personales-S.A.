@@ -214,7 +214,7 @@ test('pilot and student/client choices are alphabetic and the itinerary exposes 
  const path=require('node:path'),index=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8'),roleMain=fs.readFileSync(path.join(__dirname,'../role-main-view.js'),'utf8');
  assert.match(index,/functions\/itinerary-engine\.js\?v=20261221-pilot-picker-1/);
  assert.match(index,/itinerary-ui\.js\?v=20261221-pilot-picker-1/);
- assert.match(index,/role-main-view\.js\?v=20261221-pilot-picker-1/);
+ assert.match(index,/role-main-view\.js\?v=20261223-fuel-log-1/);
  assert.match(roleMain,/'functions\/itinerary-engine\.js':'20261221-pilot-picker-1'/);
  assert.match(roleMain,/'itinerary-ui\.js':'20261221-pilot-picker-1'/);
  assert.match(ui,/panamaRouteCodes\.slice\(\)\.sort\(\(a,b\)=>a\.name\.localeCompare\(b\.name,'es',\{sensitivity:'base'\}\)/);
