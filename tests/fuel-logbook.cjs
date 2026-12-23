@@ -43,6 +43,8 @@ test('la bitácora ofrece combustible agregado por defecto y la opción No se ga
  const source=fs.readFileSync(path.join(root,'registro.js'),'utf8');
  assert.match(source,/field\('fuelGallons','Combustible agregado · galones','0\.00'/);
  assert.match(source,/<option value="no-refuel">No se gaseó<\/option>/);
+ assert.match(source,/name="fuelStatus"[^>]*appearance:none[^>]*background-image:url\(data:image\/svg\+xml/);
+ assert.match(source,/background-size:14px 14px/);
  assert.match(source,/será obligatoria a partir del 1 de enero de 2027/i);
 });
 
