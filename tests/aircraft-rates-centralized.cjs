@@ -18,7 +18,7 @@ test('las tarifas se administran desde la página central, sin duplicados en aer
 });
 
 test('las páginas y vistas por cargo solicitan las versiones nuevas de caché',()=>{
- const version='20261220-aircraft-rate-effective-1',fuelVersion='20261223-fuel-chevron-1',roleVersion='20261223-fuel-chevron-1',html=read('index.html'),cloud=read('cloud.js'),roleView=read('role-main-view.js');
+ const version='20261220-aircraft-rate-effective-1',fuelVersion='20261224-bitacora-hobbs-fuel-1',roleVersion='20261224-bitacora-hobbs-fuel-1',html=read('index.html'),cloud=read('cloud.js'),roleView=read('role-main-view.js');
  assert.ok(html.includes('cloud.js?v='+fuelVersion));
  assert.ok(html.includes('role-main-view.js?v='+roleVersion));
  for(const file of ['functions/aircraft-accounting.js','students.js'])assert.ok(cloud.includes(file+'?v='+version));
