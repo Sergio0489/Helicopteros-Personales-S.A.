@@ -30,7 +30,7 @@ function testCostProjectionIsDefaultDeny(){
 }
 
 function testSecurityDashboardAssetUsesFreshCacheKey(){
- const cacheKey='20261211-realtime-egress-1',dashboardCacheKey='20261223-fuel-statistics-1',cloudCacheKey='20261223-fuel-chevron-1',registrationCacheKey='20261223-fuel-chevron-1',roleLoaderKey='20261223-fuel-chevron-1';
+ const cacheKey='20261211-realtime-egress-1',dashboardCacheKey='20261223-fuel-statistics-1',cloudCacheKey='20261224-bitacora-hobbs-fuel-1',registrationCacheKey='20261224-bitacora-hobbs-fuel-1',roleLoaderKey='20261224-bitacora-hobbs-fuel-1';
  const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
  const cloud=fs.readFileSync(path.join(__dirname,'../cloud.js'),'utf8');
  const loader=fs.readFileSync(path.join(__dirname,'../role-main-view.js'),'utf8');

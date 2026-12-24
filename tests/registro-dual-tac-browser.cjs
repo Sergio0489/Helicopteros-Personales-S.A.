@@ -16,7 +16,7 @@ before(async () => { browser = await chromium.launch({
 }); });
 after(async () => { await browser?.close(); });
 
-function fixture() {
+function fixture(meters) {
   return {fleet: {
     HP_880BL: {serial:'FICTICIO-880', component_schema_v2:true, status:'operativo',
       tac_izq_anterior:'500.00', tac_der_anterior:'800.00', hobbs_anterior:'1000.00',
@@ -24,7 +24,7 @@ function fixture() {
       horas_acum_50:'12.50', horas_totales:'12.50', horas_acum_100:'62.50', horas_limite:'62.50',
       ciclos_totales:'123.40', ciclos_limite:'456.70', helice1_ciclos:'89.01', helice2_ciclos:'234.56',
       limite_motor:'2000', limite_helice:'2000', helice1_limite:'2000', helice2_limite:'2000',
-      bitacora_horas:[], bitacora_tac:[], bitacora_inspecciones:[], bitacora_reinicios_inspeccion:[], bitacora_vencimientos:[]},
+      bitacora_horas:[], bitacora_tac:[], bitacora_inspecciones:[], bitacora_reinicios_inspeccion:[], bitacora_vencimientos:[], ...meters},
     HP_1784: {serial:'FICTICIO-MONO', component_schema_v2:true, status:'operativo', tac_anterior:'100.00',
       horas_acum_50:'10.00', horas_totales:'10.00', horas_acum_100:'60.00', horas_limite:'60.00',
       ciclos_totales:'100.00', ciclos_limite:'200.00', bitacora_horas:[], bitacora_tac:[], bitacora_inspecciones:[]},
@@ -33,8 +33,8 @@ function fixture() {
     students:[{id:'student-fictional',name:'Estudiante Ficticio',createdDate:'2026-01-01',stage:'Interesado',funding:'Propio',courses:[],registryFlights:[],extraPayments:[]},{id:'maintenance-file-fictional',name:'Mantenimiento de aviones',createdDate:'2026-01-01',stage:'Interesado',funding:'Propio',courses:[],registryFlights:[],extraPayments:[]}],
     registry:{entries:[],clients:[],destinations:[]},paymentReceipts:[]}};
 }
-async function app(t, {width=1440, honorarios=false, delaySecondCommitMs=0} = {}) {
-  const page = await browser.newPage({viewport:{width,height:1000}}), errors=[];
+async function app(t, {width=1440, honorarios=false, delaySecondCommitMs=0, meters={}, touch=false} = {}) {
+  const page = await browser.newPage({viewport:{width,height:1000},hasTouch:touch}), errors=[];
   page.setDefaultTimeout(7000);
   page.on('pageerror', e => errors.push(e.message));
   page.on('dialog', async d => { errors.push(d.message()); await d.dismiss(); });
@@ -62,7 +62,7 @@ async function app(t, {width=1440, honorarios=false, delaySecondCommitMs=0} = {}
       Object.assign(next,checked.after);window.auditRows.push(checked.audit);window.writes.push(structuredClone(next));
     };
     window.showCloudError=e=>window.cloudErrors.push(e.message);
-  },fixture());
+  },fixture(meters));
   for(const file of ['functions/boxes.js','functions/inspection-history.js','functions/aircraft-accounting.js','dashboard.js','students.js','registro.js','pilots-ui.js','box-ui.js'])
     await page.addScriptTag({path:path.join(root,file)});
   await page.addStyleTag({path:path.join(root,'students.css')});
@@ -83,9 +83,10 @@ async function fillDual(page, readings={left:'501.25',right:'802.50',hobbs:'1002
   for(const [name,value] of Object.entries({tacLeftCurrent:readings.left,tacRightCurrent:readings.right,hobbsCurrent:readings.hobbs,hours}))
     await form.locator('[name='+name+']').fill(value);
 }
-async function saveForm(page) {
+async function saveForm(page, check) {
   const expected=await page.evaluate(()=>({writes:writes.length+1,entries:previewData.school.registry.entries.length+1}));
   await page.locator('#registro-form [type=submit]').click();
+  if(check)check(await page.locator('dialog.registro-confirm').innerText());
   await page.locator('dialog.registro-confirm [data-confirm]').click();
   await page.waitForFunction(expected=>writes.length===expected.writes&&previewData.school.registry.entries.length===expected.entries&&document.querySelector('#registro-form')?.getAttribute('aria-busy')!=='true',expected);
   await page.locator('dialog.registro-confirm').waitFor({state:'detached'});
@@ -102,6 +103,106 @@ async function showStatement(page) {
   await student.click();
   return page.locator('dialog.school-statement-dialog');
 }
+test('HP880BL suma la mayor diferencia al Hobbs anterior y conserva los TAC independientes al guardar',async t=>{
+  const meters={tac_izq_anterior:'500.70',tac_der_anterior:'800.70',hobbs_anterior:'1000.99'};
+  const page=await app(t,{width:390,meters,touch:true}),form=page.locator('#registro-form');
+  const left=form.locator('[name=tacLeftCurrent]'),right=form.locator('[name=tacRightCurrent]'),hobbs=form.locator('[name=hobbsCurrent]');
+  await form.locator('[name=aircraft]').selectOption('HP-880BL');
+  await form.locator('[name=pilot]').fill('Piloto Ficticio');
+  await form.locator('[name=person]').fill('Estudiante Ficticio');
+  await left.fill('501.72');
+  assert.equal(await hobbs.inputValue(),'');
+  await right.fill('801.71');
+  assert.equal(await hobbs.inputValue(),'1002.01');
+  assert.equal(await form.locator('[data-aircraft-hours]').innerText(),'1.02 h');
+  assert.match(await form.locator('[data-hobbs-hint]').innerText(),/1\.02 h.*1\.01 h\s+Hobbs 1000\.99 \+ 1\.02 = 1002\.01/);
+  assert.equal(await form.locator('[name=hours]').inputValue(),'');
+  await form.locator('[name=hours]').fill('1.3');
+  const fuel=form.locator('[name=fuelGallons]');
+  assert.equal(await form.locator('[data-fuel-field] input, [data-fuel-field] select, [name=fuelStatus]').count(),1);
+  assert.equal(await fuel.getAttribute('inputmode'),'decimal');
+  await fuel.fill('12,75');
+  await saveForm(page,summary=>{
+    assert.match(summary,/1002\.01/);
+    assert.match(summary,/12\.75 galones/);
+  });
+  const data=await snap(page),d=data.fleet.HP_880BL,e=data.school.registry.entries[0];
+  assert.deepEqual([e.tacLeftHours100,e.tacRightHours100,e.hobbsHours100,e.aircraftHours100,e.hours100],[102,101,102,102,130]);
+  assert.deepEqual([e.fuelStatus,e.fuelGallons100,e.hobbsAccountingSource],['refueled',1275,'left']);
+  assert.deepEqual([d.hobbs_anterior,d.horas_acum_50,d.horas_acum_100],['1002.01','13.52','63.52']);
+  assert.deepEqual([d.ciclos_totales,d.ciclos_limite,d.helice1_ciclos,d.helice2_ciclos],['124.42','457.71','90.03','235.57']);
+  await form.locator('[name=aircraft]').selectOption('HP-880BL');
+  assert.equal(await form.locator('[name=hobbsPrevious]').inputValue(),'1002.01');
+  assert.equal(await hobbs.inputValue(),'');
+  assert.equal(await fuel.inputValue(),'');
+});
+
+test('el Hobbs se recalcula con el otro motor, empates y cambios de base sin arrastrar valores inválidos',async t=>{
+  const page=await app(t,{meters:{hobbs_anterior:''}}),form=page.locator('#registro-form');
+  const right=form.locator('[name=tacRightCurrent]'),hobbs=form.locator('[name=hobbsCurrent]'),base=form.locator('[name=hobbsPrevious]');
+  await form.locator('[name=aircraft]').selectOption('HP-880BL');
+  await right.fill('802.55');
+  await form.locator('[name=tacLeftCurrent]').fill('501.25');
+  assert.equal(await hobbs.inputValue(),'');
+  await base.fill('1000.00');
+  assert.equal(await hobbs.inputValue(),'1002.55');
+  await hobbs.fill('1003.00');
+  await form.locator('[name=hours]').fill('1.5');
+  assert.equal(await hobbs.inputValue(),'1003.00');
+  await right.fill('801.25');
+  assert.equal(await hobbs.inputValue(),'1001.25');
+  for(const value of ['','799.99','800.00','800.123']){
+    await right.fill(value);
+    assert.equal(await hobbs.inputValue(),'');
+    assert.equal(await form.locator('[data-aircraft-hours]').innerText(),'—');
+    assert.equal(await right.evaluate(el=>el.checkValidity()),false);
+  }
+  await right.fill('801.26');
+  assert.equal(await hobbs.inputValue(),'1001.26');
+  await base.fill('99999.99');
+  assert.equal(await hobbs.inputValue(),'');
+  assert.match(await form.locator('[data-hobbs-hint]').innerText(),/máximo/);
+  assert.equal(await form.locator('[name=hours]').inputValue(),'1.5');
+});
+
+test('la flecha integrada permite alternar galones y No se gaseó en móvil',async t=>{
+  const page=await app(t,{width:390,touch:true}),form=page.locator('#registro-form');
+  const fuel=form.locator('[name=fuelGallons]'),toggle=form.locator('[data-fuel-toggle]'),choice=form.locator('[data-fuel-choice]');
+  for(const reg of ['RPA','Simulador']){
+    await form.locator('[name=aircraft]').selectOption(reg);
+    assert.equal(await fuel.isVisible(),false);
+    assert.equal(await toggle.isVisible(),false);
+  }
+  await form.locator('[name=aircraft]').selectOption('HP-1784');
+  await form.locator('[name=bookStatus]').selectOption('weather');
+  assert.equal(await fuel.isVisible(),false);
+  await form.locator('[name=bookStatus]').selectOption('flown');
+  await form.locator('[name=pilot]').fill('Piloto Ficticio');
+  await form.locator('[name=person]').fill('Estudiante Ficticio');
+  await form.locator('[name=current]').fill('101.00');
+  const box=await fuel.boundingBox(),arrow=await toggle.boundingBox();
+  assert(arrow.x>=box.x&&arrow.x+arrow.width<=box.x+box.width&&arrow.y>=box.y&&arrow.y+arrow.height<=box.y+box.height);
+  assert.equal(await toggle.locator('svg path').isVisible(),true);
+  await fuel.fill('10.5');
+  await toggle.tap();
+  assert.equal(await choice.innerText(),'No se gaseó');
+  await choice.tap();
+  assert.equal(await fuel.inputValue(),'No se gaseó');
+  await toggle.tap();
+  assert.equal(await choice.innerText(),'Ingresar galones');
+  await choice.tap();
+  assert.equal(await fuel.inputValue(),'');
+  await fuel.fill('10.555');
+  assert.equal(await fuel.evaluate(el=>el.checkValidity()),false);
+  await fuel.press('ArrowDown');
+  await choice.press('Escape');
+  assert.equal(await choice.isVisible(),false);
+  await toggle.tap();await choice.tap();
+  await saveForm(page,summary=>assert.match(summary,/No se gaseó/));
+  const entry=(await snap(page)).school.registry.entries[0];
+  assert.deepEqual([entry.fuelStatus,entry.fuelGallons100],['no-refuel',0]);
+});
+
 for(const width of [1440,390]) test('Registro UI keeps manual Hobbs, person hours and statement charge distinct ('+width+'px)',async t=>{
   const page=await app(t,{width});await fillDual(page);
   assert.equal(await page.locator('[data-aircraft-hours]').innerText(),'2.75 h');

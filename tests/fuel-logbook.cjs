@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const path=require('node:path');
-const {chromium}=require('playwright');
+const {createHarness,fixture,form}=require('./helpers/registro-dual-harness.cjs');
 
 const root=path.resolve(__dirname,'..');
 const access=require(path.join(root,'functions/pilot-flight-access.js'));
@@ -40,37 +40,16 @@ test('el promedio usa gaseos registrados y todas las horas de vuelo, incluso las
  assert.equal(result.ordered[0].gallons100/result.ordered[0].flightHours100,1000/450);
 });
 
-test('la bitácora ofrece combustible agregado por defecto y la opción No se gaseó',()=>{
- const source=fs.readFileSync(path.join(root,'registro.js'),'utf8');
- assert.match(source,/field\('fuelGallons','Combustible agregado · galones','0\.00'/);
- assert.match(source,/<option value="no-refuel">No se gaseó<\/option>/);
- assert.match(source,/name="fuelStatus"[^>]*appearance:none[^>]*background-image:url\(data:image\/svg\+xml/);
- assert.match(source,/background-size:14px 14px/);
- assert.doesNotMatch(source,/background-image:url\([^)]*\s[^)]*\)/,'el data URI no debe contener espacios CSS sin codificar');
- assert.match(source,/será obligatoria a partir del 1 de enero de 2027/i);
-});
-
-test('el selector de combustible renderiza la flecha y permite elegir No se gaseó',async()=>{
- const source=fs.readFileSync(path.join(root,'registro.js'),'utf8');
- const style=source.match(/<select name="fuelStatus"[^>]*style="([^"]+)"/)?.[1];
- assert.ok(style,'el selector debe incluir su estilo de flecha');
- const browser=await chromium.launch({...(process.env.CHROME_BIN?{executablePath:process.env.CHROME_BIN}:{}),headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
- try{
-  const page=await browser.newPage();
-  await page.setContent('<select id="fuelStatus" style="'+style+'"><option value="">Selecciona…</option><option value="no-refuel">No se gaseó</option></select>');
-  const rendered=await page.locator('#fuelStatus').evaluate(async select=>{
-   const background=getComputedStyle(select).backgroundImage;
-   let imageUrl=background.startsWith('url(')?background.slice(4,-1):'';
-   if((imageUrl.startsWith('"')&&imageUrl.endsWith('"'))||(imageUrl.startsWith("'")&&imageUrl.endsWith("'")))imageUrl=imageUrl.slice(1,-1);
-   if(!imageUrl)return {appearance:getComputedStyle(select).appearance,imageDecoded:false};
-   const image=new Image();image.src=imageUrl;try{await image.decode();}catch{return {appearance:getComputedStyle(select).appearance,imageDecoded:false};}
-   return {appearance:getComputedStyle(select).appearance,imageDecoded:image.naturalWidth>0};
-  });
-  assert.equal(rendered.appearance,'none');
-  assert.equal(rendered.imageDecoded,true,'el SVG de la flecha debe ser válido para el navegador');
-  await page.locator('#fuelStatus').selectOption('no-refuel');
-  assert.equal(await page.locator('#fuelStatus').inputValue(),'no-refuel');
- }finally{await browser.close();}
+test('la casilla única distingue galones, ausencia de gaseo y dato pendiente',()=>{
+ const h=createHarness(),base=fixture();
+ const read=fuelGallons=>h.prepareRegistration(base,form(base,{fuelGallons}),'fuel').entry;
+ for(const [value,status,amount] of [['12.75','refueled',1275],['15,5','refueled',1550],['.01','refueled',1],['No se gaseó','no-refuel',0],['','unreported',0],['0.00','unreported',0]]){
+  const entry=read(value);
+  assert.deepEqual([entry.fuelStatus,entry.fuelGallons100],[status,amount]);
+  access.validateFuelEntry(entry,Date.parse('2026-12-24T14:00:00Z'));
+ }
+ for(const value of ['-1','0.001','100000','1,2.3','1e3','No sé','12 galones'])assert.throws(()=>read(value),/galones/);
+ assert.throws(()=>h.prepareRegistration(base,form(base,{fuelGallons:'12',fuelStatus:'no-refuel'}),'conflict'),/No se gaseó/);
 });
 
 test('el reporte de combustible respeta permiso de estadísticas generales y excluye registros cancelados',()=>{
