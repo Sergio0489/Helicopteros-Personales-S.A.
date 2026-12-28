@@ -129,11 +129,83 @@ test('director-save rejects changing person hours after pilot honoraria were pos
   assert.deepEqual(db.snapshot(), committed, 'payload, operation, revision and pending audit are unchanged');
 });
 
-test('director-save rejects deleting a flight with posted pilot honoraria and preserves all linked records', async () => {
-  const {h, db} = await registered(), before = db.payload(), committed = db.snapshot();
-  const proposed = h.prepareDeletion(before, 'flight-a').next, result = await db.save(proposed);
-  assert.equal(result.status, 409); assert.match(result.body.error, /eliminar.*honorarios/i);
-  assert.deepEqual(db.snapshot(), committed);
+test('director-save deletes a charter entry and reverses its linked hours, charge, statistics and honorarium while preserving another flight', async () => {
+  const {h, db} = await registered(), first = db.payload();
+  const charter = H.createFlight(h, first, 'flight-b', {book: 'FICTICIA-CH', serviceType: 'charter', operationType: 'charter', person: 'Cliente Ficticio', tacLeftCurrent: '503.25', tacRightCurrent: '803.50', hobbsCurrent: '1004.25', hours: '1.50'});
+  const created = await db.save(charter, 'Crear charter ficticio');
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const before = db.payload(), proposed = h.prepareDeletion(before, 'flight-b').next;
+  const result = await db.save(proposed, 'Eliminar charter ficticio');
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  const saved = db.payload(), aircraft = H.aircraft(saved);
+  assert.deepEqual(saved.school.registry.entries.map(row => row.id), ['flight-a']);
+  assert.deepEqual(saved.school.students[0].registryFlights.map(row => row.registryId), ['flight-a']);
+  assert.equal(aircraft.bitacora_tac.length, 1);
+  assert.equal(aircraft.bitacora_horas.length, 1);
+  assert.deepEqual(saved.school.honorarios.records.map(row => row.entryId), ['flight-a']);
+  assert.equal(saved.school.registry.deletedEntries.length, 1);
+  assert.equal(saved.school.registry.deletedEntries[0].id, 'flight-b');
+  assert.equal(saved.school.registry.deletedEntries[0].deletedBy, require(path.join(H.root, 'functions/role-ids.js')).DIRECTOR_UID);
+  assert.equal(saved.school.registry.deletedEntries[0].deletionReason, 'Eliminar charter ficticio');
+  assert.deepEqual(saved.school.registry.deletedConsequences.map(row => row.type), ['pilot-honorarium']);
+  assert.equal(saved.school.registry.deletedConsequences[0].record.entryId, 'flight-b');
+  const accounting = require(path.join(H.root, 'functions/aircraft-accounting.js')).obligationRows(saved, 'HP-880BL', '2026-12');
+  assert.equal(accounting.flightHours100, 300);
+  assert.equal(accounting.serviceSummaries.find(row => row.serviceType === 'charter').flightHours100, 0);
+  assert.equal(accounting.serviceSummaries.find(row => row.serviceType === 'instruction').flightHours100, 300);
+  assert.equal(accounting.serviceSummaries.find(row => row.serviceType === 'charter').revenueCents, 0);
+  const honorarios = require(path.join(H.root, 'functions/honorarios.js')).report(saved, 'pilot-fictional', '2026-12-02');
+  assert.deepEqual(honorarios.rows.map(row => row.entryId), ['flight-a']);
+  assert.equal(honorarios.pilots[0].totalCents, 15000);
+  assert.equal(db.audit().length, 3);
+  const changes = Object.values(db.audit().at(-1).chunks).flat();
+  assert(changes.some(change => change.action === 'Eliminado' && change.path.includes('flight-b')));
+  assert(changes.some(change => change.path.includes('deletedConsequences')));
+});
+test('director-save deletes a no-show charge and honorarium, preserving the original signature in the audit', async () => {
+  const h = H.createHarness(), base = H.fixture();
+  const entry = {id: 'no-show-a', aircraft: 'HP-880BL', equipmentKind: 'vuelo', book: 'FICTICIA-NS',
+    bookStatus: 'no-show', date: '2026-12-02', pilot: 'Instructor Ficticio', pilotId: 'pilot-fictional',
+    personId: 'student-fictional', personKind: 'student', personName: 'Estudiante Ficticio',
+    operationType: 'instruction', serviceType: 'instruction', hours100: 0, timeOnGround100: 0,
+    cancellationReason: '', createdAt: '2026-12-02T14:00:00.000Z', modifications: []};
+  const withEntry = structuredClone(base); withEntry.school.registry.entries.push(entry);
+  const createDb = server(base), created = await createDb.save(withEntry, 'Crear no-show ficticio');
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const before = createDb.payload();
+  assert.equal(before.school.students[0].expenses.length, 1);
+  assert.equal(before.school.honorarios.records.length, 1);
+  before.school.students[0].expenses[0].acceptance = {acceptedAt: '2026-12-02T15:00:00.000Z',
+    acceptedByName: 'Estudiante Ficticio', signature: 'firma-ficticia'};
+  const db = server(before), proposed = h.prepareDeletion(before, 'no-show-a').next;
+  const result = await db.save(proposed, 'Eliminar no-show ficticio');
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  const saved = db.payload();
+  assert.deepEqual(saved.school.students[0].expenses, []);
+  assert.deepEqual(saved.school.honorarios.records, []);
+  assert.equal(saved.school.registry.entries.length, 0);
+  assert.deepEqual(saved.school.registry.deletedConsequences.map(row => row.type).sort(),
+    ['no-show-expense', 'pilot-honorarium']);
+  const archived = saved.school.registry.deletedConsequences.find(row => row.type === 'no-show-expense');
+  assert.equal(archived.record.acceptance.signature, 'firma-ficticia');
+  assert.equal(archived.deletedBy, require(path.join(H.root, 'functions/role-ids.js')).DIRECTOR_UID);
+});
+
+test('server rejects a forged deletion tombstone and a non-Director cannot remove linked records', async () => {
+  const {h, db} = await registered(), before = db.payload(), tampered = h.prepareDeletion(before, 'flight-a').next;
+  tampered.school.registry.deletedEntries[0].costCents += 1;
+  const committed = db.snapshot(), deniedTampering = await db.save(tampered, 'Intento ficticio de alterar el borrado');
+  assert.equal(deniedTampering.status, 409); assert.deepEqual(db.snapshot(), committed);
+  const pilot = server(before, {uid: 'pilot-fictional', role: 'Piloto'}), pilotBefore = pilot.snapshot();
+  const deniedRole = await pilot.save(h.prepareDeletion(before, 'flight-a').next, 'Intento ficticio de piloto');
+  assert.equal(deniedRole.status, 403); assert.deepEqual(pilot.snapshot(), pilotBefore);
+});
+
+test('delete confirmation names the consequences and says the audit keeps original values', () => {
+  const source = fs.readFileSync(path.join(H.root, 'registro.js'), 'utf8');
+  assert.match(source, /Se revertirán las horas, el cargo de la persona, los honorarios y los resultados derivados de estadísticas y contabilidad/);
+  assert.match(source, /La auditoría conservará una constancia del borrado y sus valores originales/);
+  assert.match(source, /Se retirarán el cargo del estudiante y los honorarios del instructor/);
 });
 
 test('director-save accepts a legacy flight deletion before an inspection and audits the complete linked reversal', async () => {
