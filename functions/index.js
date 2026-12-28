@@ -234,6 +234,7 @@ exports.accountRegistration=onRequest({region:'us-central1',memory:'512MiB',cors
     require('./maintenance-parts').protect(before,data);
     require('./inventory').protect(before,data,{role:'Director',...maintenanceActor},now);
     require('./aircraft-accounting').validateAndProtect(before,data);
+    require('./pilot-flight-access').validateFlightHourLimits(before,data);
     require('./honorarios').protect(before,data);
     require('./pilot-flight-access').applyPilotRates(before,data,{role:'Director'});
     const pilotMigration=require('./pilot-identities').pilotIdentity(before,data);
@@ -299,7 +300,7 @@ exports.accountRegistration=onRequest({region:'us-central1',memory:'512MiB',cors
   const result=await db.ref('dashboard').transaction(root=>{
    failure='';writes=0;emailEvents=[];if(root===null){failure='No hay datos disponibles para guardar.';return null;}if(root.operation!==req.body.operation){failure='Los datos cambiaron. Actualiza la página antes de guardar.';return;}
    try{const data=JSON.parse(root.payload),policy=policyFor(data,actorAccount);if(!visiblePages(policy).some(p=>p.id===req.body.page))throw Error('Ya no tienes acceso a esta página.');
-    const applied=applyChanges(data,req.body.before,req.body.after,policy,{...actorAccount,uid:user.uid,profile:{...actorAccount?.profile,name:actorAccount?.profile?.name||user.displayName||''},reason:req.body.reason});writes=applied.writes;require('./itinerary-model').protect(data,applied.data);require('./itinerary-model').reconcile(data,applied.data,now,emailEvents);
+    const applied=applyChanges(data,req.body.before,req.body.after,policy,{...actorAccount,uid:user.uid,profile:{...actorAccount?.profile,name:actorAccount?.profile?.name||user.displayName||''},reason:req.body.reason});writes=applied.writes;require('./pilot-flight-access').validateFlightHourLimits(data,applied.data);require('./itinerary-model').protect(data,applied.data);require('./itinerary-model').reconcile(data,applied.data,now,emailEvents);
     const next=audit.attach(root,{...root,payload:JSON.stringify(applied.data),revision:(root.revision||0)+1,operation,updatedBy:user.uid,updatedAt:now},actor,'dashboard',req.body.reason);return attachItineraryEmails(next,emailEvents);
    }catch(e){failure=e.message;return;}
   },undefined,false);

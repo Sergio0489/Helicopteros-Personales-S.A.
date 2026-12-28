@@ -6,7 +6,7 @@ const {catalog}=require('../functions/boxes');
 const {boxView}=require('../functions/box-view');
 const {nativeView}=require('../functions/native-view');
 const {applyChanges}=require('../functions/box-write');
-const {applyPilotRates,aircraftContext}=require('../functions/pilot-flight-access');
+const {applyPilotRates,aircraftContext,validateFlightHourLimits}=require('../functions/pilot-flight-access');
 const aircraftAccounting=require('../functions/aircraft-accounting');
 
 function policyFor(formOnly=true){
@@ -45,6 +45,22 @@ test('la Bitácora recibe TAC y tarifa mínimos sin abrir Aeronaves ni exponer o
  assert.equal(view.data.fleet.HP_1579.serial,undefined);assert.equal(view.data.fleet.HP_1579.status,undefined);assert.equal(view.data.school.rates.ServicioPrivado,undefined);
  assert.equal(view.currentPilotId,'pilot-daniel');assert.deepEqual(projected.data.pilotos,[{id:'pilot-daniel',nombre:'Daniel Prueba'}]);
  assert.equal(policy.aeronaves.actions.view,false);
+});
+
+test('el servidor limita nuevas horas de vuelo, TAC y Hobbs a 10.0 y permite conservar legados intactos',()=>{
+ const legacy=data([flight('legacy-over-limit','pilot-daniel','Daniel Prueba',{hours100:150,aircraftHours100:90140,tacPrevious100:560372,tacCurrent100:650511})]);
+ assert.doesNotThrow(()=>validateFlightHourLimits(legacy,structuredClone(legacy)),'un registro histórico sin cambios no bloquea operaciones');
+ const added=structuredClone(legacy);added.school.registry.entries.push(flight('new-over-limit','pilot-daniel','Daniel Prueba',{hours100:1001,aircraftHours100:100,tacPrevious100:560372,tacCurrent100:560472}));
+ assert.throws(()=>validateFlightHourLimits(legacy,added),/10\.0 horas/i);
+ const changed=structuredClone(legacy);Object.assign(changed.school.registry.entries[0],{aircraftHours100:140,tacCurrent100:560511});
+ assert.doesNotThrow(()=>validateFlightHourLimits(legacy,changed),'la corrección auditada del TAC histórico queda permitida');
+ const dualBefore=data([flight('dual-fake','pilot-daniel','Daniel Prueba',{aircraft:'HP-880BL',hours100:150,aircraftHours100:90140,tacLeftPrevious100:560372,tacLeftCurrent100:650511,tacLeftHours100:90139,tacRightPrevious100:561271,tacRightCurrent100:651411,tacRightHours100:90140,hobbsPrevious100:189601,hobbsCurrent100:279741,hobbsHours100:90140})]);
+ dualBefore.fleet.HP_880BL={bitacora_tac:[{id:'registro-dual-fake',registryId:'dual-fake',hv:'901.40',tacLeftPrevious100:560372,tacLeftCurrent100:650511,tacLeftHours100:90139,tacRightPrevious100:561271,tacRightCurrent100:651411,tacRightHours100:90140,hobbsPrevious100:189601,hobbsCurrent100:279741,hobbsHours100:90140}],bitacora_horas:[{registryId:'dual-fake',hv:'901.40'}]};
+ const dualAfter=structuredClone(dualBefore),dual=dualAfter.school.registry.entries[0];Object.assign(dual,{aircraftHours100:140,tacLeftCurrent100:560511,tacLeftHours100:139,tacRightCurrent100:561411,tacRightHours100:140,hobbsCurrent100:189741,hobbsHours100:140});
+ dualAfter.fleet.HP_880BL.bitacora_tac[0]= {...dualAfter.fleet.HP_880BL.bitacora_tac[0],hv:'1.40',tacLeftCurrent100:560511,tacLeftHours100:139,tacRightCurrent100:561411,tacRightHours100:140,hobbsCurrent100:189741,hobbsHours100:140};dualAfter.fleet.HP_880BL.bitacora_horas[0].hv='1.40';
+ assert.doesNotThrow(()=>validateFlightHourLimits(dualBefore,dualAfter));
+ const bad=structuredClone(dualAfter);bad.fleet.HP_880BL.bitacora_tac[0].hobbsCurrent100=190742;bad.fleet.HP_880BL.bitacora_tac[0].hobbsHours100=1001;
+ assert.throws(()=>validateFlightHourLimits(dualAfter,bad),/10\.0 horas/i);
 });
 
 test('el contexto de Bitácora proyecta las lecturas TAC duales actuales con la lista mínima',()=>{
