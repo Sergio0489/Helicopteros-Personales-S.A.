@@ -237,6 +237,42 @@ test('director-save accepts a legacy flight deletion before an inspection and au
   assert(changes.some(change => change.path.includes('bitacora_inspecciones') && change.path.endsWith('hour_offset') && change.before === 2 && change.after === 1));
 });
 
+test('director-save can remove a normal latest flight after an unchanged legacy 901.40-hour Seneca entry', async () => {
+  const h = H.createHarness(), initial = H.sequence(h);
+  const legacy = H.entry(initial, 'flight-b'), latest = H.entry(initial, 'flight-c'), aircraft = H.aircraft(initial);
+  Object.assign(legacy, {tacLeftPrevious100: 560372, tacLeftCurrent100: 650511, tacLeftHours100: 90139,
+    tacRightPrevious100: 561271, tacRightCurrent100: 651411, tacRightHours100: 90140,
+    hobbsPrevious100: 189601, hobbsCurrent100: 279741, hobbsHours100: 90140,
+    hobbsMeasuredHours100: 90140, hobbsAccountingSource: 'right', aircraftHours100: 90140});
+  Object.assign(latest, {tacLeftPrevious100: 650511, tacLeftCurrent100: 650669, tacLeftHours100: 158,
+    tacRightPrevious100: 651411, tacRightCurrent100: 651564, tacRightHours100: 153,
+    hobbsPrevious100: 279741, hobbsCurrent100: 279899, hobbsHours100: 158,
+    hobbsMeasuredHours100: 158, hobbsAccountingSource: 'left', aircraftHours100: 158});
+  const copyMeters = (row, entry) => {
+    for (const field of ['tacLeftPrevious100','tacLeftCurrent100','tacLeftHours100','tacRightPrevious100','tacRightCurrent100','tacRightHours100','hobbsPrevious100','hobbsCurrent100','hobbsHours100','hobbsMeasuredHours100','hobbsAccountingSource']) row[field] = entry[field];
+  };
+  copyMeters(aircraft.bitacora_horas[1], legacy); copyMeters(aircraft.bitacora_tac[1], legacy);
+  copyMeters(aircraft.bitacora_horas[2], latest); copyMeters(aircraft.bitacora_tac[2], latest);
+  aircraft.bitacora_horas[1].hv = aircraft.bitacora_tac[1].hv = '901.40';
+  aircraft.bitacora_horas[1].acum = '966.65';
+  aircraft.bitacora_horas[2].hv = aircraft.bitacora_tac[2].hv = '1.58';
+  aircraft.bitacora_horas[2].acum = '968.23';
+  Object.assign(aircraft, {tac_izq_anterior:'6506.69',tac_der_anterior:'6515.64',hobbs_anterior:'2798.99',
+    horas_acum_50:'918.23',horas_totales:'918.23',horas_acum_100:'968.23',horas_limite:'968.23'});
+
+  const db = server(initial), proposed = h.prepareDeletion(initial, 'flight-c').next;
+  const result = await db.save(proposed, 'Eliminar última bitácora después de dato histórico ficticio');
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  const saved = db.payload(), survivingLegacy = H.entry(saved, 'flight-b'), current = H.aircraft(saved);
+  assert.equal(survivingLegacy.aircraftHours100, 90140);
+  assert.equal(current.bitacora_horas[1].hv, '901.40');
+  assert.equal(current.bitacora_horas.some(row => row.registryId === 'flight-c'), false);
+  assert.equal(current.tac_izq_anterior, '6505.11');
+  assert.equal(current.tac_der_anterior, '6514.11');
+  assert.equal(current.hobbs_anterior, '2797.41');
+  assert.equal(saved.school.registry.deletedEntries.at(-1).id, 'flight-c');
+});
+
 
 test('an uncertain response is recovered idempotently without duplicating audit or revision', async () => {
   const base = H.fixture(), db = server(base), requestId = '11111111-1111-4111-8111-111111111111';

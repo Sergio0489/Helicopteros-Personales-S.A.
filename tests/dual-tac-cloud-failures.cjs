@@ -66,8 +66,8 @@ function deferred() {
   return { promise, resolve };
 }
 
-function cloudHarness(audited) {
-  const initial = initialSnapshot(), nodes = new Map(), attempts = [], errors = [], statuses = [], storage = new Map();
+function cloudHarness(audited, initialOverride = null) {
+  const initial = clone(initialOverride || initialSnapshot()), nodes = new Map(), attempts = [], errors = [], statuses = [], storage = new Map();
   const remote = { data: clone(initial), revision: 7, operation: 'fictional-initial', etag: 'fictional-etag-7', commits: 0, receipt: null };
   let fault = '', statusFault = false, hold = null, sequence = 0;
   const entered = deferred();
@@ -162,6 +162,37 @@ function cloudHarness(audited) {
     externalChange
   };
 }
+
+test('a stale Director deletion rebases once when its exact target is unchanged and preserves newer unrelated data', async () => {
+  const registry = require('./helpers/registro-dual-harness.cjs'), h = registry.createHarness();
+  const initial = registry.sequence(h), target = clone(registry.entry(initial, 'flight-c'));
+  const cloud = cloudHarness(true, initial), staleDeletion = h.prepareDeletion(initial, target.id).next;
+  cloud.externalChange();
+  await assert.rejects(() => cloud.write(staleDeletion), /Los datos cambiaron/i);
+  assert.equal(cloud.remote.data.school.registry.entries.length, 3, 'the rejected stale write changes no records');
+  assert.equal(cloud.context.cloudBlocked, true);
+
+  const fresh = await cloud.context.window.refreshRegistryDeletionSnapshot(target);
+  const rebasedDeletion = h.prepareDeletion(fresh, target.id).next;
+  assert.equal(await cloud.write(rebasedDeletion), true);
+  assert.deepEqual(cloud.remote.data.school.registry.entries.map(row => row.id), ['flight-a', 'flight-b']);
+  assert.equal(cloud.remote.data.fleet.HP_880BL.estatus_nota, 'Cambio ficticio de otro equipo');
+  assert.equal(cloud.remote.data.school.registry.deletedEntries.at(-1).id, target.id);
+  assert.equal(cloud.remote.commits, 1, 'only the rebased deletion is committed');
+  assert.equal(cloud.context.cloudBlocked, false);
+});
+
+test('a stale Director deletion stops when the selected registry entry itself changed', async () => {
+  const registry = require('./helpers/registro-dual-harness.cjs'), h = registry.createHarness();
+  const initial = registry.sequence(h), target = clone(registry.entry(initial, 'flight-c'));
+  const cloud = cloudHarness(true, initial);
+  cloud.remote.data.school.registry.entries.find(row => row.id === target.id).observation = 'Cambio ficticio concurrente';
+  cloud.remote.operation = 'fictional-external-8'; cloud.remote.revision++;
+  await assert.rejects(() => cloud.context.window.refreshRegistryDeletionSnapshot(target), /bitácora cambió/i);
+  assert.equal(cloud.remote.data.school.registry.entries.length, 3);
+  assert.equal(cloud.remote.commits, 0, 'a changed target is never deleted or overwritten');
+  assert.equal(cloud.context.cloudOperation, 'fictional-initial', 'the stale local version is not silently accepted');
+});
 
 for (const audited of [true, false]) {
   const mode = audited ? 'audited' : 'legacy';

@@ -45,7 +45,8 @@ async function app(t, {width=1440, honorarios=false, delaySecondCommitMs=0, mete
     // Exercise the stale-success race using controlled transport latency.
     if(++commitAttempts===2&&delaySecondCommitMs)await new Promise(resolve=>setTimeout(resolve,delaySecondCommitMs));
     if (honorarios) {
-      Honorarios.protect(before, after);
+      Honorarios.applyDeletedConsequences(before, after, {role:'Director',uid:'director-fictional',reason:'Prueba de cascada ficticia'}, '2026-12-02T15:00:00.000Z');
+      Honorarios.protect(before, after, {role:'Director'});
       Honorarios.applyNewEntries(before, after, {role:'Director'});
     }
     InspectionResets.protect(before, after, {role:'Director'});
@@ -291,7 +292,7 @@ test('Registro UI removes two unpaid fictional flights out of order and restores
   assert.equal(await page.evaluate(()=>writes.length),4);
 });
 
-test('Real honorarium protection accepts Hobbs correction and rejects person-hour changes and deletion atomically',async t=>{
+test('Real honorarium protection accepts Hobbs correction, rejects person-hour changes and cascades an authorized deletion',async t=>{
   const page=await app(t,{honorarios:true});await fillDual(page);await saveForm(page);
   const initial=await snap(page),id=initial.school.registry.entries[0].id;
   const report=Honorarios.report(initial,'pilot-fictional-permanent','2026-12-02');
@@ -312,9 +313,15 @@ test('Real honorarium protection accepts Hobbs correction and rejects person-hou
   assert.deepEqual(await snap(page),corrected);
   await page.evaluate(()=>document.querySelector('dialog[open]').close());
   await page.locator('[data-delete-registry="'+id+'"]').click();await page.locator('dialog [type=submit]').click();
-  await page.locator('dialog .record-error,dialog .school-error').filter({hasText:'No se pudo eliminar'}).waitFor();
-  assert.deepEqual(await snap(page),corrected);
-  assert.equal(await page.evaluate(()=>writes.length),2);
+  await page.locator('dialog.school-dialog').waitFor({state:'detached'});
+  const deleted=await snap(page);
+  assert.equal(deleted.school.registry.entries.length,0);
+  assert.equal(deleted.school.registry.deletedEntries.length,1);
+  assert.equal(deleted.school.registry.deletedConsequences.length,1);
+  assert.equal(deleted.school.registry.deletedConsequences[0].type,'pilot-honorarium');
+  assert.equal(deleted.school.honorarios.records.length,0);
+  assert.equal(deleted.fleet.HP_880BL.horas_acum_50,'12.50');
+  assert.equal(await page.evaluate(()=>writes.length),3);
   assert.match((await page.evaluate(()=>cloudErrors)).join(' '),/honorarios/);
 });
 
