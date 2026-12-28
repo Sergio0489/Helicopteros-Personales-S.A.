@@ -321,13 +321,16 @@ function dualDeletionBaseline(entry,deletedEntries,baseline){
 function prepareDeletion(base,id,now=Date.now()){
  const next=structuredClone(base),r=registry(next),entry=r.entries.find(e=>e.id===id);if(!entry)throw Error('El registro ya no existe.');const idx=fleet.findIndex(a=>a.reg===entry.aircraft),key=aircraftKey(entry.aircraft);
  if(!isVirtual(entry.aircraft)){
-  const current=decodeAircraft(next.fleet[key]),history=arr(next.undoFleet?.[key]);if(!arr(current.bitacora_tac).some(t=>t.registryId===id))throw Error('No se encontró el TAC vinculado. No se eliminó el registro.');
-  const firstContaining=history.findIndex(h=>arr(h.bitacora_tac).some(t=>t.registryId===id));let baseline=entry.aircraftBefore||(firstContaining>0?history[firstContaining-1]:firstContaining===-1?history.at(-1):null);
-  const noOtherTAC=!arr(current.bitacora_tac).some(t=>t.registryId!==id);
-  if(noOtherTAC&&isDualTAC(entry.aircraft)&&hasDualMeters(entry))baseline=dualDeletionBaseline(entry,r.deletedEntries,baseline);
-  else{const earlierDeleted=arr(r.deletedEntries).filter(e=>e.aircraft===entry.aircraft&&Number.isFinite(e.tacPrevious100));if(noOtherTAC&&earlierDeleted.length){const earliest=[entry,...earlierDeleted].sort((a,b)=>a.tacPrevious100-b.tacPrevious100)[0];baseline={...(earliest.aircraftBefore||{}),tac_anterior:fmt(earliest.tacPrevious100)};}}
-  next.fleet[key]=reverseAircraftRecord(entry.aircraft,current,entry,baseline);
-  next.undoFleet ||= {};next.undoFleet[key]=history.flatMap(h=>{try{return [reverseAircraftRecord(entry.aircraft,h,entry,baseline)];}catch{return [];}});
+  const current=decodeAircraft(next.fleet[key]),history=arr(next.undoFleet?.[key]),hasTAC=arr(current.bitacora_tac).some(t=>t.registryId===id);
+  if(!hasTAC&&(!entry.bookStatus||entry.bookStatus==='flown'))throw Error('No se encontró el TAC vinculado. No se eliminó el registro.');
+  if(hasTAC){
+   const firstContaining=history.findIndex(h=>arr(h.bitacora_tac).some(t=>t.registryId===id));let baseline=entry.aircraftBefore||(firstContaining>0?history[firstContaining-1]:firstContaining===-1?history.at(-1):null);
+   const noOtherTAC=!arr(current.bitacora_tac).some(t=>t.registryId!==id);
+   if(noOtherTAC&&isDualTAC(entry.aircraft)&&hasDualMeters(entry))baseline=dualDeletionBaseline(entry,r.deletedEntries,baseline);
+   else{const earlierDeleted=arr(r.deletedEntries).filter(e=>e.aircraft===entry.aircraft&&Number.isFinite(e.tacPrevious100));if(noOtherTAC&&earlierDeleted.length){const earliest=[entry,...earlierDeleted].sort((a,b)=>a.tacPrevious100-b.tacPrevious100)[0];baseline={...(earliest.aircraftBefore||{}),tac_anterior:fmt(earliest.tacPrevious100)};}}
+   next.fleet[key]=reverseAircraftRecord(entry.aircraft,current,entry,baseline);
+   next.undoFleet ||= {};next.undoFleet[key]=history.flatMap(h=>{try{return [reverseAircraftRecord(entry.aircraft,h,entry,baseline)];}catch{return [];}});
+  }
  }
  const person=findPerson(next,entry);if(person){if(entry.courseId){const course=[...arr(person.courses),...arr(person.deletedCourses)].find(c=>c.id===entry.courseId);if(course)course.flights=arr(course.flights).filter(f=>f.registryId!==id);}else {const field=entry.personKind==='student'?'registryFlights':'flights';person[field]=arr(person[field]).filter(f=>f.registryId!==id);}}
  r.entries=r.entries.filter(e=>e.id!==id);r.deletedEntries ||= [];r.deletedEntries.push({...entry,deletedAt:new Date(now).toISOString()});next.school.registry=r;return {next,entry,idx};
@@ -346,7 +349,7 @@ async function commitRegistryPreview(next,afterCommit,alreadyCommitted=false){
 }
 function deleteEntry(id){
  const entry=registry().entries.find(e=>e.id===id);if(!entry)return;const idx=fleet.findIndex(a=>a.reg===entry.aircraft);if(aircraftDirty.has(idx)){alert('Guarda los cambios pendientes de la aeronave antes de eliminar el registro.');return;}
- const needsKey=deletionNeedsKey(entry),body='<p class="school-full">¿Eliminar el registro de '+esc(equipmentName(entry.aircraft))+' · Bitácora '+esc(entry.book)+' · '+esc(entry.personName)+' · '+flightHours(entry.hours100)+' h? Se revertirán sus horas y su cargo de '+window.School.money(entry.costCents)+', conservando los demás registros.</p>'+(needsKey?field('deletionKey','Clave de eliminación','','type="password" required autocomplete="off"'):'<p class="school-full school-muted">Guardado hace menos de 24 horas. No requiere clave.</p>');
+ const needsKey=deletionNeedsKey(entry),effects=entry.bookStatus==='no-show'?'Se retirarán el cargo del estudiante y los honorarios del instructor.':'Se revertirán las horas, el cargo de la persona, los honorarios y los resultados derivados de estadísticas y contabilidad.';const body='<p class="school-full">¿Eliminar el registro de '+esc(equipmentName(entry.aircraft))+' · Bitácora '+esc(entry.book||'sin número')+' · '+esc(entry.personName)+' · '+flightHours(entry.hours100)+' h? '+effects+' La auditoría conservará una constancia del borrado y sus valores originales.</p>'+(needsKey?field('deletionKey','Clave de eliminación','','type="password" required autocomplete="off"'):'<p class="school-full school-muted">Guardado hace menos de 24 horas. No requiere clave.</p>');
  window.School.modal('Eliminar registro',body,async f=>{if(pending)throw Error('Hay otro guardado en proceso.');pending=true;try{
   const current=registry().entries.find(e=>e.id===id);if(!current||JSON.stringify(current)!==JSON.stringify(entry))throw Error('El registro cambió. Cierra y vuelve a abrir la eliminación.');
   if(deletionNeedsKey(current)&&!await window.School.verifyDeletionKey(f.deletionKey||''))throw Error(needsKey?'Clave incorrecta. No se eliminó el registro.':'Ya se cumplieron 24 horas. Cierra y vuelve a abrir para ingresar la clave.');

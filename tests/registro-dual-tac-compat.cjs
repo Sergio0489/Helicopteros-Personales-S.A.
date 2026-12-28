@@ -513,7 +513,7 @@ test('existing server protection still rejects changing person hours or deleting
   const corrected = h.prepareCorrection(data, 'flight-a', correction(data, 'flight-a', {hours: '3.50'})).next;
   assert.throws(() => Honorarios.protect(data, corrected), /honorarios registrados/);
   const deleted = h.prepareDeletion(data, 'flight-a').next;
-  assert.throws(() => Honorarios.protect(data, deleted), /eliminar.*honorarios/i);
+  assert.throws(() => Honorarios.protect(data, deleted), /bitácora eliminada|honorarios.*retiran|eliminación auditada/i);
   assert.equal(data.school.honorarios.records.length, 1);
 });
 
