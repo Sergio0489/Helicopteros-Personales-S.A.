@@ -233,9 +233,10 @@ exports.accountRegistration=onRequest({region:'us-central1',memory:'512MiB',cors
     require('./maintenance-parts').prepareClose(before,data,maintenanceActor,now,{inventoryIssueAllowed:true});
     require('./maintenance-parts').protect(before,data);
     require('./inventory').protect(before,data,{role:'Director',...maintenanceActor},now);
+    require('./honorarios').applyDeletedConsequences(before,data,{...actor,uid:user.uid,role:'Director',reason:req.body.reason},now);
     require('./aircraft-accounting').validateAndProtect(before,data);
     require('./pilot-flight-access').validateFlightHourLimits(before,data);
-    require('./honorarios').protect(before,data);
+    require('./honorarios').protect(before,data,{role:'Director'});
     require('./pilot-flight-access').applyPilotRates(before,data,{role:'Director'});
     const pilotMigration=require('./pilot-identities').pilotIdentity(before,data);
     require('./honorarios').applyNewEntries(before,data,actor);
@@ -365,15 +366,3 @@ exports.accountRegistration=onRequest({region:'us-central1',memory:'512MiB',cors
  res.json({profile:account.profile,email:user.email,verified:user.emailVerified,role:account.role||'Estudiante',matched:user.emailVerified&&account.syncStatus==='matched',identityReviewPending:!!account.identityReviewPending,syncStatus:account.syncStatus||'',needsProfile:false});
  }catch(error){const authError=String(error.code||'').startsWith('auth/');res.status(authError?401:400).json({error:authError?'No se pudo verificar la sesión. Inicia sesión nuevamente.':error.message||'No se pudo guardar la solicitud.'});}
 });
-
-
-
-
-
-
-
-
-
-
-
-
