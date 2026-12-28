@@ -335,10 +335,10 @@ function prepareDeletion(base,id,now=Date.now()){
  const person=findPerson(next,entry);if(person){if(entry.courseId){const course=[...arr(person.courses),...arr(person.deletedCourses)].find(c=>c.id===entry.courseId);if(course)course.flights=arr(course.flights).filter(f=>f.registryId!==id);}else {const field=entry.personKind==='student'?'registryFlights':'flights';person[field]=arr(person[field]).filter(f=>f.registryId!==id);}}
  r.entries=r.entries.filter(e=>e.id!==id);r.deletedEntries ||= [];r.deletedEntries.push({...entry,deletedAt:new Date(now).toISOString()});next.school.registry=r;return {next,entry,idx};
 }
-async function commitRegistryPreview(next,afterCommit,alreadyCommitted=false){
+async function commitRegistryPreview(next,afterCommit,alreadyCommitted=false,options={}){
  let committed=alreadyCommitted;
  try{
-  if(!committed){const ok=await commitPreview(next,()=>{committed=true;});if(!ok&&!committed)return false;committed=true;}
+  if(!committed){const ok=await commitPreview(next,()=>{committed=true;},options);if(!ok&&!committed)return false;committed=true;}
   await afterCommit?.();return true;
  }catch(error){
   if(!committed)throw error;
@@ -353,7 +353,13 @@ function deleteEntry(id){
  window.School.modal('Eliminar registro',body,async f=>{if(pending)throw Error('Hay otro guardado en proceso.');pending=true;try{
   const current=registry().entries.find(e=>e.id===id);if(!current||JSON.stringify(current)!==JSON.stringify(entry))throw Error('El registro cambió. Cierra y vuelve a abrir la eliminación.');
   if(deletionNeedsKey(current)&&!await window.School.verifyDeletionKey(f.deletionKey||''))throw Error(needsKey?'Clave incorrecta. No se eliminó el registro.':'Ya se cumplieron 24 horas. Cierra y vuelve a abrir para ingresar la clave.');
-  if(aircraftDirty.has(idx))throw Error('Guarda primero los cambios pendientes de la aeronave.');const result=prepareDeletion(previewData,id);if(!await commitRegistryPreview(result.next,()=>{refreshAircraft(result.idx);renderHistory();}))throw Error('No se pudo eliminar. El registro anterior se conserva.');
+  if(aircraftDirty.has(idx))throw Error('Guarda primero los cambios pendientes de la aeronave.');
+  const commitDeletion=async data=>{const result=prepareDeletion(data,id);if(!await commitRegistryPreview(result.next,()=>{refreshAircraft(result.idx);renderHistory();},false,{throwOnError:true}))throw Error('No se pudo eliminar. El registro anterior se conserva.');};
+  try{await commitDeletion(previewData);}catch(error){
+   if(error?.status!==409||!/datos cambiaron/i.test(String(error.message||''))||typeof window.refreshRegistryDeletionSnapshot!=='function')throw error;
+   const fresh=await window.refreshRegistryDeletionSnapshot(entry);
+   await commitDeletion(fresh);
+  }
  }finally{pending=false;}},dialog=>{const button=dialog.querySelector('[type="submit"]');button.textContent='Eliminar registro';button.classList.add('school-danger');});
 }
 

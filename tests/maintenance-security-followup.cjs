@@ -30,7 +30,7 @@ function testCostProjectionIsDefaultDeny(){
 }
 
 function testSecurityDashboardAssetUsesFreshCacheKey(){
- const cacheKey='20261211-realtime-egress-1',dashboardCacheKey='20261223-fuel-statistics-1',cloudCacheKey='20261228-logbook-delete-cascade-1',registrationCacheKey='20261228-logbook-delete-cascade-1',roleLoaderKey='20261228-logbook-delete-cascade-1';
+ const cacheKey='20261211-realtime-egress-1',dashboardCacheKey='20261228-logbook-delete-rebase-1',roleDashboardCacheKey='20261223-fuel-statistics-1',cloudCacheKey='20261228-logbook-delete-rebase-1',registrationCacheKey='20261228-logbook-delete-rebase-1',roleRegistrationKey='20261228-logbook-delete-cascade-1',roleLoaderKey='20261228-logbook-delete-cascade-1';
  const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
  const cloud=fs.readFileSync(path.join(__dirname,'../cloud.js'),'utf8');
  const loader=fs.readFileSync(path.join(__dirname,'../role-main-view.js'),'utf8');
@@ -38,9 +38,9 @@ function testSecurityDashboardAssetUsesFreshCacheKey(){
  assert.match(html,new RegExp(`role-main-view\\.js\\?v=${roleLoaderKey}`));
  assert.match(cloud,new RegExp(`dashboard\\.js\\?v=${dashboardCacheKey}`));
  assert.match(cloud,new RegExp(`inventory-ui\\.js\\?v=${cacheKey}`));
- assert.match(loader,new RegExp(`'dashboard\\.js':'${dashboardCacheKey}'`));
+ assert.match(loader,new RegExp(`'dashboard\\.js':'${roleDashboardCacheKey}'`));
  assert.match(loader,new RegExp(`'inventory-ui\\.js':'${cacheKey}'`));
- assert.match(loader,new RegExp(`'registro\\.js':'${registrationCacheKey}'`));
+ assert.match(loader,new RegExp(`'registro\\.js':'${roleRegistrationKey}'`));
 }
 
 function testNoCostPermissionCanCreatePieceButCannotWriteCost(){

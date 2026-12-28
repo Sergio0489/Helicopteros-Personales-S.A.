@@ -179,6 +179,9 @@ window.cloudWrite=async function(data){
   if(error.saveOutcome==='not-committed'){
    window.failedCloudData=structuredClone(data);cloudBlocked=false;setCloudStatus('No se confirmó el guardado; el borrador sigue disponible para volver a intentar.');throw error;
   }
+  // A 409 is a definitive director-save rejection. Discard its recovery token
+  // so it cannot shadow a later, freshly rebased deletion attempt.
+  if(error.status===409)clearPendingSave(pending);
   if(error.saveOutcome==='confirmed-concurrent'||error.saveOutcome==='confirmed-needs-refresh')window.failedCloudData=null;
   else window.failedCloudData=structuredClone(data);
   cloudBlocked=true;showCloudError(error);throw error;
@@ -186,6 +189,20 @@ window.cloudWrite=async function(data){
 };
 const draftCloudWrite=window.cloudWrite;
 window.cloudWrite=async data=>{await window.DraftRecovery?.beforeSave();try{const result=await draftCloudWrite(data);window.DraftRecovery?.saved();return result;}catch(error){window.DraftRecovery?.error(error.message);throw error;}};
+window.refreshRegistryDeletionSnapshot=async function(expectedEntry){
+ if(!isDirectorUser())throw Error('Inicia sesión con el usuario autorizado.');
+ if(cloudBusy)throw Error('Espera a que termine el guardado actual.');
+ if(!expectedEntry?.id)throw Error('No se identificó la bitácora que se va a eliminar.');
+ const latest=await cloudRequest('GET'),envelope=latest.value;
+ if(!latest.etag||!envelope?.payload||typeof envelope.payload!=='string')throw Error('No pude consultar la versión actual. No se eliminó la bitácora.');
+ const fresh=validateBackup(JSON.parse(envelope.payload)),entries=fresh.school?.registry?.entries||[],current=entries.find(row=>String(row?.id||'')===String(expectedEntry.id));
+ if(!current)throw Error('La bitácora ya no está en la versión actual. Actualiza la página antes de volver a intentarlo.');
+ if(JSON.stringify(current)!==JSON.stringify(expectedEntry))throw Error('La bitácora cambió desde que abriste la confirmación. Actualiza la página y vuelve a revisar el registro.');
+ cloudETag=latest.etag;cloudVersion=envelope.revision||0;cloudOperation=envelope.operation||null;lastCloudPayload=envelope.payload;
+ previewData=structuredClone(fresh);window.failedCloudData=null;cloudBlocked=false;
+ setCloudStatus('Datos actualizados. Reintentando la eliminación auditada…');
+ return structuredClone(fresh);
+};
 window.cloudResetInspectionBar=async function({reg,limitHours,expectedBefore,id,reason}={}){
  if(!isDirectorUser())throw Error('Inicia sesión con el usuario autorizado.');
  const limit=Number(limitHours),field='horas_acum_'+limit,alias=limit===50?'horas_totales':'horas_limite';
@@ -249,7 +266,7 @@ async function openDashboard(data){
  await new Promise((resolve,reject)=>{historyScript.onload=()=>window.HPInspectionHistory?resolve():reject(Error('No se pudo preparar el historial de inspecciones. Recarga la página.'));historyScript.onerror=()=>reject(Error('No se pudo cargar el historial de inspecciones. Recarga la página.'));document.body.appendChild(historyScript);});
  const catalogScript=document.createElement('script');catalogScript.src='functions/inventory-catalog.js?v=20261211-realtime-egress-1';
  await new Promise((resolve,reject)=>{catalogScript.onload=()=>window.HPInventoryCatalog?resolve():reject(Error('No se pudo preparar la coincidencia de productos. Recarga la página.'));catalogScript.onerror=()=>reject(Error('No se pudo cargar la coincidencia de productos.'));document.body.appendChild(catalogScript);});
- const script=document.createElement('script');script.src='dashboard.js?v=20261223-fuel-statistics-1';
+ const script=document.createElement('script');script.src='dashboard.js?v=20261228-logbook-delete-rebase-1';
  await new Promise((resolve,reject)=>{script.onload=()=>window.DASHBOARD_READY?resolve():reject(Error('El panel no terminó de cargar. Recarga la página; los datos guardados se conservan.'));script.onerror=()=>reject(Error('No se pudo cargar el panel. Recarga la página.'));document.body.appendChild(script);});
  const inventoryScript=document.createElement('script');inventoryScript.src='inventory-ui.js?v=20261211-realtime-egress-1';
  await new Promise((resolve,reject)=>{inventoryScript.onload=()=>window.InventoryUI?resolve():reject(Error('No se pudo preparar Inventario.'));inventoryScript.onerror=()=>reject(Error('No se pudo cargar Inventario.'));document.body.appendChild(inventoryScript);});
@@ -260,7 +277,7 @@ async function openDashboard(data){
  const schoolScript=document.createElement('script');schoolScript.src='students.js?v=20261225-deletion-key-1';
  await new Promise((resolve,reject)=>{schoolScript.onload=()=>window.STUDENTS_READY?resolve():reject(Error('El panel de estudiantes no terminó de cargar. Recarga la página.'));schoolScript.onerror=()=>reject(Error('No se pudo cargar Estudiantes. Recarga la página.'));document.body.appendChild(schoolScript);});
  window.REGISTRO_READY=false;
- const registroScript=document.createElement('script');registroScript.src='registro.js?v=20261228-logbook-delete-cascade-1';
+ const registroScript=document.createElement('script');registroScript.src='registro.js?v=20261228-logbook-delete-rebase-1';
  await new Promise((resolve,reject)=>{registroScript.onload=()=>window.REGISTRO_READY?resolve():reject(Error('Registro no terminó de cargar. Recarga la página.'));registroScript.onerror=()=>reject(Error('No se pudo cargar Registro. Recarga la página.'));document.body.appendChild(registroScript);});
  const winnersScript=document.createElement('script');winnersScript.src='monthly-winners-ui.js?v=20261026-horas-fechas-1';await new Promise((resolve,reject)=>{winnersScript.onload=resolve;winnersScript.onerror=()=>reject(Error('No se pudo cargar Ganadores del mes.'));document.body.appendChild(winnersScript);});
  const pilotsScript=document.createElement('script');pilotsScript.src='pilots-ui.js?v=20261026-ortografia-1';await new Promise((resolve,reject)=>{pilotsScript.onload=resolve;pilotsScript.onerror=()=>reject(Error('No se pudo cargar Expediente de pilotos.'));document.body.appendChild(pilotsScript);});
