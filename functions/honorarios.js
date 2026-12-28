@@ -1,6 +1,7 @@
 'use strict';
 
 const {createHash}=require('node:crypto');
+const {isDeepStrictEqual}=require('node:util');
 const {legacyId,normalized}=require('./pilot-identities');
 
 const AIRCRAFT=['HP1784','HP1819','HP1930','HP1815','HP1579','HP1907','HP880BL','HP18BLM','HP1186','HP1805BLM','HP11BL'];
@@ -37,6 +38,37 @@ function addFlightPay(entry,rate){
  const exam=entry.serviceType==='exam',flightCents=exam?0:cents(rate.flightCents,entry.aircraft),groundCents=exam?0:cents(rate.groundCents,entry.aircraft),flightPay=Math.round(hours*flightCents/100),groundPay=Math.round(ground*groundCents/100);
  if(!Number.isSafeInteger(flightPay+groundPay))throw Error('El honorario excede el rango permitido.');
  return {flightRateCents:flightCents,flightPayCents:flightPay,flightHours100:hours,groundRateCents:groundCents,groundPayCents:groundPay,timeOnGround100:ground,totalCents:flightPay+groundPay};
+}
+function validInstant(value){return typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString()===value;}
+const clone=value=>value===undefined?undefined:JSON.parse(JSON.stringify(value));
+function withoutDeletionMetadata(row){const value={...row};for(const key of ['deletedAt','deletedBy','deletionReason'])delete value[key];return value;}
+function deletionRows(before,after){
+ const oldEntries=new Map(list(before.school?.registry?.entries).map(entry=>[String(entry.id),entry])),activeIds=new Set(list(after.school?.registry?.entries).map(entry=>String(entry.id))),oldDeleted=list(before.school?.registry?.deletedEntries),nextDeleted=list(after.school?.registry?.deletedEntries),oldDeletedIds=new Set(oldDeleted.map(entry=>String(entry.id))),rows=nextDeleted.filter(entry=>entry?.id&&!oldDeletedIds.has(String(entry.id))),byId=new Map();
+ if(nextDeleted.length<oldDeleted.length||!isDeepStrictEqual(nextDeleted.slice(0,oldDeleted.length),oldDeleted)||new Set(nextDeleted.map(entry=>String(entry?.id||''))).size!==nextDeleted.length)throw Error('El historial de bitácoras eliminadas debe conservarse sin cambios.');
+ for(const row of rows){const id=String(row.id),old=oldEntries.get(id);if(!old||activeIds.has(id)||byId.has(id)||!isDeepStrictEqual(withoutDeletionMetadata(row),old)||!validInstant(row.deletedAt))throw Error('La bitácora eliminada no coincide con el registro guardado. Actualiza y vuelve a intentarlo.');byId.set(id,row);}
+ const removed=[...oldEntries.keys()].filter(id=>!activeIds.has(id));if(removed.length!==byId.size||removed.some(id=>!byId.has(id)))throw Error('Toda bitácora eliminada debe conservar su registro de auditoría.');
+ return byId;
+}
+function archivedConsequences(before,deletedRows){
+ const archived=[];
+ for(const [entryId,deletion]of deletedRows){
+  const meta={entryId,deletedAt:deletion.deletedAt,deletedBy:String(deletion.deletedBy||''),reason:String(deletion.deletionReason||'Eliminación de bitácora autorizada por Dirección')};
+  for(const record of list(before.school?.honorarios?.records))if(String(record?.entryId||'')===entryId)archived.push({id:'delete:'+entryId+':honorario:'+String(record.id||''),type:'pilot-honorarium',...meta,record:clone(record)});
+  for(const [ownerKind,people]of [['student',list(before.school?.students)],['client',list(before.school?.registry?.clients)]])for(const person of people)for(const record of list(person?.expenses))if(String(record?.noShowId||'')===entryId)archived.push({id:'delete:'+entryId+':no-show-expense:'+String(record.id||''),type:'no-show-expense',...meta,ownerKind,ownerId:String(person.id||''),record:clone(record)});
+ }
+ return archived;
+}
+function applyDeletedConsequences(before,after,actor={},now=new Date().toISOString()){
+ const deletedRows=deletionRows(before,after);if(!deletedRows.size)return [];
+ if(actor.role!=='Director')throw Error('Solo Dirección puede eliminar bitácoras con movimientos vinculados.');
+ const reason=String(actor.reason||'').trim()||'Eliminación de bitácora autorizada por Dirección';if(reason.length>500)throw Error('El motivo de eliminación debe tener hasta 500 caracteres.');
+ for(const [id,row]of deletedRows){row.deletedAt=now;row.deletedBy=String(actor.uid||'').slice(0,160);row.deletionReason=reason;deletedRows.set(id,row);}
+ const oldRecords=list(before.school?.honorarios?.records),submittedRecords=list(after.school?.honorarios?.records);if(!isDeepStrictEqual(submittedRecords,oldRecords))throw Error('Los honorarios solo se pueden retirar junto con la eliminación auditada de su bitácora.');
+ const consequences=archivedConsequences(before,deletedRows),oldConsequences=list(before.school?.registry?.deletedConsequences),submittedConsequences=list(after.school?.registry?.deletedConsequences);if(!isDeepStrictEqual(submittedConsequences,oldConsequences))throw Error('La auditoría de consecuencias eliminadas no se puede editar.');
+ const deletedIds=new Set(deletedRows.keys());after.school ||= {};after.school.honorarios ||= {};after.school.honorarios.records=oldRecords.filter(record=>!deletedIds.has(String(record?.entryId||'')));
+ after.school.registry ||= {};after.school.registry.deletedConsequences=[...oldConsequences,...consequences];
+ for(const [kind,people]of [['student',list(after.school.students)],['client',list(after.school.registry.clients)]])for(const person of people){const old=(kind==='student'?list(before.school?.students):list(before.school?.registry?.clients)).find(item=>String(item.id)===String(person.id));if(!old)continue;if(list(old.expenses).some(row=>deletedIds.has(String(row?.noShowId||''))))person.expenses=list(person.expenses).filter(row=>!deletedIds.has(String(row?.noShowId||'')));}
+ return consequences;
 }
 function activeStudents(data){return list(data.school?.students);}
 function applyNewEntries(before,after,account){
@@ -104,11 +136,13 @@ function validateRates(value){
  const next=defaultRates();for(const id of AIRCRAFT){const row=value[id]||next[id];next[id]={flightCents:cents(row.flightCents,id),groundCents:cents(row.groundCents,id),noShowCents:cents(row.noShowCents??next[id].noShowCents,id)};}
  return next;
 }
-function protect(before,after){
+function protect(before,after,context={}){
+ const deletedRows=deletionRows(before,after),deletedIds=new Set(deletedRows.keys());
  const oldNoShows=new Map();for(const [kind,people]of [['student',list(before.school?.students)],['client',list(before.school?.registry?.clients)]])for(const person of people)for(const expense of list(person.expenses))if(expense.noShowId)oldNoShows.set(expense.noShowId,{owner:kind+':'+person.id,value:JSON.stringify(expense)});
- for(const [kind,people]of [['student',list(after.school?.students)],['client',list(after.school?.registry?.clients)]])for(const person of people)for(const expense of list(person.expenses))if(expense.noShowId){const old=oldNoShows.get(expense.noShowId);if(!old||old.owner!==kind+':'+person.id||old.value!==JSON.stringify(expense))throw Error('Los cargos de no show y sus firmas solo cambian desde sus operaciones autorizadas.');oldNoShows.delete(expense.noShowId);}
- if(oldNoShows.size)throw Error('No se pueden eliminar cargos o firmas de no show.');
- if(JSON.stringify(before.school?.honorarios?.rates||{})!==JSON.stringify(after.school?.honorarios?.rates||{})||JSON.stringify(before.school?.honorarios?.records||[])!==JSON.stringify(after.school?.honorarios?.records||[])||JSON.stringify(before.school?.honorarios?.rateHistory||[])!==JSON.stringify(after.school?.honorarios?.rateHistory||[]))throw Error('Tarifas y movimientos históricos solo cambian desde Honorarios.');
+ for(const [kind,people]of [['student',list(after.school?.students)],['client',list(after.school?.registry?.clients)]])for(const person of people)for(const expense of list(person.expenses))if(expense.noShowId){const old=oldNoShows.get(expense.noShowId);if(!old||old.owner!==kind+':'+person.id||old.value!==JSON.stringify(expense))throw Error('Los cargos de no show y sus firmas solo cambian junto con la eliminación auditada de su bitácora.');oldNoShows.delete(expense.noShowId);}
+ if([...oldNoShows.keys()].some(id=>!deletedIds.has(String(id))))throw Error('No se pueden eliminar cargos de no show sin eliminar su bitácora.');
+ const oldRecords=list(before.school?.honorarios?.records),expectedRecords=oldRecords.filter(record=>!deletedIds.has(String(record?.entryId||''))),oldVoided=list(before.school?.registry?.deletedConsequences),expectedVoided=[...oldVoided,...archivedConsequences(before,deletedRows)];
+ if(JSON.stringify(before.school?.honorarios?.rates||{})!==JSON.stringify(after.school?.honorarios?.rates||{})||!isDeepStrictEqual(list(after.school?.honorarios?.records),expectedRecords)||JSON.stringify(before.school?.honorarios?.rateHistory||[])!==JSON.stringify(after.school?.honorarios?.rateHistory||[])||!isDeepStrictEqual(list(after.school?.registry?.deletedConsequences),expectedVoided))throw Error('Los honorarios y su auditoría solo se retiran junto con la bitácora vinculada.');
  const oldEntries=new Map(list(before.school?.registry?.entries).map(e=>[String(e.id),e]));
  for(const entry of list(after.school?.registry?.entries)){const old=oldEntries.get(String(entry.id));if(!old)continue;
   if(old.bookStatus==='no-show'&&JSON.stringify(old)!==JSON.stringify(entry))throw Error('La bitácora del no show no se puede modificar después de guardar el cargo.');
@@ -116,7 +150,7 @@ function protect(before,after){
   for(const field of ['bookStatus','pilotId','pilotHonorarium','instructorHonorariumCents','cancellationReason'])if(JSON.stringify(old[field])!==JSON.stringify(entry[field]))throw Error('El resultado de bitácora y sus honorarios registrados no se pueden cambiar desde esta operación.');
   oldEntries.delete(String(entry.id));
  }
- if([...oldEntries.values()].some(e=>e.bookStatus==='no-show'||e.pilotHonorarium||e.instructorHonorariumCents))throw Error('No se puede eliminar una bitácora que ya registró honorarios o un no show.');
+ if([...oldEntries.keys()].some(id=>!deletedIds.has(id))||deletedRows.size&&context.role!=='Director')throw Error('No se puede eliminar una bitácora con movimientos vinculados fuera de la operación auditada de Dirección.');
 }
-module.exports={AIRCRAFT,aircraftKey,defaultRates,rates,period,validDate,addFlightPay,applyNewEntries,report,pilotReportId,validateRates,protect};
 
+module.exports={AIRCRAFT,aircraftKey,defaultRates,rates,period,validDate,addFlightPay,applyNewEntries,applyDeletedConsequences,report,pilotReportId,validateRates,protect};
