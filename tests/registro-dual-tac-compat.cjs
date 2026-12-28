@@ -256,14 +256,62 @@ test('latest correction rejects a missing linked hours row without changing the 
   assert.deepEqual(base, original);
 });
 
-test('historic meter correction stays blocked while historic person hours remain correctable', () => {
-  const h = createHarness(), base = sequence(h), original = clone(base);
-  assert.throws(() => h.prepareCorrection(base, 'flight-a', correction(base, 'flight-a', {hobbsCurrent: '1003.25'})), /posteriores|último/i);
-  assert.deepEqual(base, original);
-  const next = h.prepareCorrection(base, 'flight-a', correction(base, 'flight-a', {hours: '3.50'})).next;
-  assert.deepEqual(aircraft(next), aircraft(base)); assertHours(next, 'flight-a', 275);
-  assert.equal(linkedFlight(next).hours100, 350);
+test('historical dual meter correction rebases a continuous suffix with an audit and unchanged charges', () => {
+  const h = createHarness(), good = sequence(h), base = clone(good), a = aircraft(base);
+  const target = entry(base, 'flight-b'), following = entry(base, 'flight-c');
+  const targetGood = clone(target), followingGood = clone(following), targetTac = a.bitacora_tac.find(row => row.registryId === target.id), followingTac = a.bitacora_tac.find(row => row.registryId === following.id);
+  const addOffset = (row, key, amount) => { row[key] = Number(row[key]) + amount; };
+  for (const [previous, current, duration] of [
+    ['tacLeftPrevious100', 'tacLeftCurrent100', 'tacLeftHours100'],
+    ['tacRightPrevious100', 'tacRightCurrent100', 'tacRightHours100'],
+    ['hobbsPrevious100', 'hobbsCurrent100', 'hobbsHours100'],
+  ]) {
+    addOffset(target, current, 90000); addOffset(target, duration, 90000);
+    addOffset(targetTac, current, 90000); addOffset(targetTac, duration, 90000);
+    const targetHour = a.bitacora_horas.find(row => row.registryId === target.id);
+    addOffset(targetHour, current, 90000); addOffset(targetHour, duration, 90000);
+    addOffset(following, previous, 90000); addOffset(following, current, 90000);
+    addOffset(followingTac, previous, 90000); addOffset(followingTac, current, 90000);
+    const followingHour = a.bitacora_horas.find(row => row.registryId === following.id);
+    addOffset(followingHour, previous, 90000); addOffset(followingHour, current, 90000);
+  }
+  target.aircraftHours100 += 90000; targetTac.hv = '901.50'; a.bitacora_horas.find(row => row.registryId === target.id).hv = '901.50';
+  for (const field of ['tac_izq_anterior','tac_der_anterior','hobbs_anterior']) following.aircraftBefore[field] = (Number(following.aircraftBefore[field]) + 900).toFixed(2);
+  for (const key of ['horas_acum_50','horas_acum_100','horas_totales','horas_limite','ciclos_totales','ciclos_limite','helice1_ciclos','helice2_ciclos']) a[key] = (Number(a[key]) + 900).toFixed(2);
+  for (const row of a.bitacora_horas) if ([target.id, following.id].includes(row.registryId)) row.acum = (Number(row.acum) + 900).toFixed(2);
+  for (const row of a.bitacora_vencimientos) if ([target.id, following.id].includes(row.registryId)) for (const component of row.componentes) {
+    if (component.total !== null) { component.total = +(Number(component.total) + 900).toFixed(2); component.remanentes = component.limite == null ? null : +(Number(component.limite) - component.total).toFixed(2); }
+    if (row.registryId === target.id) component.ingresadas = +(Number(component.ingresadas || 0) + 900).toFixed(2);
+  }
+  for (const [key, value] of [['tac_izq_anterior',followingGood.tacLeftCurrent100],['tac_der_anterior',followingGood.tacRightCurrent100],['hobbs_anterior',followingGood.hobbsCurrent100]]) a[key] = (Number(value) / 100 + 900).toFixed(2);
+  const result = h.prepareCorrection(base, 'flight-b', correction(base, 'flight-b', {
+    tacLeftCurrent: (targetGood.tacLeftCurrent100 / 100).toFixed(2),
+    tacRightCurrent: (targetGood.tacRightCurrent100 / 100).toFixed(2),
+    hobbsCurrent: (targetGood.hobbsCurrent100 / 100).toFixed(2),
+    hours: '1.5', originalHours100: '150',
+  })).next;
+  const correctedAircraft = aircraft(result), correctedTarget = entry(result, 'flight-b'), correctedFollowing = entry(result, 'flight-c');
+  for (const key of ['tacLeftPrevious100','tacLeftCurrent100','tacLeftHours100','tacRightPrevious100','tacRightCurrent100','tacRightHours100','hobbsPrevious100','hobbsCurrent100','hobbsHours100']) assert.equal(correctedTarget[key], targetGood[key]);
+  for (const key of ['tacLeftPrevious100','tacLeftCurrent100','tacLeftHours100','tacRightPrevious100','tacRightCurrent100','tacRightHours100','hobbsPrevious100','hobbsCurrent100','hobbsHours100']) assert.equal(correctedFollowing[key], followingGood[key]);
+  assert.deepEqual(totals(correctedAircraft), totals(aircraft(good)));
+  for (const key of meterKeys) assert.equal(correctedAircraft[key], aircraft(good)[key]);
+  assert.equal(correctedTarget.hours100, targetGood.hours100); assert.equal(correctedFollowing.hours100, followingGood.hours100);
+  assert.equal(correctedTarget.costCents, targetGood.costCents); assert.equal(linkedFlight(result, 'flight-b').costCents, linkedFlight(good, 'flight-b').costCents);
+  assert.equal(correctedFollowing.costCents, followingGood.costCents); assert.equal(linkedFlight(result, 'flight-c').costCents, linkedFlight(good, 'flight-c').costCents);
+  assert.ok(correctedFollowing.modifications.some(row => /rebas/i.test(row.reason)));
+  assert.ok(correctedAircraft.bitacora_tac.find(row => row.registryId === 'flight-c').modificaciones.some(row => /rebas/i.test(row.razon)));
+  assert.equal(correctedAircraft.bitacora_vencimientos.at(-1).registryId, 'flight-b');
+  assert.ok(correctedAircraft.bitacora_vencimientos.slice(0,-1).flatMap(row => row.modificaciones || []).some(row => /rebase/i.test(row.razon)));
+  const actualDeletion = h.prepareDeletion(result, 'flight-b').next, expectedDeletion = h.prepareDeletion(good, 'flight-b').next;
+  const snapshotState = data => aircraft(data).bitacora_vencimientos.map(row => ({registryId: row.registryId, componentes: row.componentes}));
+  assert.deepEqual(snapshotState(actualDeletion), snapshotState(expectedDeletion), 'la eliminación revierte también el delta de la corrección añadida al final');
+  assert.deepEqual(totals(aircraft(actualDeletion)), totals(aircraft(expectedDeletion)));
+  assert.deepEqual(aircraft(actualDeletion).bitacora_tac.map(({modificaciones,...row})=>row), aircraft(expectedDeletion).bitacora_tac.map(({modificaciones,...row})=>row));
+  assert.deepEqual(aircraft(actualDeletion).bitacora_horas, aircraft(expectedDeletion).bitacora_horas);
+  assert.equal(actualDeletion.school.registry.deletedEntries[0].modifications.length, 1, 'la auditoría queda en la entrada eliminada');
+  assert.ok(aircraft(actualDeletion).bitacora_tac.some(row=>row.modificaciones?.some(audit=>/rebas/i.test(audit.razon))), 'se conserva la auditoría de rebase en el historial restante');
 });
+
 
 const permutations = [
   ['flight-a', 'flight-b', 'flight-c'], ['flight-a', 'flight-c', 'flight-b'],

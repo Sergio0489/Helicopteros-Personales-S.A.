@@ -181,7 +181,10 @@ test('la flecha integrada permite alternar galones y No se gaseó en móvil',asy
   await form.locator('[name=person]').fill('Estudiante Ficticio');
   await form.locator('[name=current]').fill('101.00');
   const box=await fuel.boundingBox(),arrow=await toggle.boundingBox();
-  assert(arrow.x>=box.x&&arrow.x+arrow.width<=box.x+box.width&&arrow.y>=box.y&&arrow.y+arrow.height<=box.y+box.height);
+  // Chromium can report sub-pixel edges on mobile emulation. Allow one CSS
+  // pixel for rounding while still checking that the arrow stays in the field.
+  const rounding=1;
+  assert(arrow.x>=box.x-rounding&&arrow.x+arrow.width<=box.x+box.width+rounding&&arrow.y>=box.y-rounding&&arrow.y+arrow.height<=box.y+box.height+rounding);
   assert.equal(await toggle.locator('svg path').isVisible(),true);
   await fuel.fill('10.5');
   await toggle.tap();
@@ -201,6 +204,24 @@ test('la flecha integrada permite alternar galones y No se gaseó en móvil',asy
   await saveForm(page,summary=>assert.match(summary,/No se gaseó/));
   const entry=(await snap(page)).school.registry.entries[0];
   assert.deepEqual([entry.fuelStatus,entry.fuelGallons100],['no-refuel',0]);
+});
+
+test('la bitácora muestra los TAC duales y rechaza diferencias mayores de 10.0 horas',async t=>{
+  const page=await app(t),form=page.locator('#registro-form');
+  await form.locator('[name=aircraft]').selectOption('HP-880BL');
+  const left=form.locator('[name=tacLeftCurrent]'),right=form.locator('[name=tacRightCurrent]'),hours=form.locator('[name=hours]');
+  assert.equal(await left.isVisible(),true);
+  assert.equal(await hours.getAttribute('max'),'10.0');
+  await form.locator('[name=pilot]').fill('Piloto Ficticio');
+  await form.locator('[name=person]').fill('Estudiante Ficticio');
+  await left.fill('510.01');
+  await right.fill('802.50');
+  await hours.fill('1.0');
+  assert.match(await form.locator('[data-charge]').innerText(),/no pueden superar 10\.0/i);
+  await form.locator('[type=submit]').click();
+  assert.match(await form.locator('[data-registry-error]').innerText(),/supera 10\.0/i);
+  assert.equal(await page.evaluate(()=>writes.length),0);
+  assert.equal((await snap(page)).school.registry.entries.length,0);
 });
 
 for(const width of [1440,390]) test('Registro UI keeps manual Hobbs, person hours and statement charge distinct ('+width+'px)',async t=>{

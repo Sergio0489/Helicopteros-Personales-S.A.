@@ -177,6 +177,52 @@ function configuredRate(data,registration,serviceType='instruction'){
  return require('./aircraft-accounting').configuredRate(data,registration,service);
 }
 
+const MAX_RECORDED_HOURS100=1000;
+function flightHundredths(value,label){
+ const amount=Number(value);if(!Number.isSafeInteger(amount)||amount<0||amount>MAX_RECORDED_HOURS100)throw Error(label+' no puede superar 10.0 horas. Revisa los números ingresados.');return amount;
+}
+function decimalHourHundredths(value,label){
+ const amount=Number(value);if(!Number.isFinite(amount)||amount<0||Math.abs(amount*100-Math.round(amount*100))>1e-7||Math.round(amount*100)>MAX_RECORDED_HOURS100)throw Error(label+' no puede superar 10.0 horas. Revisa los números ingresados.');return Math.round(amount*100);
+}
+function validateDualMeterSet(row,label=''){
+ const meters=[['TAC izquierdo',row.tacLeftPrevious100,row.tacLeftCurrent100,row.tacLeftHours100],['TAC derecho',row.tacRightPrevious100,row.tacRightCurrent100,row.tacRightHours100]];
+ for(const [name,previous,current,duration] of meters){if(previous===undefined&&current===undefined&&duration===undefined)continue;const p=Number(previous),c=Number(current),h=Number(duration);if(!Number.isSafeInteger(p)||!Number.isSafeInteger(c)||!Number.isSafeInteger(h)||c<=p||c-p!==h||h>MAX_RECORDED_HOURS100)throw Error('La diferencia de '+name+label+' no puede superar 10.0 horas y debe coincidir con la lectura. Revisa los números ingresados.');}
+ const previous=row.hobbsPrevious100,current=row.hobbsCurrent100,duration=row.hobbsHours100,measured=row.hobbsMeasuredHours100;
+ if(previous===undefined&&current===undefined&&duration===undefined&&measured===undefined)return;
+ const p=Number(previous),c=Number(current),h=Number(duration),measuredDelta=measured===undefined?c-p:Number(measured);
+ if(!Number.isSafeInteger(p)||!Number.isSafeInteger(c)||!Number.isSafeInteger(h)||!Number.isSafeInteger(measuredDelta)||c<=p||measuredDelta!==c-p||measuredDelta>MAX_RECORDED_HOURS100||h<0||h>MAX_RECORDED_HOURS100)throw Error('La diferencia de Hobbs'+label+' no puede superar 10.0 horas y debe coincidir con la lectura. Revisa los números ingresados.');
+ // Legacy engine-only corrections can preserve the historically accounted Hobbs
+ // duration while storing the actual meter delta separately.
+ if(h!==measuredDelta){
+  if(!['left','right'].includes(row.hobbsAccountingSource))throw Error('La diferencia de Hobbs'+label+' no coincide con la lectura. Revisa los números ingresados.');
+  if(row.aircraftHours100!==undefined&&Number(row.aircraftHours100)!==h)throw Error('Las horas de Hobbs contabilizadas'+label+' no coinciden con las horas de aeronave.');
+  if(row.hv!==undefined&&Math.round(Number(row.hv)*100)!==h)throw Error('Las horas de Hobbs contabilizadas'+label+' no coinciden con el registro de aeronave.');
+ }
+}
+function validateFlightHourLimits(before={},after={}){
+ const entryFields=['bookStatus','aircraft','hours100','timeOnGround100','aircraftHours100','tacPrevious100','tacCurrent100','tacLeftPrevious100','tacLeftCurrent100','tacLeftHours100','tacRightPrevious100','tacRightCurrent100','tacRightHours100','hobbsPrevious100','hobbsCurrent100','hobbsHours100','hobbsMeasuredHours100','hobbsAccountingSource'];
+ const oldEntries=new Map(list(before?.school?.registry?.entries).map(row=>[String(row?.id||''),row]));
+ for(const entry of list(after?.school?.registry?.entries)){
+  const old=oldEntries.get(String(entry?.id||'')),isNew=!old,changed=isNew||entryFields.some(field=>JSON.stringify(old?.[field])!==JSON.stringify(entry?.[field]));if(!changed)continue;oldEntries.delete(String(entry?.id||''));if(entry?.bookStatus!=='flown')continue;
+  if(isNew||JSON.stringify(old?.hours100)!==JSON.stringify(entry.hours100))flightHundredths(entry.hours100,'El tiempo de vuelo');
+  if(isNew||JSON.stringify(old?.timeOnGround100)!==JSON.stringify(entry.timeOnGround100))flightHundredths(entry.timeOnGround100??0,'El tiempo en tierra');
+  if(isNew||JSON.stringify(old?.aircraftHours100)!==JSON.stringify(entry.aircraftHours100))flightHundredths(entry.aircraftHours100??0,'Las horas para la aeronave');
+  validateDualMeterSet(entry);
+  if(entry.tacPrevious100!==undefined||entry.tacCurrent100!==undefined){const p=Number(entry.tacPrevious100),c=Number(entry.tacCurrent100);if(!Number.isFinite(p)||!Number.isFinite(c)||c<p||Math.round((c-p))>MAX_RECORDED_HOURS100)throw Error('La diferencia del TAC no puede superar 10.0 horas. Revisa los números ingresados.');}
+ }
+ const fleetKeys=new Set([...Object.keys(before?.fleet||{}),...Object.keys(after?.fleet||{})]);
+ for(const fleetKeyName of fleetKeys){const oldFleet=before?.fleet?.[fleetKeyName]||{},newFleet=after?.fleet?.[fleetKeyName]||{};for(const field of ['bitacora_tac','bitacora_horas']){
+  const oldRows=list(oldFleet[field]),oldById=new Map(oldRows.filter(row=>row?.id||row?.registryId||row?.tac_id).map(row=>[String(row.id||row.registryId||row.tac_id),row]));
+  for(const row of list(newFleet[field])){const id=String(row?.id||row?.registryId||row?.tac_id||''),old=oldById.get(id),isNew=!old;oldById.delete(id);if(!isNew&&JSON.stringify(old)===JSON.stringify(row))continue;
+   if(row?.hv!==undefined)decimalHourHundredths(row.hv,'Las horas registradas');
+   if(field==='bitacora_horas')continue;
+   const dual=[['TAC izquierdo',row.tacLeftPrevious100,row.tacLeftCurrent100,row.tacLeftHours100],['TAC derecho',row.tacRightPrevious100,row.tacRightCurrent100,row.tacRightHours100],['Hobbs',row.hobbsPrevious100,row.hobbsCurrent100,row.hobbsHours100]];
+   if(dual.some(([,p,c,h])=>p!==undefined||c!==undefined||h!==undefined))validateDualMeterSet(row,' vinculada');
+   else if(row.anterior!==undefined||row.actual!==undefined){const previous=Number(row.anterior),current=Number(row.actual);if(!Number.isFinite(previous)||!Number.isFinite(current)||current<previous||Math.round((current-previous)*100)>MAX_RECORDED_HOURS100)throw Error('La diferencia del TAC no puede superar 10.0 horas. Revisa los números ingresados.');}
+  }
+ }}
+}
+
 function linkedFlights(data,registryId){
  const result=[],add=rows=>{for(const row of list(rows))if(String(row?.registryId||'')===String(registryId))result.push(row);};
  for(const person of list(data?.school?.students)){
@@ -274,4 +320,4 @@ function applyPilotRates(before,after,account){
  }
 }
 
-module.exports={matchedPilot,owns,ownsNewEntry,aircraftContext,flightContext,logbookWriteContext,allowsPilotPath,appendedFlightArray,appendedRegistryEntry,assertOwnedMutation,applyPilotRates,validatePilotFlightMutation,validateFuelEntry};
+module.exports={matchedPilot,owns,ownsNewEntry,aircraftContext,flightContext,logbookWriteContext,allowsPilotPath,appendedFlightArray,appendedRegistryEntry,assertOwnedMutation,applyPilotRates,validatePilotFlightMutation,validateFuelEntry,validateFlightHourLimits};
