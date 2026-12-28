@@ -181,7 +181,10 @@ test('la flecha integrada permite alternar galones y No se gaseó en móvil',asy
   await form.locator('[name=person]').fill('Estudiante Ficticio');
   await form.locator('[name=current]').fill('101.00');
   const box=await fuel.boundingBox(),arrow=await toggle.boundingBox();
-  assert(arrow.x>=box.x&&arrow.x+arrow.width<=box.x+box.width&&arrow.y>=box.y&&arrow.y+arrow.height<=box.y+box.height);
+  // Chromium can report sub-pixel edges on mobile emulation. Allow one CSS
+  // pixel for rounding while still checking that the arrow stays in the field.
+  const rounding=1;
+  assert(arrow.x>=box.x-rounding&&arrow.x+arrow.width<=box.x+box.width+rounding&&arrow.y>=box.y-rounding&&arrow.y+arrow.height<=box.y+box.height+rounding);
   assert.equal(await toggle.locator('svg path').isVisible(),true);
   await fuel.fill('10.5');
   await toggle.tap();
