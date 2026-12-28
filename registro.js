@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 25824)
+Total output lines: 718
+
 /* Registro: one cloud commit for aircraft, person and flight record. */
 (function(){'use strict';
 const flightHours=n=>(Number(n||0)/100).toFixed(1);const aircraftHours=n=>(Number(n||0)/100).toFixed(2);
@@ -273,9 +276,14 @@ function reverseAircraftRecord(reg,source,entry,baseline){
  d.bitacora_horas.splice(hi,1);d.bitacora_tac=d.bitacora_tac.filter(t=>t!==tac);
  for(const t of d.bitacora_tac){const index=d.bitacora_horas.findIndex(h=>h.tac_id===t.id||h.registryId&&h.registryId===t.registryId);if(index>=0)t.hour_index=index;else if(Number.isInteger(t.hour_index)&&t.hour_index>hi)t.hour_index--;}
  if(wasLast){if(isDualTAC(reg)&&hasDualMeters(tac)){const last=d.bitacora_tac.at(-1);for(const m of dualMeters){if(last&&Number.isFinite(Number(last[m.current100])))d[m.stored]=fmt(last[m.current100]);else if(baseline&&baseline[m.stored]!==undefined)d[m.stored]=baseline[m.stored];else if(Number.isFinite(Number(entry[m.previous100])))d[m.stored]=fmt(entry[m.previous100]);d[m.stored.replace('_anterior','_actual')]='';}}else d.tac_anterior=d.bitacora_tac.at(-1)?.actual??baseline?.tac_anterior??fmt(entry.tacPrevious100);}
- const shifts={},venc=[];for(const record of arr(d.bitacora_vencimientos)){
-  if(record.registryId===entry.id){for(const c of arr(record.componentes))shifts[c.key]=(shifts[c.key]||0)+Number(c.ingresadas||0);continue;}
-  for(const c of arr(record.componentes))if(c.total!==null&&c.total!==undefined&&shifts[c.key]){c.total=+(Number(c.total)-shifts[c.key]).toFixed(2);c.remanentes=c.limite!=null?+(c.limite-c.total).toFixed(2):null;}
+ const vencRecords=arr(d.bitacora_vencimientos),firstRemovedVenc=vencRecords.findIndex(record=>record.registryId===entry.id),shifts={};
+ for(const record of vencRecords)if(record.registryId===entry.id)for(const c of arr(record.componentes))shifts[c.key]=(shifts[c.key]||0)+Number(c.ingresadas||0);
+ const venc=[];for(let i=0;i<vencRecords.length;i++){
+  const record=vencRecords[i];if(record.registryId===entry.id)continue;
+  // Corrections append an audited snapshot at the end. Apply the net change
+  // from all snapshots of the deleted flight to every later snapshot after its
+  // original position, even when a correction snapshot was appended later.
+  if(i>firstRemovedVenc)for(const c of arr(record.componentes))if(c.total!==null&&c.total!==undefined&&shifts[c.key]){c.total=+(Number(c.total)-shifts[c.key]).toFixed(2);c.remanentes=c.limite!=null?+(c.limite-c.total).toFixed(2):null;}
   venc.push(record);
  }
  d.bitacora_vencimientos=venc;
@@ -318,179 +326,7 @@ function prepareDeletion(base,id,now=Date.now()){
  if(!isVirtual(entry.aircraft)){
   const current=decodeAircraft(next.fleet[key]),history=arr(next.undoFleet?.[key]);if(!arr(current.bitacora_tac).some(t=>t.registryId===id))throw Error('No se encontró el TAC vinculado. No se eliminó el registro.');
   const firstContaining=history.findIndex(h=>arr(h.bitacora_tac).some(t=>t.registryId===id));let baseline=entry.aircraftBefore||(firstContaining>0?history[firstContaining-1]:firstContaining===-1?history.at(-1):null);
-  const noOtherTAC=!arr(current.bitacora_tac).some(t=>t.registryId!==id);
-  if(noOtherTAC&&isDualTAC(entry.aircraft)&&hasDualMeters(entry))baseline=dualDeletionBaseline(entry,r.deletedEntries,baseline);
-  else{const earlierDeleted=arr(r.deletedEntries).filter(e=>e.aircraft===entry.aircraft&&Number.isFinite(e.tacPrevious100));if(noOtherTAC&&earlierDeleted.length){const earliest=[entry,...earlierDeleted].sort((a,b)=>a.tacPrevious100-b.tacPrevious100)[0];baseline={...(earliest.aircraftBefore||{}),tac_anterior:fmt(earliest.tacPrevious100)};}}
-  next.fleet[key]=reverseAircraftRecord(entry.aircraft,current,entry,baseline);
-  next.undoFleet ||= {};next.undoFleet[key]=history.flatMap(h=>{try{return [reverseAircraftRecord(entry.aircraft,h,entry,baseline)];}catch{return [];}});
- }
- const person=findPerson(next,entry);if(person){if(entry.courseId){const course=[...arr(person.courses),...arr(person.deletedCourses)].find(c=>c.id===entry.courseId);if(course)course.flights=arr(course.flights).filter(f=>f.registryId!==id);}else {const field=entry.personKind==='student'?'registryFlights':'flights';person[field]=arr(person[field]).filter(f=>f.registryId!==id);}}
- r.entries=r.entries.filter(e=>e.id!==id);r.deletedEntries ||= [];r.deletedEntries.push({...entry,deletedAt:new Date(now).toISOString()});next.school.registry=r;return {next,entry,idx};
-}
-async function commitRegistryPreview(next,afterCommit,alreadyCommitted=false){
- let committed=alreadyCommitted;
- try{
-  if(!committed){const ok=await commitPreview(next,()=>{committed=true;});if(!ok&&!committed)return false;committed=true;}
-  await afterCommit?.();return true;
- }catch(error){
-  if(!committed)throw error;
-  const message='Los cambios se guardaron, pero no se pudo actualizar la pantalla. Recarga la página. '+(error?.message||'');
-  try{const status=panel.querySelector('[data-registry-success]');if(status)status.textContent=message;window.showCloudError?.(Error(message));}catch{}
-  return true;
- }
-}
-function deleteEntry(id){
- const entry=registry().entries.find(e=>e.id===id);if(!entry)return;const idx=fleet.findIndex(a=>a.reg===entry.aircraft);if(aircraftDirty.has(idx)){alert('Guarda los cambios pendientes de la aeronave antes de eliminar el registro.');return;}
- const needsKey=deletionNeedsKey(entry),body='<p class="school-full">¿Eliminar el registro de '+esc(equipmentName(entry.aircraft))+' · Bitácora '+esc(entry.book)+' · '+esc(entry.personName)+' · '+flightHours(entry.hours100)+' h? Se revertirán sus horas y su cargo de '+window.School.money(entry.costCents)+', conservando los demás registros.</p>'+(needsKey?field('deletionKey','Clave de eliminación','','type="password" required autocomplete="off"'):'<p class="school-full school-muted">Guardado hace menos de 24 horas. No requiere clave.</p>');
- window.School.modal('Eliminar registro',body,async f=>{if(pending)throw Error('Hay otro guardado en proceso.');pending=true;try{
-  const current=registry().entries.find(e=>e.id===id);if(!current||JSON.stringify(current)!==JSON.stringify(entry))throw Error('El registro cambió. Cierra y vuelve a abrir la eliminación.');
-  if(deletionNeedsKey(current)&&!await window.School.verifyDeletionKey(f.deletionKey||''))throw Error(needsKey?'Clave incorrecta. No se eliminó el registro.':'Ya se cumplieron 24 horas. Cierra y vuelve a abrir para ingresar la clave.');
-  if(aircraftDirty.has(idx))throw Error('Guarda primero los cambios pendientes de la aeronave.');const result=prepareDeletion(previewData,id);if(!await commitRegistryPreview(result.next,()=>{refreshAircraft(result.idx);renderHistory();}))throw Error('No se pudo eliminar. El registro anterior se conserva.');
- }finally{pending=false;}},dialog=>{const button=dialog.querySelector('[type="submit"]');button.textContent='Eliminar registro';button.classList.add('school-danger');});
-}
-
-function nextBook(reg,data=previewData){const previous=arr(registry(data).entries).filter(e=>e.aircraft===reg&&String(e.book||'').trim()&&(!e.bookStatus||e.bookStatus==='flown')).at(-1);if(!previous)return '1';const book=String(previous.book).trim(),match=book.match(/^(.*?)(\d+)$/);return match?match[1]+String(BigInt(match[2])+1n).padStart(match[2].length,'0'):'';}
-let pending=false,dirty=false,draftId=uid(),lastAircraft='',typedHours=false;
-const panel=document.createElement('div');panel.className='aircraft-panel';panel.id='panel-registro';contentEl.appendChild(panel);
-const tab=document.createElement('div');tab.className='aircraft-tab';tab.id='tab-registro-bitacora';tab.innerHTML='<div class="tab-reg" style="font-size:10px">📖 REGISTRO DE BITÁCORA</div>';(document.getElementById('tab-registro-pago')||itinerariosTab).insertAdjacentElement('beforebegin',tab);
-tab.addEventListener('click',()=>{document.querySelectorAll('.aircraft-tab,.aircraft-panel').forEach(e=>e.classList.remove('active'));tab.classList.add('active');panel.classList.add('active');if(!dirty)render();else refreshLists();});
-const field=(name,label,value='',attrs='')=>'<label>'+label+'<input name="'+name+'" value="'+esc(value)+'" '+attrs+'></label>';
-const input=name=>panel.querySelector('[name="'+name+'"]');
-function refreshLists(){const pilots=arr(previewData.pilotos).map(p=>p.nombre).filter(Boolean);panel.querySelector('#registro-pilots').innerHTML=pilots.map(p=>'<option value="'+esc(p)+'"></option>').join('');panel.querySelector('#registro-people').innerHTML=people().map(p=>'<option value="'+esc(p.label)+'"></option>').join('');panel.querySelector('#registro-destinations').innerHTML=destinations().map(p=>'<option value="'+esc(p)+'"></option>').join('');const own=window.ROLE_VIEW?.role==='Piloto',pilot=input('pilot');if(pilot&&own){const match=arr(previewData.pilotos).find(p=>String(p.id)===String(window.ROLE_VIEW.currentPilotId));pilot.value=match?.nombre||window.ROLE_VIEW.name||'';pilot.readOnly=true;}else if(pilot){const name=pickerKey(window.ROLE_VIEW?.name||''),matches=arr(previewData.pilotos).filter(p=>pickerKey(p.nombre)===name);pilot.value=matches.length===1?matches[0].nombre:'';pilot.readOnly=false;}}
-function fuelDescription(entry){if(entry?.fuelStatus==='no-refuel')return noRefuelLabel;if(entry?.fuelStatus==='refueled'&&Number.isSafeInteger(Number(entry.fuelGallons100)))return (Number(entry.fuelGallons100)/100).toFixed(2)+' galones';return 'Sin registrar';}
-function routeStops(e){return [e.origin,...arr(e.destinations)].filter(Boolean);}
-function renumberRoutes(){panel.querySelectorAll('[data-route-label]').forEach((label,i)=>{label.textContent='Destino'+(i?' '+(i+1):'');});}
-function routeField(value='Marcos Gelabert - MPMG',number=1){return '<div class="registro-route">'+field('destination','<span data-route-label>Destino'+(number>1?' '+number:'')+'</span>',value,'list="registro-destinations" maxlength="160" required')+'<button type="button" class="record-btn" data-remove-route aria-label="Quitar destino">×</button></div>';}
-function personFields(){let person;try{person=resolvePerson(input('person').value);}catch(e){panel.querySelector('[data-person-hint]').textContent=e.message;return;}
- const charter=input('serviceType').value==='charter',course=charter?null:assignedCourse(person,input('aircraft').value);
- panel.querySelector('[data-person-hint]').textContent=person?'Horas vinculadas al expediente de '+person.name+'.'+(person.kind==='student'?(course?' Cargo asociado a '+window.School.courseName(course.type)+'.':' El cargo se registrará en su estado de cuenta general.'):''):input('person').value.trim()?'Se creará automáticamente un expediente de '+(charter?'cliente':'estudiante')+' con este nombre al guardar.':'Selecciona un expediente existente o escribe un nombre nuevo.';
-}
-function dualAircraftHours(recalculate){
- const current=input('hobbsCurrent'),base=number100(input('hobbsPrevious').value);
- const hint=panel.querySelector('[data-hobbs-hint]');
- const deltas={};
- let error='';
- for(const meter of dualMeters){
-  if(meter.key==='hobbs')continue;
-  const control=input(meter.current),previous=number100(input(meter.previous).value),actual=number100(control.value);
-  const valid=previous!==null&&actual!==null&&actual>previous;
-  const message=control.value&&previous!==null&&!valid?meter.label+' debe ser mayor que el anterior y tener hasta dos decimales.':'';
-  control.setCustomValidity(message);
-  error ||= message;
-  if(valid)deltas[meter.key]=actual-previous;
- }
- const {left,right}=deltas;
- const larger=left!==undefined&&right!==undefined?Math.max(left,right):null;
- const expected=larger!==null&&base!==null?base+larger:null;
- const overflow=expected>9999999;
- if(recalculate)current.value=expected===null||overflow?'':fmt(expected);
- const actual=number100(current.value);
- if(overflow&&!current.value)error='El Hobbs calculado supera el máximo de 99999.99.';
- const validHobbs=actual!==null&&base!==null&&actual>base;
- const hobbsError=current.value&&base!==null&&!validHobbs?'El Hobbs actual debe ser mayor que el anterior y tener hasta dos decimales.':'';
- current.setCustomValidity(hobbsError);
- error ||= hobbsError;
- const differences=larger!==null?'Izquierdo +'+fmt(left)+' h · Derecho +'+fmt(right)+' h\n':'';
- const complete=expected!==null&&validHobbs;
- hint.textContent=error||differences+(!complete?'Hobbs actual = Hobbs anterior + la mayor diferencia de los dos TAC.':
-  actual===expected?'Hobbs '+fmt(base)+' + '+fmt(larger)+' = '+fmt(actual):'Hobbs ajustado manualmente a '+fmt(actual)+'.');
- hint.style.color=error?'var(--danger)':'';
- return complete?actual-base:null;
-}
-function formDualDeltas(){
- const readings={};let complete=true;
- for(const meter of dualMeters){
-  const previous=number100(input(meter.previous).value),current=number100(input(meter.current).value);
-  if(previous===null||current===null||current<=previous){complete=false;continue;}
-  readings[meter.key]={previous,current,hours:current-previous};
- }
- return {complete,readings};
-}
-function updateEstimate(recalculateHobbs=false){
- const reg=input('aircraft').value,rpa=isVirtual(reg),dual=!rpa&&isDualTAC(reg),pilot=window.ROLE_VIEW?.role==='Piloto',service=input('serviceType')?.value||'instruction',a=number100(input('previous').value),b=number100(input('current').value);
- const delta=dual?dualAircraftHours(recalculateHobbs):!rpa&&a!==null&&b!==null&&b>=a?b-a:null,meterDeltas=dual?formDualDeltas():null;
- panel.querySelector('[data-aircraft-hours]').textContent=delta===null?'—':aircraftHours(delta)+' h';const calculated=suggestedHours(reg,delta);if(!typedHours)input('hours').value=calculated===null?'':flightHours(calculated);const h=flightDuration100(input('hours').value),rate=configuredRateCents(registrationData(),reg,service),overLimit=dual&&meterDeltas?.complete?dualMeters.some(m=>meterDeltas.readings[m.key].hours>MAX_FLIGHT_HOURS100):!rpa&&delta!==null&&delta>MAX_FLIGHT_HOURS100;input('rate').value=rate===null?'':fmt(rate);input('rate').readOnly=true;input('rate').required=false;input('rate').disabled=false;input('rate').closest('label').hidden=pilot;panel.querySelector('[data-charge]').textContent=overLimit?'Error: las horas registradas no pueden superar 10.0. Revisa las lecturas.':input('charge').checked&&rate===null?'No hay una tarifa de '+service+' configurada para esta aeronave. Contacta a Dirección.':input('charge').checked&&h!==null&&rate!==null?'Cargo: '+window.School.money(Math.round(h*rate/100))+' · '+window.School.money(rate)+'/h':input('charge').checked?'Completa el tiempo de vuelo (máximo 10.0 h).':'Sin cargo económico';
- panel.querySelector('[data-time-hint]').textContent=isMono(reg)?'Tiempo sugerido = horas para la aeronave × 1.275, redondeado a un decimal. Puedes modificarlo. 1.5 h = 1 hora 30 minutos.':isSim(reg)?'Simulador: ingresa manualmente las horas de SIM en incrementos de 0.1. Tarifa inicial US$90 por hora; aplicada automáticamente.':rpa?'RPA: ingresa manualmente las horas en incrementos de 0.1. Tarifa por hora vinculada al curso RPA (Drone).':'Ingresa el tiempo de vuelo en incrementos de 0.1 horas. Ejemplo: 1.5 h = 1 hora 30 minutos.';
- if(isDualTAC(reg))panel.querySelector('[data-time-hint]').textContent='Las inspecciones usan la diferencia de Hobbs. Cada motor y su hélice usan su propio TAC. Ingresa aparte el tiempo de vuelo para calcular el cargo.';
-}
-function registrationData(){return previewData;}
-function selectAircraft(){lastAircraft=input('aircraft').value;input('book').value=lastAircraft?nextBook(lastAircraft):'';const rpa=isVirtual(lastAircraft),dual=!rpa&&isDualTAC(lastAircraft),d=decodeAircraft(previewData.fleet[aircraftKey(lastAircraft)]||{}),has=d.tac_anterior!==''&&d.tac_anterior!=null;input('previous').value=has?d.tac_anterior:'';input('previous').readOnly=has;input('current').value='';input('fuelGallons').value='';for(const name of ['previous','current']){input(name).required=!rpa&&!dual;input(name).disabled=rpa||dual;input(name).closest('label').hidden=rpa||dual;}for(const m of dualMeters){const previous=input(m.previous),current=input(m.current),stored=d[m.stored];previous.value=stored??'';previous.readOnly=stored!==''&&stored!=null;current.value='';previous.required=dual;current.required=dual;previous.disabled=!dual;current.disabled=!dual;previous.closest('label').hidden=!dual;current.closest('label').hidden=!dual;}panel.querySelector('[data-aircraft-hours]').closest('.registro-hours').hidden=rpa;const rate=configuredRateCents(previewData,lastAircraft,input('serviceType')?.value||'instruction');input('rate').value=rate!==null?fmt(rate):'';input('rate').readOnly=true;typedHours=false;input('hours').value='';personFields();updateEstimate();updateBookStatus();}
-function fuelField(){
- return `<div data-fuel-field class="registro-picker-field" hidden>
-  <div class="registro-picker-wrap">
-   <label>Combustible agregado · galones<input name="fuelGallons" type="text" inputmode="decimal" autocomplete="off" placeholder="Galones o «${noRefuelLabel}»" style="padding-right:46px;min-height:44px"></label>
-   <button type="button" data-fuel-toggle aria-label="Opciones de combustible" aria-expanded="false" aria-controls="registro-fuel-options" style="position:absolute;right:0;bottom:0;height:44px;width:44px;border:0;background:transparent;color:#173556;cursor:pointer">
-    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-   </button>
-   <div id="registro-fuel-options" class="registro-picker-options" hidden>
-    <button type="button" data-fuel-choice style="width:100%;min-height:46px;text-align:left;padding:10px 12px;font:inherit;font-size:16px;cursor:pointer;background:#eef5fc;color:#123d68;border:0"></button>
-   </div>
-  </div>
- </div>`;
-}
-function installFuelField(){
- const field=panel.querySelector('[data-fuel-field]'),gallons=input('fuelGallons');
- const toggle=field.querySelector('[data-fuel-toggle]'),options=field.querySelector('#registro-fuel-options'),choice=field.querySelector('[data-fuel-choice]');
- function expand(open){
-  options.hidden=!open;
-  toggle.setAttribute('aria-expanded',String(open));
-  if(open){
-   choice.textContent=gallons.value===noRefuelLabel?'Ingresar galones':noRefuelLabel;
-   choice.focus({preventScroll:true});
-  }
- }
- // En pantallas táctiles, conserva el foco hasta que se aplique la opción.
- toggle.onmousedown=choice.onmousedown=event=>event.preventDefault();
- toggle.onclick=()=>expand(options.hidden);
- choice.onclick=()=>{
-  gallons.value=gallons.value===noRefuelLabel?'':noRefuelLabel;
-  expand(false);
-  gallons.dispatchEvent(new Event('input',{bubbles:true}));
-  if(!gallons.value)gallons.focus();
-  else toggle.focus({preventScroll:true});
- };
- gallons.addEventListener('input',updateFuelControls);
- gallons.addEventListener('focus',()=>expand(false));
- gallons.addEventListener('click',()=>{if(gallons.value===noRefuelLabel)gallons.select();});
- field.addEventListener('keydown',event=>{
-  if(event.key==='ArrowDown'){event.preventDefault();expand(true);}
-  if(event.key==='Escape'&&!options.hidden){event.preventDefault();expand(false);toggle.focus();}
- });
- field.addEventListener('focusout',event=>{if(!field.contains(event.relatedTarget))expand(false);});
-}
-function updateFuelControls(){
- const gallons=input('fuelGallons'),warning=panel.querySelector('[data-fuel-warning]');
- const visible=input('bookStatus').value==='flown'&&!!input('aircraft').value&&!isVirtual(input('aircraft').value);
- const amount=fuelAmount100(gallons.value),recorded=gallons.value.trim()===noRefuelLabel||amount>0;
- panel.querySelector('[data-fuel-field]').hidden=!visible;
- gallons.disabled=!visible;
- gallons.setCustomValidity(amount===null?'Ingresa hasta 99999.99 galones con un máximo de dos decimales o selecciona “No se gaseó”.':'');
- warning.hidden=!visible||recorded||window.ROLE_VIEW?.role!=='Piloto';
- warning.textContent=fuelIsRequired()?'Registra los galones o selecciona “No se gaseó”. Este dato es obligatorio desde el 1 de enero de 2027.':'Registra los galones o selecciona “No se gaseó”. Esta casilla será obligatoria a partir del 1 de enero de 2027.';
-}
-function updateBookStatus(){
- const status=input('bookStatus')?.value||'flown',flown=status==='flown',operation=input('serviceType')?.value||'instruction';
- const personInput=input('person'),needsPerson=flown||['no-show','cancelled','maintenance-entry'].includes(status),maintenanceRecord=arr(previewData.school?.students).find(student=>norm(student.name)==='mantenimiento de aviones');
- if(status==='maintenance-entry'){personInput.value=maintenanceRecord?.name||'Mantenimiento de aviones';personInput.dataset.maintenanceAutofill='true';personInput.readOnly=true;}else{if(personInput.dataset.maintenanceAutofill==='true')personInput.value='';delete personInput.dataset.maintenanceAutofill;personInput.readOnly=false;}
- personInput.required=needsPerson;personInput.disabled=!needsPerson;personInput.closest('label').hidden=!needsPerson;
- input('book').required=flown;input('book').disabled=!flown;input('book').closest('label').hidden=!flown;
- for(const name of ['previous','current','hours','origin','out','back']){const control=input(name);if(!control)continue;control.required=flown&&!control.disabled;control.disabled=!flown||name==='previous'&&isVirtual(input('aircraft').value)||name==='current'&&isVirtual(input('aircraft').value)||isDualTAC(input('aircraft').value)&&['previous','current'].includes(name);control.closest('label').hidden=!flown||isDualTAC(input('aircraft').value)&&['previous','current'].includes(name);}
- for(const m of dualMeters){const previous=input(m.previous),current=input(m.current),show=flown&&isDualTAC(input('aircraft').value);previous.required=show;current.required=show;previous.disabled=!show;current.disabled=!show;previous.closest('label').hidden=!show;current.closest('label').hidden=!show;}
- panel.querySelector('[data-single-tac]').hidden=!flown||isDualTAC(input('aircraft').value);panel.querySelector('[data-dual-tac]').hidden=!flown||!isDualTAC(input('aircraft').value);
- panel.querySelector('[data-aircraft-hours]').closest('.registro-hours').hidden=!flown||isVirtual(input('aircraft').value);
- panel.querySelector('.registro-route-passengers').hidden=!flown;
- for(const el of panel.querySelectorAll('[name="destination"]')){el.required=flown;el.disabled=!flown;el.closest('.registro-route').hidden=!flown;}
- panel.querySelector('[data-add-route]').hidden=!flown;
- input('timeOnGround').closest('label').hidden=!flown||operation!=='charter';input('timeOnGround').disabled=!flown||operation!=='charter';
- input('charge').disabled=!flown;input('charge').closest('label').hidden=!flown;input('rate').disabled=!flown||!input('charge').checked;input('rate').required=flown&&input('charge').checked&&window.ROLE_VIEW?.role!=='Piloto';input('rate').closest('label').hidden=!flown||window.ROLE_VIEW?.role==='Piloto';
- input('cancellationReason').closest('label').hidden=status!=='cancelled';input('cancellationReason').required=status==='cancelled';
- panel.querySelector('[data-time-hint]').hidden=!flown;panel.querySelector('[data-charge]').hidden=!flown;
- updateFuelControls();
-}
-function refreshAircraft(idx){if(idx<0){window.School.refresh();return;}state[idx]={...defaultAc(fleet[idx]),...decodeAircraft(previewData.fleet[aircraftKey(fleet[idx].reg)])};const old=document.getElementById('panel-'+idx),replacement=buildPanel(fleet[idx],state[idx],idx);replacement.className=old.className;old.replaceWith(replacement);refreshPanel(idx);setupDates();updateSummary();buildResumen();updateUndoButtons();window.School.refresh();}
-function dualReadingsSummary(e){return dualMeters.map(m=>m.label+': '+fmt(e[m.previous100])+' → '+fmt(e[m.current100])+' ('+aircraftHours(e[m.hours100])+' h)').join(' · ');}
-function renderHistory(){if(!panel.querySelector('[data-registry-history]'))return;const r=registry(),entries=[...r.entries].reverse();panel.querySelector('[data-registry-history]').innerHTML=entries.length?entries.map(e=>'<div class="registro-entry" data-registry-entry-id="'+esc(e.id)+'"><div class="school-row"><strong>'+esc(fechaVista(e.date))+' · '+esc(equipmentName(e.aircraft))+' · '+(e.serviceType==='charter'?'Chárter':e.serviceType==='partner'?'Socio':e.serviceType==='demo'?'Demo':e.serviceType==='exam'?'Examen':'Instrucción')+' · Bitácora '+esc(e.book)+'</strong><button type="button" class="record-btn" data-edit-registry="'+esc(e.id)+'">Corregir horas / TAC</button><button type="button" class="record-btn school-danger" data-delete-registry="'+esc(e.id)+'">Eliminar</button></div><p>'+esc(e.personName)+' · '+esc(e.pilot)+(e.copilot?' / '+esc(e.copilot):'')+'</p><p>'+routeStops(e).map(esc).join(' → ')+'</p><p>'+(isVirtual(e.aircraft)?equipmentName(e.aircraft)+' · ':isDualTAC(e.aircraft)&&hasDualMeters(e)?dualReadingsSummary(e)+' · Aeronave: '+aircraftHours(e.aircraftHours100)+' h · ':'TAC: '+fmt(e.tacPrevious100)+' → '+fmt(e.tacCurrent100)+' · Aeronave: '+aircraftHours(e.aircraftHours100)+' h · ')+'Persona: '+flightHours(e.hours100)+' h · Pasajeros: '+e.paxOut+' ida / '+e.paxBack+' vuelta</p><p>'+ (e.charge?'Cargo: '+window.School.money(e.costCents):'Sin cargo económico')+'</p>'+(e.observation?'<p><b>Observación:</b> '+esc(e.observation)+'</p>':'')+arr(e.modifications).map(m=>'<p class="school-muted">Corrección: '+esc(m.reason)+' · Tiempo: '+flightHours(m.before.hours100)+' → '+flightHours(m.after.hours100)+' h</p>').join('')+'</div>').join(''):'<p class="school-muted">Todavía no hay registros.</p>';panel.querySelector('[data-clients]').innerHTML=arr(r.clients).map(c=>'<div class="school-rate"><b>'+esc(c.name)+'</b><span>Horas de vuelo: '+flightHours(arr(c.flights).filter(f=>!f.voidedAt&&!isVirtual(f.aircraft)).reduce((n,f)=>n+f.hours100,0))+' h</span><span>Horas de RPA: '+flightHours(arr(c.flights).filter(f=>!f.voidedAt&&isRPA(f.aircraft)).reduce((n,f)=>n+f.hours100,0))+' h</span><span>Horas de simulador: '+flightHours(arr(c.flights).filter(f=>!f.voidedAt&&isSim(f.aircraft)).reduce((n,f)=>n+f.hours100,0))+' h</span><span>Cargos registrados: '+window.School.money(arr(c.flights).filter(f=>!f.voidedAt).reduce((n,f)=>n+f.costCents,0))+'</span></div>').join('')||'<p class="school-muted">Los clientes nuevos aparecerán aquí después de guardar.</p>';}
-const renderHistoryOriginal=renderHistory;
+  const noOtherTAC…5824 tokens truncated…story;
 function registryHistoryDate(entry){
  const raw=String(entry?.date||'').trim(),iso=/^\d{4}-\d{2}-\d{2}$/.test(raw)?raw:'',panama=raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/),date=iso||(panama?panama[3]+'-'+panama[2].padStart(2,'0')+'-'+panama[1].padStart(2,'0'):String(entry?.createdAt||'').slice(0,10));
  return /^\d{4}-\d{2}-\d{2}$/.test(date)?date:'';

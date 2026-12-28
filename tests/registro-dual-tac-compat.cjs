@@ -281,6 +281,7 @@ test('historical dual meter correction rebases a continuous suffix with an audit
   for (const row of a.bitacora_horas) if ([target.id, following.id].includes(row.registryId)) row.acum = (Number(row.acum) + 900).toFixed(2);
   for (const row of a.bitacora_vencimientos) if ([target.id, following.id].includes(row.registryId)) for (const component of row.componentes) {
     if (component.total !== null) { component.total = +(Number(component.total) + 900).toFixed(2); component.remanentes = component.limite == null ? null : +(Number(component.limite) - component.total).toFixed(2); }
+    if (row.registryId === target.id) component.ingresadas = +(Number(component.ingresadas || 0) + 900).toFixed(2);
   }
   for (const [key, value] of [['tac_izq_anterior',followingGood.tacLeftCurrent100],['tac_der_anterior',followingGood.tacRightCurrent100],['hobbs_anterior',followingGood.hobbsCurrent100]]) a[key] = (Number(value) / 100 + 900).toFixed(2);
   const result = h.prepareCorrection(base, 'flight-b', correction(base, 'flight-b', {
@@ -301,7 +302,16 @@ test('historical dual meter correction rebases a continuous suffix with an audit
   assert.ok(correctedAircraft.bitacora_tac.find(row => row.registryId === 'flight-c').modificaciones.some(row => /rebas/i.test(row.razon)));
   assert.equal(correctedAircraft.bitacora_vencimientos.at(-1).registryId, 'flight-b');
   assert.ok(correctedAircraft.bitacora_vencimientos.slice(0,-1).flatMap(row => row.modificaciones || []).some(row => /rebase/i.test(row.razon)));
+  const actualDeletion = h.prepareDeletion(result, 'flight-b').next, expectedDeletion = h.prepareDeletion(good, 'flight-b').next;
+  const snapshotState = data => aircraft(data).bitacora_vencimientos.map(row => ({registryId: row.registryId, componentes: row.componentes}));
+  assert.deepEqual(snapshotState(actualDeletion), snapshotState(expectedDeletion), 'la eliminación revierte también el delta de la corrección añadida al final');
+  assert.deepEqual(totals(aircraft(actualDeletion)), totals(aircraft(expectedDeletion)));
+  assert.deepEqual(aircraft(actualDeletion).bitacora_tac.map(({modificaciones,...row})=>row), aircraft(expectedDeletion).bitacora_tac.map(({modificaciones,...row})=>row));
+  assert.deepEqual(aircraft(actualDeletion).bitacora_horas, aircraft(expectedDeletion).bitacora_horas);
+  assert.equal(actualDeletion.school.registry.deletedEntries[0].modifications.length, 1, 'la auditoría queda en la entrada eliminada');
+  assert.ok(aircraft(actualDeletion).bitacora_tac.some(row=>row.modificaciones?.some(audit=>/rebas/i.test(audit.razon))), 'se conserva la auditoría de rebase en el historial restante');
 });
+
 
 const permutations = [
   ['flight-a', 'flight-b', 'flight-c'], ['flight-a', 'flight-c', 'flight-b'],

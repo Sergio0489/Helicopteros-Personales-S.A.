@@ -61,6 +61,15 @@ test('el servidor limita nuevas horas de vuelo, TAC y Hobbs a 10.0 y permite con
  assert.doesNotThrow(()=>validateFlightHourLimits(dualBefore,dualAfter));
  const bad=structuredClone(dualAfter);bad.fleet.HP_880BL.bitacora_tac[0].hobbsCurrent100=190742;bad.fleet.HP_880BL.bitacora_tac[0].hobbsHours100=1001;
  assert.throws(()=>validateFlightHourLimits(dualAfter,bad),/10\.0 horas/i);
+ const engineLegacyBefore=data([flight('engine-legacy','pilot-daniel','Daniel Prueba',{aircraft:'HP-880BL',hours100:150,aircraftHours100:250,tacLeftPrevious100:50000,tacLeftCurrent100:50125,tacLeftHours100:125,tacRightPrevious100:80000,tacRightCurrent100:80250,tacRightHours100:250,hobbsPrevious100:100000,hobbsCurrent100:100275,hobbsHours100:250})]);
+ engineLegacyBefore.fleet.HP_880BL={bitacora_tac:[{id:'registro-engine-legacy',registryId:'engine-legacy',hv:'2.50',tacLeftPrevious100:50000,tacLeftCurrent100:50125,tacLeftHours100:125,tacRightPrevious100:80000,tacRightCurrent100:80250,tacRightHours100:250,hobbsPrevious100:100000,hobbsCurrent100:100275,hobbsHours100:250}],bitacora_horas:[{registryId:'engine-legacy',hv:'2.50',tacLeftPrevious100:50000,tacLeftCurrent100:50125,tacLeftHours100:125,tacRightPrevious100:80000,tacRightCurrent100:80250,tacRightHours100:250,hobbsPrevious100:100000,hobbsCurrent100:100275,hobbsHours100:250}]};
+ const engineLegacyAfter=structuredClone(engineLegacyBefore),engineEntry=engineLegacyAfter.school.registry.entries[0],engineTac=engineLegacyAfter.fleet.HP_880BL.bitacora_tac[0],engineHours=engineLegacyAfter.fleet.HP_880BL.bitacora_horas[0];
+ for(const row of [engineEntry,engineTac,engineHours]){row.tacLeftCurrent100=50175;row.tacLeftHours100=175;row.hobbsMeasuredHours100=275;row.hobbsAccountingSource='left';}
+ assert.doesNotThrow(()=>validateFlightHourLimits(engineLegacyBefore,engineLegacyAfter),'la corrección de motor conserva Hobbs contabilizado histórico y valida la lectura medida');
+ const badSource=structuredClone(engineLegacyAfter);badSource.school.registry.entries[0].hobbsAccountingSource='unknown';
+ assert.throws(()=>validateFlightHourLimits(engineLegacyAfter,badSource),/Hobbs.*coincide/i,'la diferencia histórica requiere una fuente de contabilización reconocida');
+ const badMeasured=structuredClone(engineLegacyAfter);badMeasured.school.registry.entries[0].hobbsCurrent100=101001;badMeasured.school.registry.entries[0].hobbsMeasuredHours100=1001;badMeasured.school.registry.entries[0].hobbsHours100=250;
+ assert.throws(()=>validateFlightHourLimits(engineLegacyAfter,badMeasured),/10\.0 horas/i,'el máximo también se aplica a la diferencia medida de Hobbs');
 });
 
 test('el contexto de Bitácora proyecta las lecturas TAC duales actuales con la lista mínima',()=>{
