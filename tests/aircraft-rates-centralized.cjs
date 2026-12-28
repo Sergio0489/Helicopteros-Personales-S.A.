@@ -18,12 +18,12 @@ test('las tarifas se administran desde la página central, sin duplicados en aer
 });
 
 test('las páginas y vistas por cargo solicitan las versiones nuevas de caché',()=>{
- const version='20261220-aircraft-rate-effective-1',fuelVersion='20261224-bitacora-hobbs-fuel-1',roleVersion='20261224-bitacora-hobbs-fuel-1',html=read('index.html'),cloud=read('cloud.js'),roleView=read('role-main-view.js');
+ const version='20261220-aircraft-rate-effective-1',studentsVersion='20261225-deletion-key-1',fuelVersion='20261224-bitacora-hobbs-fuel-1',roleVersion='20261224-bitacora-hobbs-fuel-1',html=read('index.html'),cloud=read('cloud.js'),roleView=read('role-main-view.js');
  assert.ok(html.includes('cloud.js?v='+fuelVersion));
  assert.ok(html.includes('role-main-view.js?v='+roleVersion));
- for(const file of ['functions/aircraft-accounting.js','students.js'])assert.ok(cloud.includes(file+'?v='+version));
+ assert.ok(cloud.includes('functions/aircraft-accounting.js?v='+version));assert.ok(cloud.includes('students.js?v='+studentsVersion));
  assert.ok(cloud.includes("registro.js?v="+fuelVersion));
- for(const file of ['functions/aircraft-accounting.js','students.js'])assert.ok(roleView.includes("'"+file+"':'"+version+"'"));
+ assert.ok(roleView.includes("'functions/aircraft-accounting.js':'"+version+"'"));assert.ok(roleView.includes("'students.js':'"+studentsVersion+"'"));
  assert.ok(roleView.includes("'registro.js':'"+fuelVersion+"'"));
  assert.match(roleView,/add\(aircraftAccounting\);add\(students\);add\(registro\)/,'las vistas por cargo cargan el calculador antes de Bitácora');
 });

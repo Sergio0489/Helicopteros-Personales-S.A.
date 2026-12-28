@@ -213,7 +213,7 @@ function editStudent(id){
   const newId=id||uid();await change(school=>{if(id){const target=studentById(school,id);target.history ||= [];target.history.push({at:new Date().toISOString(),action:'Expediente actualizado',before:{stage:target.stage,funding:target.funding,withdrawalReason:target.withdrawalReason||'',completedCourses:list(target.completedCourses)},after:{stage:record.stage,funding:record.funding,withdrawalReason:record.withdrawalReason,completedCourses:record.completedCourses}});Object.assign(target,record);}else school.students.push({...record,id:newId,courses:[],history:[{at:new Date().toISOString(),action:'Ingreso al sistema'}]});});selected=newId;render();
  },dialog=>{bindStudentStage(dialog,s);bindNationality(dialog);bindStudentMedical(dialog);const birth=dialog.querySelector('[name=birthDate]');const updateAge=()=>{dialog.querySelector('[name=age]').value=personAge(birth.value);};birth.addEventListener('input',updateAge);birth.addEventListener('change',updateAge);});
 }
-const DELETION_KEY_HASH='cdce6c2e722a4b1011d74c7db32f017e5638d0046672ff304f68793bb6b857a2';
+const DELETION_KEY_HASH='90b1e770cd60ac5a85faf648453c8b276b148f52dda1e44926592434c9eb2b33';
 const DEFAULT_COURSE_RATES={
  privado:{matricula:15000,tutoria:0,material:35000,teoria:175000,vuelo:913000},
  comercial:{matricula:47500,teoria:175000,tutoria:0,vuelo:1947000},
