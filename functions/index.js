@@ -297,6 +297,15 @@ exports.accountRegistration=onRequest({region:'us-central1',memory:'512MiB',cors
  if(action==='box-save'){
   if(!user.emailVerified||user.disabled||!actorAccount?.assignedAt){res.status(403).json({error:'Tu cuenta no tiene acceso de edición.'});return;}
   if(typeof req.body.operation!=='string'||JSON.stringify(req.body).length>12000000){res.status(400).json({error:'Solicitud no válida.'});return;}
+  const oldEntryIds=new Set((Array.isArray(req.body.before?.school?.registry?.entries)?req.body.before.school.registry.entries:[]).map(row=>String(row?.id||'')));
+  const newMaintenanceEntries=(Array.isArray(req.body.after?.school?.registry?.entries)?req.body.after.school.registry.entries:[]).filter(row=>row?.bookStatus==='maintenance-entry'&&!oldEntryIds.has(String(row?.id||'')));
+  const maintenanceMechanics=new Map();
+  for(const id of [...new Set(newMaintenanceEntries.map(row=>String(row?.mechanicId||'')).filter(Boolean))]){
+   if(id.length>128)throw Error('Selecciona un mecánico válido de la lista de usuarios.');
+   const [target,requestSnapshot]=await Promise.all([getAuth().getUser(id),db.ref('accountRequests/'+id).get()]);
+   const request=requestSnapshot.val()||{};if(target.disabled||request.mergedInto)throw Error('La cuenta del mecánico ya no está disponible. Actualiza la página y vuelve a seleccionarlo.');
+   maintenanceMechanics.set(id,{target,request});
+  }
   let failure='',writes=0,emailEvents=[];const operation=randomUUID(),now=new Date().toISOString();
   const result=await db.ref('dashboard').transaction(root=>{
    failure='';writes=0;emailEvents=[];if(root===null){failure='No hay datos disponibles para guardar.';return null;}if(root.operation!==req.body.operation){failure='Los datos cambiaron. Actualiza la página antes de guardar.';return;}
@@ -317,6 +326,14 @@ exports.accountRegistration=onRequest({region:'us-central1',memory:'512MiB',cors
   if(!isDirector){res.status(403).json({error:'Solo el Director puede consultar todos los usuarios.'});return;}
   const [snapshot,userPage]=await Promise.all([db.ref('accountRequests').get(),getAuth().listUsers(100,typeof req.body.pageToken==='string'?req.body.pageToken:undefined)]);
   res.json(require('./directory-users').page(userPage.users,snapshot.val()||{},userPage.pageToken,DIRECTOR));return;
+ }
+ if(action==='maintenance-users'){
+  if(user.disabled||!user.emailVerified||!isDirector&&!actorAccount?.assignedAt){res.status(403).json({error:'Verifica tu cuenta para consultar los mecánicos.'});return;}
+  const root=await readRequestAccessRoot(),data=root?.payload?JSON.parse(root.payload):{},policy=policyFor(data,actorAccount);
+  if(!visiblePages(policy).some(page=>page.id==='bitacora')||!require('./boxes').permissions(policy,'bitacora','form').view){res.status(403).json({error:'No tienes permiso para consultar el registro de bitácora.'});return;}
+  const accounts=(await db.ref('accountRequests').get()).val()||{},userProfiles=data.school?.userProfiles||{},users=[];let pageToken;
+  do{const page=await getAuth().listUsers(100,pageToken);for(const authUser of page.users){const account=accounts[authUser.uid]||{};if(authUser.disabled||account.mergedInto)continue;const name=String(account.profile?.name||userProfiles[authUser.uid]?.name||authUser.displayName||'').trim();if(name)users.push({id:authUser.uid,name,role:authUser.uid===DIRECTOR?'Director':String(account.role||'Usuario')});}pageToken=page.pageToken;}while(pageToken);
+  users.sort((a,b)=>a.name.localeCompare(b.name,'es',{sensitivity:'base'})||a.id.localeCompare(b.id));res.json({users});return;
  }
  if(action==='list'||action==='users'||action==='assign'){
   if(!isDirector){res.status(403).json({error:'Solo el Director puede asignar cargos.'});return;}

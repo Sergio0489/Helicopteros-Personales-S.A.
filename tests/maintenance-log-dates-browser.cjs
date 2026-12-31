@@ -31,7 +31,7 @@ async function app(t,role,initial=fixture()){
   window.showCloudError=e=>{throw e;};
   window.getPaymentReceivers=()=>[{uid:'fictional-recipient',label:'Synthetic test'}];
  },{initial,role});
- for(const file of ['functions/boxes.js','dashboard.js','students.js','registro.js','pilots-ui.js','box-ui.js'])await page.addScriptTag({path:path.join(root,file)});
+ for(const file of ['functions/boxes.js','functions/aircraft-accounting.js','dashboard.js','students.js','registro.js','pilots-ui.js','box-ui.js'])await page.addScriptTag({path:path.join(root,file)});
  await page.evaluate(()=>{
   document.getElementById('access-screen').hidden=true;document.getElementById('dashboard-app').hidden=false;
   document.querySelector('#sidebar-tabs .aircraft-tab[data-idx="0"]').click();

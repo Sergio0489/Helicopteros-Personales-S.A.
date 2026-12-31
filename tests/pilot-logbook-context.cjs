@@ -90,7 +90,7 @@ test('la Bitácora del piloto recibe tarifas con vigencia programada sin ampliar
  assert.equal(context.rates['HP-1579'].serviceRatesCents.instruction,26000,'el formulario recibe la tarifa vigente ya resuelta');
  assert.equal(Object.hasOwn(context.rates['HP-1579'],'rateChanges'),false,'la vista de piloto no descarga el historial de tarifas');
  assert.equal(aircraftAccounting.configuredRate(source,'HP-1579','instruction','2026-12-21T17:00:00.000Z'),27000,'el servidor conserva las vigencias futuras para calcular al guardar');
- assert.deepEqual(Object.keys(context),['fleet','rates'],'la lectura no concede permisos sobre otras páginas');
+ assert.deepEqual(Object.keys(context),['fleet','rates','fuelPrices'],'Bitácora recibe su contexto mínimo para calcular mantenimiento sin requerir permiso de Tarifas');
 });
 
 test('los permisos de página conservan solo el contexto proyectado desde otras áreas',()=>{
