@@ -300,6 +300,7 @@ exports.accountRegistration=onRequest({region:'us-central1',memory:'512MiB',cors
   if(typeof req.body.operation!=='string'||JSON.stringify(req.body).length>12000000){res.status(400).json({error:'Solicitud no válida.'});return;}
   const oldEntryIds=new Set((Array.isArray(req.body.before?.school?.registry?.entries)?req.body.before.school.registry.entries:[]).map(row=>String(row?.id||'')));
   const newMaintenanceEntries=(Array.isArray(req.body.after?.school?.registry?.entries)?req.body.after.school.registry.entries:[]).filter(row=>row?.bookStatus==='maintenance-entry'&&!oldEntryIds.has(String(row?.id||'')));
+  for(const entry of newMaintenanceEntries){const mechanicName=String(entry?.mechanicName||'').trim(),mechanicId=String(entry?.mechanicId||'').trim();if(!mechanicName||mechanicName.length>200)throw Error('Escribe el nombre del mecánico (máximo 200 caracteres).');if(mechanicId.length>128)throw Error('La referencia del mecánico no es válida.');}
   const maintenanceMechanics=new Map();
   for(const id of [...new Set(newMaintenanceEntries.map(row=>String(row?.mechanicId||'')).filter(Boolean))]){
    if(id.length>128)throw Error('Selecciona un mecánico válido de la lista de usuarios.');
