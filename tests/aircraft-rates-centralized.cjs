@@ -15,13 +15,17 @@ test('las tarifas se administran desde la página central, sin duplicados en aer
  assert.ok(boxes.includes("['rates','Tarifas de aeronaves y servicios','Tarifas de aeronaves'"));
  assert.ok(students.includes('handlers={rate:()=>editRate(b.dataset.reg)'), 'la edición permanece accesible desde Tarifas');
  assert.doesNotMatch(css,/school-aircraft-rate|school-tab-rate/);
+ assert.match(css,/school-aircraft-fuel-prices \.school-aircraft-expense-row\{display:flex;justify-content:flex-start/,'fuel price stays next to its type rather than at the far edge of the card');
 });
 
 test('las páginas y vistas por cargo solicitan las versiones nuevas de caché',()=>{
- const version='20261231-fuel-maintenance-routes-1',html=read('index.html'),cloud=read('cloud.js'),roleView=read('role-main-view.js');
- for(const file of ['cloud.js','role-main-view.js'])assert.ok(html.includes(file+'?v='+version));
- for(const file of ['functions/aircraft-accounting.js','students.js','registro.js'])assert.ok(cloud.includes(file+'?v='+version));
- for(const file of ['functions/aircraft-accounting.js','students.js','registro.js'])assert.ok(roleView.includes("'"+file+"':'"+version+"'"));
+ const version='20261231-fuel-maintenance-routes-1',formVersion='20261231-maintenance-logbook-picker-1',html=read('index.html'),cloud=read('cloud.js'),roleView=read('role-main-view.js');
+ for(const file of ['cloud.js','role-main-view.js'])assert.ok(html.includes(file+'?v='+formVersion));
+ for(const file of ['functions/aircraft-accounting.js','students.js'])assert.ok(cloud.includes(file+'?v='+version));
+ assert.ok(cloud.includes('registro.js?v='+formVersion));
+ for(const file of ['functions/aircraft-accounting.js','students.js'])assert.ok(roleView.includes("'"+file+"':'"+version+"'"));
+ assert.ok(roleView.includes("'registro.js':'"+formVersion+"'"));
+ assert.ok(html.includes('students.css?v='+formVersion)&&roleView.includes("'students.css':'"+formVersion+"'"));
  assert.match(roleView,/add\(aircraftAccounting\);add\(students\);add\(registro\)/,'las vistas por cargo cargan el calculador antes de Bitácora');
 });
 

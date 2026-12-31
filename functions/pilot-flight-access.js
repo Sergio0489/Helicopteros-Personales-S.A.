@@ -41,10 +41,14 @@ function aircraftContext(data,at=Date.now()){
  for(const [key,aircraft] of Object.entries(data?.fleet||{})){
   fleet[key]=Object.fromEntries(fields.filter(field=>aircraft?.[field]!==undefined).map(field=>[field,aircraft[field]]));
   const normalizedKey=aircraftKey(key),rate=ratesByKey.get(normalizedKey),registration=String(key).replace(/_/g,'-');
-  if(rate&&!ambiguous.has(normalizedKey)){
+   if(rate&&!ambiguous.has(normalizedKey)){
    const serviceRatesCents={};
    for(const service of accounting.SERVICE_TYPES){const value=accounting.configuredRate(data,registration,service,at);if(value!==null)serviceRatesCents[service]=value;}
-   if(Object.keys(serviceRatesCents).length)rates[registration]={cents:serviceRatesCents.instruction??null,serviceRatesCents};
+   const projectedRate={};
+   if(Object.keys(serviceRatesCents).length){projectedRate.cents=serviceRatesCents.instruction??null;projectedRate.serviceRatesCents=serviceRatesCents;}
+   const profile=rate?.accounting?.fuelProfile;
+   if(typeof profile?.fuelTypeId==='string'&&profile.fuelTypeId&&Number.isSafeInteger(profile.gallonsPerHour100)&&profile.gallonsPerHour100>0)projectedRate.accounting={fuelProfile:{fuelTypeId:profile.fuelTypeId,gallonsPerHour100:profile.gallonsPerHour100}};
+   if(Object.keys(projectedRate).length)rates[registration]=projectedRate;
   }
  }
  const rpaRate=ratesByKey.get('RPA');
@@ -73,7 +77,7 @@ function validateFuelEntry(entry,now=Date.now()){
 function validateRoutePassengers(entry){
  if(entry?.routePassengers===undefined)return;
  const counts=entry.routePassengers,destinations=list(entry?.destinations);
- if(!Array.isArray(counts)||counts.length!==0&&counts.length!==destinations.length||counts.some(value=>value!==null&&(!Number.isSafeInteger(value)||value<0||value>999)))throw Error('Las cantidades de pasajeros deben ser enteros entre 0 y 999, uno por cada tramo de la ruta.');
+ if(!Array.isArray(counts)||counts.length!==0&&counts.length!==destinations.length||counts.some(value=>value!==null&&(!Number.isSafeInteger(value)||value<0||value>99999)))throw Error('Las cantidades de pasajeros deben ser enteros entre 0 y 99999, uno por cada tramo de la ruta.');
 }
 function flightContext(before,after,data,account){
  if(account?.role!=='Piloto')return null;
@@ -306,6 +310,7 @@ function applyPilotRates(before,after,account){
    if(!isPilot)continue;
    if(JSON.stringify(old)===JSON.stringify(entry))continue;
    if(!owns(old,before,account))throw Error('Solo puedes corregir o eliminar una bitácora que te pertenece.');
+   for(const field of ['fuelTypeId','fuelPriceCents','fuelGallonsPerHour100','fuelHourlyCostCents'])if(JSON.stringify(old[field])!==JSON.stringify(entry[field]))throw Error('El cálculo de combustible de una bitácora guardada no se puede modificar.');
    if(String(old.aircraft||'')!==String(entry.aircraft||'')){
     const key=fleetKey(entry.aircraft),canonical=Object.entries(before?.fleet||{}).find(([name])=>fleetKey(name)===key)?.[0];
     if(key==='RPA'||key==='SIMULADOR'){
