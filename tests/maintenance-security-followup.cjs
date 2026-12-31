@@ -30,7 +30,7 @@ function testCostProjectionIsDefaultDeny(){
 }
 
 function testSecurityDashboardAssetUsesFreshCacheKey(){
- const cacheKey='20261211-realtime-egress-1',dashboardCacheKey='20261228-logbook-delete-rebase-1',roleDashboardCacheKey='20261223-fuel-statistics-1',cloudCacheKey='20261231-maintenance-picker-2',registrationCacheKey='20261231-maintenance-picker-2',roleRegistrationKey='20261231-maintenance-picker-2',roleLoaderKey='20261231-maintenance-picker-2';
+ const cacheKey='20261211-realtime-egress-1',dashboardCacheKey='20261228-logbook-delete-rebase-1',roleDashboardCacheKey='20261223-fuel-statistics-1',cloudCacheKey='20261231-maintenance-name-text-1',registrationCacheKey='20261231-maintenance-name-text-1',roleRegistrationKey='20261231-maintenance-name-text-1',roleLoaderKey='20261231-maintenance-name-text-1';
  const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
  const cloud=fs.readFileSync(path.join(__dirname,'../cloud.js'),'utf8');
  const loader=fs.readFileSync(path.join(__dirname,'../role-main-view.js'),'utf8');

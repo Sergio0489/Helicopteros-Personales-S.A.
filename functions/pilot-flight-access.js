@@ -279,7 +279,8 @@ function validateNewMaintenanceEntries(before,after,account={}){
  const oldIds=new Set(list(before?.school?.registry?.entries).map(row=>String(row?.id||''))),accounting=require('./aircraft-accounting');
  for(const entry of list(after?.school?.registry?.entries)){
   if(entry?.bookStatus!=='maintenance-entry'||oldIds.has(String(entry.id||'')))continue;
-  if(!validDate(entry.date)||!String(entry.aircraft||'').trim()||!String(entry.mechanicId||'').trim()||!String(entry.mechanicName||'').trim()||String(entry.mechanicId).length>128||String(entry.mechanicName).length>200)throw Error('Selecciona un mecánico válido y completa los datos de mantenimiento.');
+  const mechanicId=String(entry.mechanicId||'').trim(),mechanicName=String(entry.mechanicName||'').trim();
+  if(!validDate(entry.date)||!String(entry.aircraft||'').trim()||!mechanicName||mechanicName.length>200||mechanicId.length>128)throw Error('Escribe el nombre del mecánico y completa los datos de mantenimiento.');
   if(entry.noLogbook===true?String(entry.book||'').trim()!=='':!String(entry.book||'').trim())throw Error('Indica el número de bitácora o elige Sin bitácora.');
   if(!['inspection','line','other'].includes(entry.maintenanceType)||entry.maintenanceType==='other'&&!String(entry.maintenanceOther||'').trim()||entry.maintenanceOther!==undefined&&String(entry.maintenanceOther).length>300)throw Error('Completa el tipo de mantenimiento.');
   const isMaintenanceDossier=person=>person&&String(person.name||'').normalize('NFKC').trim().toLocaleLowerCase('es')==='mantenimiento de aviones',maintenancePeople=list(after?.school?.students).filter(isMaintenanceDossier),existingMaintenancePeople=list(before?.school?.students).filter(isMaintenanceDossier),maintenancePerson=maintenancePeople[0];
