@@ -21,6 +21,7 @@ function pilotReportId(data,account={},authUid=''){
 }
 function rates(data){const defaults=defaultRates(),saved=data.school?.honorarios?.rates||{};return Object.fromEntries(AIRCRAFT.map(id=>[id,{...defaults[id],...(saved[id]||{})}]));}
 function validDate(value){return typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T12:00:00Z'))&&new Date(value+'T12:00:00Z').toISOString().slice(0,10)===value;}
+function validInstant(value){return typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString()===value;}
 function utcDate(value){return new Date(value+'T12:00:00Z');}
 function shift(value,days){const d=utcDate(value);d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10);}
 function period(date){
@@ -81,6 +82,7 @@ function applyNewEntries(before,after,account){
   if(!['flown','weather','maintenance','maintenance-entry','cancelled','no-show'].includes(status))throw Error('Selecciona el estado de vuelo de la bitácora.');
   if(!validDate(entry.date))throw Error('La fecha del registro de bitácora no es válida.');
   const aircraft=aircraftKey(entry.aircraft);if(status==='flown'?!AIRCRAFT.includes(aircraft)&&!['SIMULADOR','RPA'].includes(aircraft):!AIRCRAFT.includes(aircraft))throw Error('Selecciona una aeronave registrada para este resultado.');
+  if(status==='maintenance-entry')continue;
   if(account.role==='Piloto'){
    if(account.syncStatus!=='matched'||account.recordKind!=='pilot'||!account.recordId)throw Error('Vincula tu usuario con un expediente de piloto.');
    entry.pilotId=String(account.recordId);entry.pilot=String(account.recordName||entry.pilot||'').trim();

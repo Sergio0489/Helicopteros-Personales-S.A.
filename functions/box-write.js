@@ -37,7 +37,7 @@ function boxFor(path,root){
   if(key==='charter')return ['charter',field==='certificates'||field==='information'&&['certificates','certificatesEmpty'].includes(path[3])?'certificates':'information'];
   if(key==='information')return ['escuela',field==='certificates'?'certificates':'information'];
   if(key==='certificates')return ['escuela','certificates'];
-  if(key==='rates'||key==='services')return ['estudiantes','rates'];
+  if(key==='rates'||key==='services'||key==='fuelPrices')return ['estudiantes','rates'];
   if(key==='courseRates'||key==='additionalServices')return ['estudiantes','course-rates'];
   if(key==='intakes')return ['estudiantes','intakes'];if(key==='brochureUrl')return ['estudiantes','mail'];
   if(key==='paymentReceiverNames')return ['pagos','create'];
@@ -145,6 +145,7 @@ function applyChanges(current,before,after,policy,account){
  require('./pilot-client-links').validate(current,result,account);
  pilotFlightAccess.applyPilotRates(current,result,account);
  pilotFlightAccess.validatePilotFlightMutation(current,result,pilotFlight);
+ pilotFlightAccess.validateNewMaintenanceEntries(current,result,account);
  require('./inspection-records').protectDeletion(current,result,account);
  require('./inspection-resets').protect(current,result,account);
  require('./inventory').applyLotDateCorrections(current,result,account,new Date().toISOString());

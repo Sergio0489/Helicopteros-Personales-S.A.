@@ -9,6 +9,7 @@ const root = process.env.REGISTRO_SOURCE_ROOT ? path.resolve(process.env.REGISTR
 const Honorarios = require(path.join(root, 'functions/honorarios'));
 const Audit = require(path.join(root, 'functions/audit'));
 const InspectionResets = require(path.join(root, 'functions/inspection-resets'));
+const {validateNewMaintenanceEntries}=require(path.join(root,'functions/pilot-flight-access'));
 let browser;
 before(async () => { browser = await chromium.launch({
   ...(process.env.CHROME_BIN ? {executablePath: process.env.CHROME_BIN} : {}),
@@ -29,7 +30,7 @@ function fixture(meters) {
       horas_acum_50:'10.00', horas_totales:'10.00', horas_acum_100:'60.00', horas_limite:'60.00',
       ciclos_totales:'100.00', ciclos_limite:'200.00', bitacora_horas:[], bitacora_tac:[], bitacora_inspecciones:[]},
   }, pilotos:[{id:'pilot-fictional-permanent', nombre:'Piloto Ficticio', email:'pilot@example.test'}],
-  itinerarios:[], undoFleet:{}, school:{version:1, rates:{'HP-880BL':{cents:9000,serviceRatesCents:{instruction:9000,charter:9000,partner:9000,demo:9000,exam:0}},'HP-1784':{cents:9000,serviceRatesCents:{instruction:9000,charter:9000,partner:9000,demo:9000,exam:0}}}, intakes:[],
+  itinerarios:[], undoFleet:{}, school:{version:1, fuelPrices:[{id:'jet-fuel',name:'Jet Fuel',rateChanges:[{id:'fuel-current-fictional',amountCents:300,effectiveAt:'2026-01-01T00:00:00.000Z'}],supersededRateChangeIds:[]}], rates:{'HP-880BL':{cents:9000,serviceRatesCents:{instruction:9000,charter:9000,partner:9000,demo:9000,exam:0},accounting:{fuelProfile:{fuelTypeId:'jet-fuel',gallonsPerHour100:100}}},'HP-1784':{cents:9000,serviceRatesCents:{instruction:9000,charter:9000,partner:9000,demo:9000,exam:0},accounting:{fuelProfile:{fuelTypeId:'jet-fuel',gallonsPerHour100:100}}}}, intakes:[],
     students:[{id:'student-fictional',name:'Estudiante Ficticio',createdDate:'2026-01-01',stage:'Interesado',funding:'Propio',courses:[],registryFlights:[],extraPayments:[]},{id:'maintenance-file-fictional',name:'Mantenimiento de aviones',createdDate:'2026-01-01',stage:'Interesado',funding:'Propio',courses:[],registryFlights:[],extraPayments:[]}],
     registry:{entries:[],clients:[],destinations:[]},paymentReceipts:[]}};
 }
@@ -49,6 +50,7 @@ async function app(t, {width=1440, honorarios=false, delaySecondCommitMs=0, mete
       Honorarios.protect(before, after, {role:'Director'});
       Honorarios.applyNewEntries(before, after, {role:'Director'});
     }
+    validateNewMaintenanceEntries(before,after,{role:'Director'});
     InspectionResets.protect(before, after, {role:'Director'});
     return {after, audit:Audit.diff(before, after)};
   });
@@ -56,7 +58,7 @@ async function app(t, {width=1440, honorarios=false, delaySecondCommitMs=0, mete
   await page.setContent(html);
   await page.evaluate(initial => {
     crypto.randomUUID ||= () => 'fixture-'+Math.random().toString(36).slice(2);
-    window.CLOUD_INITIAL=initial; window.writes=[]; window.cloudErrors=[]; window.auditRows=[];
+    window.CLOUD_INITIAL=initial; window.writes=[]; window.cloudErrors=[]; window.auditRows=[];window.AccountRegistration={api:async method=>method==='maintenance-users'?{users:[{id:'mechanic-fictional',name:'Mecánico de prueba',role:'Mecánico'}]}:{}};
     window.cloudWrite=async next => {
       if(window.rejectNext){window.rejectNext=false;throw Error('Persistencia ficticia rechazada');}
       const checked=await window.validateFictionalCommit(structuredClone(previewData),structuredClone(next));
@@ -89,7 +91,7 @@ async function saveForm(page, check) {
   await page.locator('#registro-form [type=submit]').click();
   if(check)check(await page.locator('dialog.registro-confirm').innerText());
   await page.locator('dialog.registro-confirm [data-confirm]').click();
-  await page.waitForFunction(expected=>writes.length===expected.writes&&previewData.school.registry.entries.length===expected.entries&&document.querySelector('#registro-form')?.getAttribute('aria-busy')!=='true',expected);
+  try{await page.waitForFunction(expected=>writes.length===expected.writes&&previewData.school.registry.entries.length===expected.entries&&document.querySelector('#registro-form')?.getAttribute('aria-busy')!=='true',expected);}catch(error){const state=await page.evaluate(()=>({writes:writes.length,entries:previewData.school.registry.entries.length,error:document.querySelector('[data-registry-error]')?.textContent,cloudErrors,entry:previewData.school.registry.entries.at(-1)}));throw Error(error.message+' · '+JSON.stringify(state));}
   await page.locator('dialog.registro-confirm').waitFor({state:'detached'});
   await page.locator('[data-registry-success]').filter({hasText:'Registro guardado correctamente'}).waitFor();
 }
@@ -123,13 +125,18 @@ test('HP880BL suma la mayor diferencia al Hobbs anterior y conserva los TAC inde
   assert.equal(await form.locator('[data-fuel-field] input, [data-fuel-field] select, [name=fuelStatus]').count(),1);
   assert.equal(await fuel.getAttribute('inputmode'),'decimal');
   await fuel.fill('12,75');
+  const routePassengers=form.locator('[name=routePassenger]');
+  assert.equal(await routePassengers.count(),2);
+  await routePassengers.nth(0).fill('3');await routePassengers.nth(1).fill('2');
   await saveForm(page,summary=>{
     assert.match(summary,/1002\.01/);
     assert.match(summary,/12\.75 galones/);
+    assert.match(summary,/Marcos Gelabert - MPMG → Calzada Larga - MPCL: 3/);
   });
   const data=await snap(page),d=data.fleet.HP_880BL,e=data.school.registry.entries[0];
   assert.deepEqual([e.tacLeftHours100,e.tacRightHours100,e.hobbsHours100,e.aircraftHours100,e.hours100],[102,101,102,102,130]);
-  assert.deepEqual([e.fuelStatus,e.fuelGallons100,e.hobbsAccountingSource],['refueled',1275,'left']);
+  assert.deepEqual([e.fuelStatus,e.fuelGallons100,e.hobbsAccountingSource,e.fuelTypeId,e.fuelPriceCents,e.fuelGallonsPerHour100,e.fuelHourlyCostCents],['refueled',1275,'left','jet-fuel',300,100,300]);
+  assert.deepEqual(e.routePassengers,[3,2]);
   assert.deepEqual([d.hobbs_anterior,d.horas_acum_50,d.horas_acum_100],['1002.01','13.52','63.52']);
   assert.deepEqual([d.ciclos_totales,d.ciclos_limite,d.helice1_ciclos,d.helice2_ciclos],['124.42','457.71','90.03','235.57']);
   await form.locator('[name=aircraft]').selectOption('HP-880BL');
@@ -181,11 +188,12 @@ test('la flecha integrada permite alternar galones y No se gaseó en móvil',asy
   await form.locator('[name=pilot]').fill('Piloto Ficticio');
   await form.locator('[name=person]').fill('Estudiante Ficticio');
   await form.locator('[name=current]').fill('101.00');
+  await form.locator('[data-fuel-field]').evaluate(element=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   const box=await fuel.boundingBox(),arrow=await toggle.boundingBox();
   // Chromium can report sub-pixel edges on mobile emulation. Allow one CSS
   // pixel for rounding while still checking that the arrow stays in the field.
   const rounding=1;
-  assert(arrow.x>=box.x-rounding&&arrow.x+arrow.width<=box.x+box.width+rounding&&arrow.y>=box.y-rounding&&arrow.y+arrow.height<=box.y+box.height+rounding);
+  assert(arrow.x>=box.x-rounding&&arrow.x+arrow.width<=box.x+box.width+rounding&&arrow.y>=box.y-rounding&&arrow.y+arrow.height<=box.y+box.height+rounding,JSON.stringify({box,arrow}));
   assert.equal(await toggle.locator('svg path').isVisible(),true);
   await fuel.fill('10.5');
   await toggle.tap();
@@ -357,13 +365,19 @@ test('the five aircraft service rates are read-only and exam honorarium is zero'
 
 test('Mantenimiento usa automáticamente el expediente Mantenimiento de aviones',async t=>{
  const page=await app(t,{honorarios:true}),form=page.locator('#registro-form');
- await form.locator('[name=aircraft]').selectOption('HP-1784');await form.locator('[name=pilot]').fill('Piloto Ficticio');
+ await form.locator('[name=aircraft]').selectOption('HP-1784');
  await form.locator('[name=bookStatus]').selectOption('maintenance-entry');
  assert.equal(await form.locator('[name=person]').inputValue(),'Mantenimiento de aviones');
  assert.equal(await form.locator('[name=person]').evaluate(input=>input.readOnly),true);
+ assert.equal(await form.locator('[name=pilot]').isVisible(),false);assert.equal(await form.locator('[name=copilot]').isVisible(),false);
+ await form.locator('[name=maintenanceBookMode]').selectOption('none');
+ await form.locator('[name=mechanicName]').fill('Mecánico');await form.locator('[data-mechanic-choice="mechanic-fictional"]').click();await form.locator('[name=maintenanceType]').selectOption('other');await form.locator('[name=maintenanceOther]').fill('Prueba sintética de bomba');await form.locator('[name=current]').fill('101.00');
  await saveForm(page);
  const data=await snap(page),entry=data.school.registry.entries[0];
  assert.equal(entry.bookStatus,'maintenance-entry');assert.equal(entry.personId,'maintenance-file-fictional');assert.equal(entry.personName,'Mantenimiento de aviones');
+ assert.equal(entry.mechanicId,'mechanic-fictional');assert.equal(entry.mechanicName,'Mecánico de prueba');assert.equal(entry.maintenanceType,'other');assert.equal(entry.maintenanceOther,'Prueba sintética de bomba');
+ assert.equal(entry.noLogbook,true);assert.equal(entry.book,'');assert.equal(entry.hours100,0);assert.equal(entry.aircraftHours100,100);assert.equal(entry.maintenanceFuelCostCents,300);
+ assert.equal(data.fleet.HP_1784.tac_anterior,'101.00');assert.equal(data.fleet.HP_1784.horas_acum_100,'61.00');
  assert.equal(data.school.honorarios?.records,undefined);
 });
 

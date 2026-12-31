@@ -5,7 +5,7 @@
  const safeJSON=v=>JSON.stringify(v).replace(/</g,'\\u003c');
  async function asset(path){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
-  try{const versions={'dashboard.js':'20261223-fuel-statistics-1','inventory-ui.js':'20261211-realtime-egress-1','functions/inventory-catalog.js':'20261211-realtime-egress-1','functions/aircraft-accounting.js':'20261220-aircraft-rate-effective-1','functions/boxes.js':'20261223-fuel-report-permission-2','students.css':'20261220-aircraft-tariffs-central-1','home-search-model.js':'20261220-aircraft-tariff-sidebar-1','home-ui.js':'20261220-aircraft-tariff-sidebar-1','students.js':'20261225-deletion-key-1','registro.js':'20261228-logbook-delete-cascade-1','functions/itinerary-engine.js':'20261221-pilot-picker-1','itinerary-ui.js':'20261221-pilot-picker-1'};const assetVersion=versions[path];const r=await fetch(path+'?native=20261211-realtime-egress-1'+(assetVersion?'&asset='+assetVersion:''),{signal:controller.signal});if(!r.ok)throw Error('No se pudo cargar '+path+'.');return await r.text();}
+  try{const versions={'dashboard.js':'20261223-fuel-statistics-1','inventory-ui.js':'20261211-realtime-egress-1','functions/inventory-catalog.js':'20261211-realtime-egress-1','functions/aircraft-accounting.js':'20261231-fuel-maintenance-routes-1','functions/boxes.js':'20261231-fuel-maintenance-routes-1','students.css':'20261220-aircraft-tariffs-central-1','home-search-model.js':'20261220-aircraft-tariff-sidebar-1','home-ui.js':'20261220-aircraft-tariff-sidebar-1','students.js':'20261231-fuel-maintenance-routes-1','registro.js':'20261231-fuel-maintenance-routes-1','functions/itinerary-engine.js':'20261221-pilot-picker-1','itinerary-ui.js':'20261221-pilot-picker-1'};const assetVersion=versions[path];const r=await fetch(path+'?native=20261211-realtime-egress-1'+(assetVersion?'&asset='+assetVersion:''),{signal:controller.signal});if(!r.ok)throw Error('No se pudo cargar '+path+'.');return await r.text();}
   catch(e){if(e.name==='AbortError')throw Error('La carga del diseño tardó demasiado. Intenta actualizar.');throw e;}
   finally{clearTimeout(timer);}
  }
@@ -288,7 +288,7 @@
    }
    if(e.data.action==='school-api'){
     const readOnly=['honorarios-read','no-show-own-read'].includes(e.data.method);
-    if((!settled&&!readOnly)||!['honorarios-read','honorarios-rates-save','no-show-own-read','no-show-accept','no-show-remove'].includes(e.data.method))return;
+    if((!settled&&!readOnly)||!['honorarios-read','honorarios-rates-save','no-show-own-read','no-show-accept','no-show-remove','maintenance-users'].includes(e.data.method))return;
     Promise.resolve().then(()=>window.AccountRegistration.api(e.data.method,e.data.payload||{})).then(result=>frame.contentWindow?.postMessage({channel,action:'school-result',id:e.data.id,result},'*')).catch(error=>frame.contentWindow?.postMessage({channel,action:'school-result',id:e.data.id,error:error.message},'*'));return;
    }
    if(e.data.action==='aircraft-report-list'){

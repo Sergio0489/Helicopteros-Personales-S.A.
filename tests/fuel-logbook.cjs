@@ -76,6 +76,23 @@ test('el reporte de combustible respeta permiso de estadísticas generales y exc
  assert.ok(dashboard.includes('const row=rows.get(key);if(!row)continue;'),'las bitácoras con matrícula no registrada no deben crear filas de estadísticas');
 });
 
+test('el servidor valida pasajeros por tramo y acepta el nuevo registro de mantenimiento sin piloto',()=>{
+ const base={fleet:{HP_1784:{tac_anterior:'100.00'}},pilotos:[{id:'pilot-fake',nombre:'Piloto Ficticio'}],school:{students:[{id:'maintenance-file-fake',name:'Mantenimiento de aviones',courses:[]}],registry:{entries:[],clients:[]}}};
+ const flight={id:'flight-route-fake',bookStatus:'flown',aircraft:'HP-1784',date:'2026-12-28',book:'fake-1',pilot:'Piloto Ficticio',pilotId:'pilot-fake',personId:'student-fake',personKind:'student',personName:'Estudiante Ficticio',destinations:['MPCL','MPMG'],routePassengers:[3,null],hours100:100};
+ const flightBase=structuredClone(base);flightBase.school.students.push({id:'student-fake',name:'Estudiante Ficticio',courses:[]});
+ const flightAfter=structuredClone(flightBase);flightAfter.school.registry.entries.push(flight);
+ assert.equal(access.logbookWriteContext(flightBase,flightAfter,flightBase,{role:'Director'}).entry.routePassengers.length,2);
+ for(const routePassengers of [[3],[3,1000],[3,-1],[3,1.5],['3',2]]){
+  const invalid=structuredClone(flightAfter);invalid.school.registry.entries[0].routePassengers=routePassengers;
+  assert.throws(()=>access.logbookWriteContext(flightBase,invalid,flightBase,{role:'Director'}),/cantidades de pasajeros/);
+ }
+ const maintenance={id:'maintenance-fake',bookStatus:'maintenance-entry',aircraft:'HP-1784',book:'',noLogbook:true,date:'2026-12-28',pilot:'',pilotId:'',copilot:'',personId:'maintenance-file-fake',personKind:'student',personName:'Mantenimiento de aviones',mechanicId:'mechanic-fake',mechanicName:'Mecánico Ficticio',maintenanceType:'inspection',maintenanceOther:'',destinations:[],routePassengers:[],hours100:0,aircraftHours100:100,maintenanceFuelDate:'2026-12-28',maintenanceFuelCostCents:300,fuelTypeId:'jet-fuel',fuelPriceCents:300,fuelGallonsPerHour100:100,fuelHourlyCostCents:300,rateCents:0,costCents:0,charge:false};
+ const maintenanceAfter=structuredClone(base);maintenanceAfter.school.registry.entries.push(maintenance);
+ const context=access.logbookWriteContext(base,maintenanceAfter,base,{role:'Piloto',uid:'pilot-fake',syncStatus:'matched',recordKind:'pilot',recordId:'pilot-fake'});
+ assert.equal(context.entry.bookStatus,'maintenance-entry');
+ assert.equal(context.pilotId,'');
+});
+
 test('una corrección de piloto no puede guardar una matrícula arbitraria en su bitácora',()=>{
  const before={fleet:{HP_1784:{}},pilotos:[{id:'pilot-fake',nombre:'Piloto Ficticio'}],school:{registry:{entries:[{id:'flight-fake',pilot:'Piloto Ficticio',pilotId:'pilot-fake',aircraft:'HP-1784',charge:false,serviceType:'instruction',hours100:100}]}}};
  const after=structuredClone(before);after.school.registry.entries[0].aircraft='<img src=x onerror=alert(1)>';

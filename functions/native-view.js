@@ -18,7 +18,7 @@ function nativeView(data,account,policy,page){
  const personKeys='directoryKind peso estatura medicalClass medicalExpiry obtainedCredentials id name identity birthDate nationality address previousSchool phone residentialPhone email fatherName motherName emergencyName emergencyPhone referredBy enrolledDate createdAt stage funding interests notes observation observations withdrawalReason completedDate completedCourses';
  const moneyKeys='expenses extraPayments registryFlights deletedCourses';
  const courseKeys='id type status state startDate endDate licenseDate licenseNumber createdAt';
- const entryKeys='id date aircraft book bookStatus pilot pilotId copilot copilotId personName personId personKind origin destinations equipmentKind operationType serviceType observation paxOut paxBack hours100 tacPrevious100 tacCurrent100 aircraftHours100 tacLeftPrevious100 tacLeftCurrent100 tacLeftHours100 tacRightPrevious100 tacRightCurrent100 tacRightHours100 hobbsPrevious100 hobbsCurrent100 hobbsHours100 hobbsMeasuredHours100 hobbsAccountingSource voidedAt deletedAt createdAt';
+ const entryKeys='id date aircraft book bookStatus noLogbook pilot pilotId copilot copilotId personName personId personKind mechanicId mechanicName maintenanceType maintenanceOther maintenanceFuelDate maintenanceFuelCostCents fuelTypeId fuelPriceCents fuelGallonsPerHour100 fuelHourlyCostCents routePassengers origin destinations equipmentKind operationType serviceType observation paxOut paxBack hours100 tacPrevious100 tacCurrent100 aircraftHours100 tacLeftPrevious100 tacLeftCurrent100 tacLeftHours100 tacRightPrevious100 tacRightCurrent100 tacRightHours100 hobbsPrevious100 hobbsCurrent100 hobbsHours100 hobbsMeasuredHours100 hobbsAccountingSource voidedAt deletedAt createdAt';
  if(page==='aeronaves'){
   const groups={
    'Información y estatus':'status serial year voltaje estatus_nota horas_desde_revision horas_hasta_revision',
@@ -61,6 +61,7 @@ function nativeView(data,account,policy,page){
   }
   if(finance)out.school.registry.entries=entries.map(e=>pick(e,entryKeys+' costCents rateCents charge'));
   if(page==='estudiantes'&&has('Tarifas de aeronaves')){
+   out.school.fuelPrices=copy(list(s.fuelPrices));
    out.school.rates=Object.fromEntries(Object.entries(s.rates||{}).map(([registration,record])=>[registration,{
     ...(record?.cents!==undefined?{cents:record.cents}:{}),
     ...(record?.serviceRatesCents?{serviceRatesCents:copy(record.serviceRatesCents)}:{}),
@@ -68,7 +69,7 @@ function nativeView(data,account,policy,page){
     ...(Array.isArray(record?.supersededRateChangeIds)?{supersededRateChangeIds:copy(record.supersededRateChangeIds)}:{}),
     ...(record?.accounting?{accounting:{
      fixedExpenses:copy(list(record.accounting.fixedExpenses)),monthlyExpenses:copy(list(record.accounting.monthlyExpenses)),
-     payments:copy(list(record.accounting.payments)),maintenanceExpenses:copy(list(record.accounting.maintenanceExpenses))
+     payments:copy(list(record.accounting.payments)),maintenanceExpenses:copy(list(record.accounting.maintenanceExpenses)),...(record.accounting.fuelProfile?{fuelProfile:copy(record.accounting.fuelProfile)}:{})
     }}:{})
    }]));
    const aircraftKeys=new Set(Object.keys(data.fleet||{}).map(key=>key.replace(/[^a-z0-9]/gi,'').toUpperCase()));
@@ -102,12 +103,13 @@ function nativeView(data,account,policy,page){
    const context=require('./pilot-flight-access').aircraftContext(data);
    out.fleet=context.fleet;
    out.school.rates=context.rates;
+   out.school.fuelPrices=context.fuelPrices;
   }
   const history=page==='estadisticas'||has('Historial de registros');
   const formContext=page==='bitacora'&&permissions(policy,'bitacora','form').view;
-  const contextKeys='id date aircraft book bookStatus pilot pilotId tacCurrent100 tacLeftCurrent100 tacRightCurrent100 hobbsCurrent100';
+  const contextKeys='id date aircraft book bookStatus noLogbook pilot pilotId mechanicId mechanicName maintenanceType maintenanceOther maintenanceFuelDate maintenanceFuelCostCents fuelGallons100 fuelStatus routePassengers tacCurrent100 tacLeftCurrent100 tacRightCurrent100 hobbsCurrent100';
   const ownsPilotFlight=page==='bitacora'&&account.role==='Piloto'?require('./pilot-flight-access').owns:null;
-  out.school.registry.entries=entries.map(e=>({...pick(e,history?entryKeys:formContext?contextKeys:'id date aircraft book voidedAt'),...(page==='estadisticas'&&has('Estadísticas generales')?pick(e,'fuelGallons100 fuelStatus'):{}),...(ownsPilotFlight?{pilotCanEdit:ownsPilotFlight(e,data,account)}:{}),...(page==='bitacora'&&has('Tacómetros y horas')?pick(e,'tacPrevious100 tacCurrent100 aircraftHours100 tacLeftPrevious100 tacLeftCurrent100 tacLeftHours100 tacRightPrevious100 tacRightCurrent100 tacRightHours100 hobbsPrevious100 hobbsCurrent100 hobbsHours100 hours100'):{}),...(page==='bitacora'&&has('Cargos por servicios')?pick(e,'personName rateCents costCents charge'): {})}));
+  out.school.registry.entries=entries.map(e=>({...pick(e,history?entryKeys:formContext?contextKeys:'id date aircraft book voidedAt'),...(page==='bitacora'&&(formContext||has('Historial de registros'))?pick(e,'fuelGallons100 fuelStatus'):{}),...(page==='estadisticas'&&has('Estadísticas generales')?pick(e,'fuelGallons100 fuelStatus'):{}),...(ownsPilotFlight?{pilotCanEdit:ownsPilotFlight(e,data,account)}:{}),...(page==='bitacora'&&has('Tacómetros y horas')?pick(e,'tacPrevious100 tacCurrent100 aircraftHours100 tacLeftPrevious100 tacLeftCurrent100 tacLeftHours100 tacRightPrevious100 tacRightCurrent100 tacRightHours100 hobbsPrevious100 hobbsCurrent100 hobbsHours100 hours100'):{}),...(page==='bitacora'&&has('Cargos por servicios')?pick(e,'personName rateCents costCents charge'): {})}));
  }
  if(page==='pagos'){
   const receipts=list(s.paymentReceipts).filter(r=>account.role!=='Estudiante'||ids.has(r.personKey));
