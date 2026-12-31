@@ -19,7 +19,7 @@ test('las tarifas se administran desde la página central, sin duplicados en aer
 });
 
 test('las páginas y vistas por cargo solicitan las versiones nuevas de caché',()=>{
- const version='20261231-fuel-maintenance-routes-1',formVersion='20261231-maintenance-logbook-picker-1',html=read('index.html'),cloud=read('cloud.js'),roleView=read('role-main-view.js');
+ const version='20261231-fuel-maintenance-routes-1',formVersion='20261231-maintenance-picker-2',html=read('index.html'),cloud=read('cloud.js'),roleView=read('role-main-view.js');
  for(const file of ['cloud.js','role-main-view.js'])assert.ok(html.includes(file+'?v='+formVersion));
  for(const file of ['functions/aircraft-accounting.js','students.js'])assert.ok(cloud.includes(file+'?v='+version));
  assert.ok(cloud.includes('registro.js?v='+formVersion));
