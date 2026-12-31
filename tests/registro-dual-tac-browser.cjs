@@ -34,7 +34,7 @@ function fixture(meters) {
     students:[{id:'student-fictional',name:'Estudiante Ficticio',createdDate:'2026-01-01',stage:'Interesado',funding:'Propio',courses:[],registryFlights:[],extraPayments:[]},{id:'maintenance-file-fictional',name:'Mantenimiento de aviones',createdDate:'2026-01-01',stage:'Interesado',funding:'Propio',courses:[],registryFlights:[],extraPayments:[]}],
     registry:{entries:[],clients:[],destinations:[]},paymentReceipts:[]}};
 }
-async function app(t, {width=1440, honorarios=false, delaySecondCommitMs=0, meters={}, touch=false} = {}) {
+async function app(t, {width=1440, honorarios=false, delaySecondCommitMs=0, meters={}, touch=false, entries=[], roleView=null} = {}) {
   const page = await browser.newPage({viewport:{width,height:1000},hasTouch:touch}), errors=[];
   page.setDefaultTimeout(7000);
   page.on('pageerror', e => errors.push(e.message));
@@ -56,16 +56,18 @@ async function app(t, {width=1440, honorarios=false, delaySecondCommitMs=0, mete
   });
   const html=fs.readFileSync(path.join(root,'index.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');
   await page.setContent(html);
-  await page.evaluate(initial => {
+  const initial=fixture(meters);initial.school.registry.entries=structuredClone(entries);
+  await page.evaluate(({initial,roleView}) => {
     crypto.randomUUID ||= () => 'fixture-'+Math.random().toString(36).slice(2);
     window.CLOUD_INITIAL=initial; window.writes=[]; window.cloudErrors=[]; window.auditRows=[];window.AccountRegistration={api:async method=>method==='maintenance-users'?{users:[{id:'mechanic-fictional',name:'Mecánico de prueba',role:'Mecánico'}]}:{}};
+    if(roleView){window.ROLE_VIEW=roleView;window.maintenanceRequests=[];window.schoolRequest=async method=>{window.maintenanceRequests.push(method);return method==='maintenance-users'?{users:[{id:'mechanic-role-fictional',name:'Mecánica De Prueba',role:'Piloto'}]}:{};};}
     window.cloudWrite=async next => {
       if(window.rejectNext){window.rejectNext=false;throw Error('Persistencia ficticia rechazada');}
       const checked=await window.validateFictionalCommit(structuredClone(previewData),structuredClone(next));
       Object.assign(next,checked.after);window.auditRows.push(checked.audit);window.writes.push(structuredClone(next));
     };
     window.showCloudError=e=>window.cloudErrors.push(e.message);
-  },fixture(meters));
+  },{initial,roleView});
   for(const file of ['functions/boxes.js','functions/inspection-history.js','functions/aircraft-accounting.js','dashboard.js','students.js','registro.js','pilots-ui.js','box-ui.js'])
     await page.addScriptTag({path:path.join(root,file)});
   await page.addStyleTag({path:path.join(root,'students.css')});
@@ -127,6 +129,11 @@ test('HP880BL suma la mayor diferencia al Hobbs anterior y conserva los TAC inde
   await fuel.fill('12,75');
   const routePassengers=form.locator('[name=routePassenger]');
   assert.equal(await routePassengers.count(),2);
+  assert.equal(await routePassengers.nth(0).isVisible(),true,'The first destination must have a passenger-count field');
+  assert.equal(await routePassengers.nth(0).getAttribute('aria-label'),'Cantidad de pasajeros');
+  assert.equal(await routePassengers.nth(0).getAttribute('size'),'5');
+  assert.match(await routePassengers.nth(0).evaluate(input=>getComputedStyle(input).width),/\d+px/);
+  assert((await routePassengers.nth(0).boundingBox()).width<90,'Passenger input must stay compact enough for five digits');
   await routePassengers.nth(0).fill('3');await routePassengers.nth(1).fill('2');
   await saveForm(page,summary=>{
     assert.match(summary,/1002\.01/);
@@ -379,6 +386,35 @@ test('Mantenimiento usa automáticamente el expediente Mantenimiento de aviones'
  assert.equal(entry.noLogbook,true);assert.equal(entry.book,'');assert.equal(entry.hours100,0);assert.equal(entry.aircraftHours100,100);assert.equal(entry.maintenanceFuelCostCents,300);
  assert.equal(data.fleet.HP_1784.tac_anterior,'101.00');assert.equal(data.fleet.HP_1784.horas_acum_100,'61.00');
  assert.equal(data.school.honorarios?.records,undefined);
+});
+
+test('mantenimiento muestra y predetermina el siguiente número de bitácora del avión',async t=>{
+ const entries=[
+  {id:'log-flown-3428',aircraft:'HP-1784',book:'3428',bookStatus:'flown',createdAt:'2026-12-01T10:00:00.000Z'},
+  {id:'log-maintenance-3429',aircraft:'HP-1784',book:'3429',bookStatus:'maintenance-entry',createdAt:'2026-12-01T11:00:00.000Z'},
+  {id:'log-no-show',aircraft:'HP-1784',book:'',bookStatus:'no-show',createdAt:'2026-12-01T12:00:00.000Z'},
+ ];
+ const page=await app(t,{entries}),form=page.locator('#registro-form'),book=form.locator('[name=book]');
+ await form.locator('[name=aircraft]').selectOption('HP-1784');
+ assert.equal(await book.inputValue(),'3430');
+ await form.locator('[name=bookStatus]').selectOption('maintenance-entry');
+ assert.equal(await book.isVisible(),true,'The book input must remain visible when maintenance is set to enter a number');
+ assert.equal(await book.isEnabled(),true);assert.equal(await book.inputValue(),'3430');
+ await form.locator('[name=maintenanceBookMode]').selectOption('none');
+ assert.equal(await book.isVisible(),false);assert.equal(await book.inputValue(),'');
+ await form.locator('[name=maintenanceBookMode]').selectOption('number');
+ assert.equal(await book.isVisible(),true);assert.equal(await book.inputValue(),'3430');
+});
+
+test('el selector de mecánico usa el canal de consulta de páginas con rol y permite filtrar usuarios',async t=>{
+ const page=await app(t,{roleView:{role:'Director',name:'Dirección ficticia',currentPilotId:''}}),form=page.locator('#registro-form');
+ await form.locator('[name=aircraft]').selectOption('HP-1784');await form.locator('[name=bookStatus]').selectOption('maintenance-entry');
+ await page.waitForFunction(()=>maintenanceRequests.includes('maintenance-users'));
+ const mechanic=form.locator('[name=mechanicName]');await mechanic.fill('mecá');
+ assert.equal(await page.locator('[data-mechanic-choice="mechanic-role-fictional"]').count(),1);
+ assert.match(await page.locator('[data-mechanic-choice="mechanic-role-fictional"]').innerText(),/Mecánica De Prueba/);
+ await page.locator('[data-mechanic-choice="mechanic-role-fictional"]').click();
+ assert.equal(await mechanic.inputValue(),'Mecánica De Prueba');
 });
 
 async function failCommittedRenderOnce(page) {

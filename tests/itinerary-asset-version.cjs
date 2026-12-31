@@ -8,7 +8,7 @@ test('fuel logging refreshes changed app assets without invalidating the unchang
  assert.equal(engine[1],ui[1],'Director engine and scheduling UI must invalidate together');
  assert.equal(engine[1],embeddedEngine?.[1],'The role frame and Director must invalidate the same engine release');
  assert.equal(ui[1],embeddedUI?.[1],'The role frame and Director must invalidate the same scheduling UI release');
- assert.equal(role[1],'20261231-fuel-maintenance-routes-1','Refresh the role loader for the fuel log and statistics assets');
+ assert.equal(role[1],'20261231-maintenance-logbook-picker-1','Refresh the role loader for the maintenance logbook and passenger layout');
  assert.notEqual(role[1],native[1],'Keep the shared role template cache key stable to avoid redownloading every page asset');
  assert.equal(dashboard[1],'20261228-logbook-delete-rebase-1','Keep the unchanged Director dashboard bundle on its existing cache key');
  assert.notEqual(cloudTag[1],'20261119-exam-flight-priority-2','Refresh cloud.js when its dashboard cache key changes');
@@ -18,10 +18,12 @@ test('fuel logging refreshes changed app assets without invalidating the unchang
  assert.notEqual(ui[1],'20261125-mobile-route-picker-1','The prior mobile itinerary must refresh its dossier form');
  assert.equal(html.match(/href="itinerary-mobile-fixes\.css\?v=([^"\s]+)"/)?.[1],'20261211-realtime-egress-1','Leave unchanged mobile styles on their existing cache key');
  assert.equal(dashboard[1],'20261228-logbook-delete-rebase-1','Do not redownload the unchanged Director dashboard bundle');
- assert.equal(cloud.match(/registroScript\.src='registro\.js\?v=([^']+)'/)?.[1],'20261231-fuel-maintenance-routes-1','Director loads the deletion-rebase logbook asset');
- assert.equal(cloudTag[1],'20261231-fuel-maintenance-routes-1','Refresh cloud.js to load the deletion-rebase flow');
+ assert.equal(cloud.match(/registroScript\.src='registro\.js\?v=([^']+)'/)?.[1],'20261231-maintenance-logbook-picker-1','Director loads the corrected maintenance logbook form');
+ assert.equal(cloudTag[1],'20261231-maintenance-logbook-picker-1','Refresh cloud.js for the corrected logbook form');
  assert.equal(cloud.match(/accountingScript\.src='functions\/aircraft-accounting\.js\?v=([^']+)'/)?.[1],'20261231-fuel-maintenance-routes-1','Director loads the shared effective-rate calculator');
- assert.equal(fs.readFileSync(path.join(root,'role-main-view.js'),'utf8').match(/'registro\.js':'([^']+)'/)?.[1],'20261231-fuel-maintenance-routes-1','Role pages request the same fuel logbook asset');
+ assert.equal(fs.readFileSync(path.join(root,'role-main-view.js'),'utf8').match(/'registro\.js':'([^']+)'/)?.[1],'20261231-maintenance-logbook-picker-1','Role pages request the same corrected logbook asset');
+ assert.equal(html.match(/href="students\.css\?v=([^"\s]+)"/)?.[1],'20261231-maintenance-logbook-picker-1','Director loads the corrected fuel and passenger layouts');
+ assert.equal(loader.match(/'students\.css':'([^']+)'/)?.[1],'20261231-maintenance-logbook-picker-1','Role pages load the same corrected fuel and passenger layouts');
  assert.equal(fs.readFileSync(path.join(root,'role-main-view.js'),'utf8').match(/'home-ui\.js':'([^']+)'/)?.[1],'20261220-aircraft-tariff-sidebar-1','Role pages request the corrected sidebar order code');
  const mobile=html.match(/href="itinerary-mobile-fixes\.css\?v=([^"\s]+)"/);
  assert(mobile,'The mobile itinerary stylesheet must be available to both views');

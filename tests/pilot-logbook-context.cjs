@@ -47,6 +47,17 @@ test('la Bitácora recibe TAC y tarifa mínimos sin abrir Aeronaves ni exponer o
  assert.equal(policy.aeronaves.actions.view,false);
 });
 
+test('el contexto nativo de Bitácora incluye solo el perfil mínimo para calcular combustible',()=>{
+ const source=data();source.school.rates={'HP-1579':{serviceRatesCents:{instruction:25000},accounting:{fuelProfile:{fuelTypeId:'jet-fuel',gallonsPerHour100:100,hiddenAccountingField:'NO PROYECTAR'}}}};
+ source.school.fuelPrices=[{id:'jet-fuel',name:'Jet Fuel',rateChanges:[{id:'fuel-current-fake',fuelTypeId:'jet-fuel',amountCents:347,effectiveAt:'2026-12-01T00:00:00.000Z',createdAt:'2026-11-30T00:00:00.000Z'}],supersededRateChangeIds:[]}];
+ const projected=nativeView(source,account,require('../functions/boxes').normalize(policyFor(true)),'bitacora').data,rate=projected.school.rates['HP-1579'];
+ assert.deepEqual(rate.accounting,{fuelProfile:{fuelTypeId:'jet-fuel',gallonsPerHour100:100}});
+ assert.equal(aircraftAccounting.fuelHourlyCostCents(projected,'HP-1579','2026-12-20T17:00:00.000Z'),347,'el formulario puede calcular el gasto horario con la tarifa efectiva');
+ const after=structuredClone(projected);after.school.registry.entries.push(flight('fuel-flight-fake',account.recordId,account.recordName,{fuelTypeId:'jet-fuel',fuelPriceCents:347,fuelGallonsPerHour100:100,fuelHourlyCostCents:347}));
+ assert.doesNotThrow(()=>applyPilotRates(source,after,account),'el servidor acepta el cálculo que la vista autorizada pudo preparar');
+ assert.equal(after.school.registry.entries[0].fuelHourlyCostCents,347);
+});
+
 test('el servidor limita nuevas horas de vuelo, TAC y Hobbs a 10.0 y permite conservar legados intactos',()=>{
  const legacy=data([flight('legacy-over-limit','pilot-daniel','Daniel Prueba',{hours100:150,aircraftHours100:90140,tacPrevious100:560372,tacCurrent100:650511})]);
  assert.doesNotThrow(()=>validateFlightHourLimits(legacy,structuredClone(legacy)),'un registro histórico sin cambios no bloquea operaciones');
@@ -177,4 +188,14 @@ test('un piloto no puede cambiar la tarifa histórica ni registrar sin tarifa vi
  assert.throws(()=>applyPilotRates(root,tampered,account),/tarifa guardada/i);
  const noRate=data([]);noRate.school.rates={};const request=newFlightRequest(noRate);request.after.school.registry.entries[0].rateCents=1;
  assert.throws(()=>applyChanges(noRate,request.before,request.after,policyFor(true),account),/No hay una tarifa configurada/i);
+});
+
+test('un piloto no puede cambiar el costo de combustible guardado al corregir su bitácora',()=>{
+ const saved=flight('fuel-history-fake','pilot-daniel','Daniel Prueba',{fuelTypeId:'jet-fuel',fuelPriceCents:347,fuelGallonsPerHour100:100,fuelHourlyCostCents:347}),root=data([saved]),unchanged=structuredClone(root);
+ unchanged.school.registry.entries[0].observation='Observación corregida';
+ assert.doesNotThrow(()=>applyPilotRates(root,unchanged,account),'una corrección autorizada conserva el snapshot contable');
+ for(const field of ['fuelTypeId','fuelPriceCents','fuelGallonsPerHour100','fuelHourlyCostCents']){
+  const tampered=structuredClone(root);tampered.school.registry.entries[0][field]=field==='fuelTypeId'?'avgas':0;
+  assert.throws(()=>applyPilotRates(root,tampered,account),/combustible.*no se puede modificar/i,field+' queda protegido');
+ }
 });

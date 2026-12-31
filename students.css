@@ -272,5 +272,18 @@
 @media(max-width:850px){.school-aircraft-accounting-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:560px){.school-aircraft-expense-columns{grid-template-columns:minmax(0,1fr)}.school-aircraft-tariffs{grid-template-columns:minmax(0,1fr)}.school-aircraft-monthly-report .school-totals{grid-template-columns:repeat(2,minmax(0,1fr))}.school-aircraft-accounting-card{padding:12px}.school-aircraft-expense-row{grid-template-columns:minmax(0,1.1fr) minmax(82px,.9fr)}.school-aircraft-monthly-report table{min-width:580px}}
 
+/* Keep the fuel type and its price together, including in the wide tariff layout. */
+.school-aircraft-fuel-prices .school-aircraft-expense-row{display:flex;justify-content:flex-start;align-items:flex-end;flex-wrap:wrap;gap:8px 12px}
+.school-aircraft-fuel-prices .school-aircraft-expense-row>b{flex:0 0 auto}
+.school-aircraft-fuel-prices .school-aircraft-expense-row>label{flex:0 1 170px;min-width:150px}
+.school-aircraft-fuel-prices .school-aircraft-expense-row>input[data-fuel-name-input]{flex:0 1 180px;width:180px;min-width:140px}
+.school-aircraft-fuel-prices .school-aircraft-expense-row>label input{width:100%}
+
+.registro-route{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto) auto;align-items:end;gap:8px;margin:10px 0}
+.school-form .registro-route>label{min-width:0;margin:0}
+.school-form .registro-route .registro-passenger-field{width:150px;max-width:150px}
+.school-form .registro-route .registro-passenger-field input{box-sizing:border-box;width:7ch;min-width:7ch;max-width:7ch}
+@media(max-width:560px){.registro-route{grid-template-columns:minmax(0,1fr) minmax(0,auto) auto;gap:5px}.school-form .registro-route .registro-passenger-field{width:136px;max-width:136px}}
+
 
 :is(#panel-escuela,#panel-empresa)>.card[data-box-caption]::before{display:block;position:static;inset:auto;width:auto;height:auto;background:none;color:#173556;font-size:10px;margin:0 0 10px;content:attr(data-box-caption)}

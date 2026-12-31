@@ -82,7 +82,9 @@ test('el servidor valida pasajeros por tramo y acepta el nuevo registro de mante
  const flightBase=structuredClone(base);flightBase.school.students.push({id:'student-fake',name:'Estudiante Ficticio',courses:[]});
  const flightAfter=structuredClone(flightBase);flightAfter.school.registry.entries.push(flight);
  assert.equal(access.logbookWriteContext(flightBase,flightAfter,flightBase,{role:'Director'}).entry.routePassengers.length,2);
- for(const routePassengers of [[3],[3,1000],[3,-1],[3,1.5],['3',2]]){
+ const fiveDigitCount=structuredClone(flightAfter);fiveDigitCount.school.registry.entries[0].routePassengers=[3,99999];
+ assert.deepEqual(access.logbookWriteContext(flightBase,fiveDigitCount,flightBase,{role:'Director'}).entry.routePassengers,[3,99999]);
+ for(const routePassengers of [[3],[3,100000],[3,-1],[3,1.5],['3',2]]){
   const invalid=structuredClone(flightAfter);invalid.school.registry.entries[0].routePassengers=routePassengers;
   assert.throws(()=>access.logbookWriteContext(flightBase,invalid,flightBase,{role:'Director'}),/cantidades de pasajeros/);
  }

@@ -29,6 +29,7 @@ const dossiers=require('./account-dossiers');
 const identityReview=require('./identity-review');
 const distinct=require('./identity-distinct');
 const readAccessDashboard=require('./dashboard-snapshot-cache')();
+const maintenanceUsers=require('./maintenance-users');
 const SYNC_VERSION=5;
 async function syncAccount(db,u,account,marker,readRoot){
  if(account?.mergedInto||!u.emailVerified||!u.email)return account||{};
@@ -331,9 +332,8 @@ exports.accountRegistration=onRequest({region:'us-central1',memory:'512MiB',cors
   if(user.disabled||!user.emailVerified||!isDirector&&!actorAccount?.assignedAt){res.status(403).json({error:'Verifica tu cuenta para consultar los mecánicos.'});return;}
   const root=await readRequestAccessRoot(),data=root?.payload?JSON.parse(root.payload):{},policy=policyFor(data,actorAccount);
   if(!visiblePages(policy).some(page=>page.id==='bitacora')||!require('./boxes').permissions(policy,'bitacora','form').view){res.status(403).json({error:'No tienes permiso para consultar el registro de bitácora.'});return;}
-  const accounts=(await db.ref('accountRequests').get()).val()||{},userProfiles=data.school?.userProfiles||{},users=[];let pageToken;
-  do{const page=await getAuth().listUsers(100,pageToken);for(const authUser of page.users){const account=accounts[authUser.uid]||{};if(authUser.disabled||account.mergedInto)continue;const name=String(account.profile?.name||userProfiles[authUser.uid]?.name||authUser.displayName||'').trim();if(name)users.push({id:authUser.uid,name,role:authUser.uid===DIRECTOR?'Director':String(account.role||'Usuario')});}pageToken=page.pageToken;}while(pageToken);
-  users.sort((a,b)=>a.name.localeCompare(b.name,'es',{sensitivity:'base'})||a.id.localeCompare(b.id));res.json({users});return;
+  const accounts=(await db.ref('accountRequests').get()).val()||{},users=await maintenanceUsers.listActiveUsers(getAuth(),accounts,data.school?.userProfiles||{},DIRECTOR);
+  res.json({users});return;
  }
  if(action==='list'||action==='users'||action==='assign'){
   if(!isDirector){res.status(403).json({error:'Solo el Director puede asignar cargos.'});return;}
