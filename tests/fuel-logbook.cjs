@@ -78,7 +78,7 @@ test('el reporte de combustible respeta permiso de estadísticas generales y exc
 
 test('el servidor valida pasajeros por tramo y acepta el nuevo registro de mantenimiento sin piloto',()=>{
  const base={fleet:{HP_1784:{tac_anterior:'100.00'}},pilotos:[{id:'pilot-fake',nombre:'Piloto Ficticio'}],school:{students:[{id:'maintenance-file-fake',name:'Mantenimiento de aviones',courses:[]}],registry:{entries:[],clients:[]}}};
- const flight={id:'flight-route-fake',bookStatus:'flown',aircraft:'HP-1784',date:'2026-12-28',book:'fake-1',pilot:'Piloto Ficticio',pilotId:'pilot-fake',personId:'student-fake',personKind:'student',personName:'Estudiante Ficticio',destinations:['MPCL','MPMG'],routePassengers:[3,null],hours100:100};
+ const flight={id:'flight-route-fake',bookStatus:'flown',fuelGallons100:0,fuelStatus:'no-refuel',aircraft:'HP-1784',date:'2026-12-28',book:'fake-1',pilot:'Piloto Ficticio',pilotId:'pilot-fake',personId:'student-fake',personKind:'student',personName:'Estudiante Ficticio',destinations:['MPCL','MPMG'],routePassengers:[3,null],hours100:100};
  const flightBase=structuredClone(base);flightBase.school.students.push({id:'student-fake',name:'Estudiante Ficticio',courses:[]});
  const flightAfter=structuredClone(flightBase);flightAfter.school.registry.entries.push(flight);
  assert.equal(access.logbookWriteContext(flightBase,flightAfter,flightBase,{role:'Director'}).entry.routePassengers.length,2);

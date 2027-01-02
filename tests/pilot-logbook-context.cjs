@@ -6,7 +6,7 @@ const {catalog}=require('../functions/boxes');
 const {boxView}=require('../functions/box-view');
 const {nativeView}=require('../functions/native-view');
 const {applyChanges}=require('../functions/box-write');
-const {applyPilotRates,aircraftContext,validateFlightHourLimits}=require('../functions/pilot-flight-access');
+const {applyPilotRates,aircraftContext,flightContext,validateFlightHourLimits}=require('../functions/pilot-flight-access');
 const aircraftAccounting=require('../functions/aircraft-accounting');
 
 function policyFor(formOnly=true){
@@ -24,7 +24,7 @@ function managerLogbookPolicy(){
 const account={role:'Piloto',recordKind:'pilot',recordId:'pilot-daniel',recordName:'Daniel Prueba',syncStatus:'matched',uid:'uid-daniel'};
 const otherAccount={...account,recordId:'pilot-otro',recordName:'Otro Piloto',uid:'uid-otro'};
 const managerAccount={role:'Gerente',recordKind:'pilot',recordId:'pilot-daniel',recordName:'Daniel Prueba',uid:'uid-gerente-ficticio'};
-const flight=(id,pilotId,pilot,extra={})=>({id,date:'2026-12-18',aircraft:'HP-1579',book:id,bookStatus:'flown',pilotId,pilot,personName:'Estudiante Ficticio',personId:'student-fake',personKind:'student',operationType:'instruction',hours100:100,rateCents:10000,costCents:10000,charge:true,origin:'MPMG',destinations:['MPCL'],...extra});
+const flight=(id,pilotId,pilot,extra={})=>({id,date:'2026-12-18',aircraft:'HP-1579',book:id,bookStatus:'flown',fuelGallons100:0,fuelStatus:'no-refuel',pilotId,pilot,personName:'Estudiante Ficticio',personId:'student-fake',personKind:'student',operationType:'instruction',hours100:100,rateCents:10000,costCents:10000,charge:true,origin:'MPMG',destinations:['MPCL'],...extra});
 function data(entries=[]){
  return {fleet:{HP_1579:{serial:'SERIAL-FICTICIO',tac_anterior:'1234.56',tac_actual:'1239.56',horas_diarias:'',fecha_diaria:'',horas_acum_50:'10.00',horas_acum_100:'10.00',horas_totales:'10.00',horas_limite:'10.00',ciclos_totales:'20.00',ciclos_limite:'20.00',motor_modelo_der:'',helice1_ciclos:'',helice2_ciclos:'',helice1_limite:'',helice2_limite:'',limite_motor:'',limite_helice:'',fecha_motor:'',fecha_helices:'',fecha_helice1:'',fecha_helice2:'',ultimo_venc_hv:'',ultimo_venc_fecha:'',ultimo_venc_registry_id:'',status:'operativo',maintenanceNote:'No exponer',bitacora_horas:[],bitacora_tac:[],bitacora_vencimientos:[]}},pilotos:[{id:'pilot-daniel',nombre:'Daniel Prueba',email:'ficticio@example.test'},{id:'pilot-otro',nombre:'Otro Piloto',email:'otro@example.test'}],itinerarios:[],school:{version:1,rates:{'HP1579':{cents:25000},ServicioPrivado:{cents:99999}},students:[{id:'student-fake',name:'Estudiante Ficticio',identity:'DOC-SECRETO',courses:[],registryFlights:[]}],intakes:[],registry:{clients:[],entries}}};
 }
@@ -39,6 +39,13 @@ function newFlightRequest(root,accountOverride=account,policy=policyFor(true)){
  return {before,after,id};
 }
 
+test('el rechazo de campos identifica rutas sintéticas sin imprimir sus valores',()=>{
+ const root=data(),request=newFlightRequest(root),entry=request.after.school.registry.entries.at(-1);
+ entry.campoFicticio='NO DEBE MOSTRAR ESTE VALOR';
+ assert.throws(()=>flightContext(request.before,request.after,root,account),error=>/entry\.campoFicticio/.test(error.message)&&!error.message.includes('NO DEBE MOSTRAR ESTE VALOR'));
+ const nested=newFlightRequest(root);nested.after.school.registry.entries.at(-1).aircraftBefore.campoFicticio='VALOR PRIVADO FICTICIO';
+ assert.throws(()=>flightContext(nested.before,nested.after,root,account),error=>/entry\.aircraftBefore\.campoFicticio/.test(error.message)&&!error.message.includes('VALOR PRIVADO FICTICIO'));
+});
 test('la Bitácora recibe TAC y tarifa mínimos sin abrir Aeronaves ni exponer otros datos',()=>{
  const source=data([flight('own','pilot-daniel','Daniel Prueba')]),policy=policyFor(false),view=boxView(source,account,policy,'bitacora'),projected=nativeView(source,account,require('../functions/boxes').normalize(policy),'bitacora');
  assert.equal(view.data.fleet.HP_1579.tac_anterior,'1234.56');assert.equal(view.data.school.rates['HP-1579'].cents,25000);
