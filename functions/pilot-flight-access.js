@@ -220,7 +220,7 @@ function validateDualMeterSet(row,label=''){
   if(row.hv!==undefined&&Math.round(Number(row.hv)*100)!==h)throw Error('Las horas de Hobbs contabilizadas'+label+' no coinciden con el registro de aeronave.');
  }
 }
-function validateFlightHourLimits(before={},after={}){
+function validateFlightHourLimits(before={},after={},options={}){
  const entryFields=['bookStatus','aircraft','hours100','timeOnGround100','aircraftHours100','tacPrevious100','tacCurrent100','tacLeftPrevious100','tacLeftCurrent100','tacLeftHours100','tacRightPrevious100','tacRightCurrent100','tacRightHours100','hobbsPrevious100','hobbsCurrent100','hobbsHours100','hobbsMeasuredHours100','hobbsAccountingSource'];
  const oldEntries=new Map(list(before?.school?.registry?.entries).map(row=>[String(row?.id||''),row]));
  const checkedEntryIds=new Set();
@@ -267,7 +267,14 @@ function validateFlightHourLimits(before={},after={}){
     const signature=historySignature(prior);priorSignatureCounts.set(signature,(priorSignatureCounts.get(signature)||0)+1);
    }
    for(const row of list(newFleet[field])){
-    const identity=historyIdentity(row),identityRows=identity?priorByIdentity.get(String(identity)):null,prior=identityRows?.shift();
+    const identity=historyIdentity(row);
+    // A pilot save is allowed to append or correct only the flight rows tied
+    // to the registry entry being changed. Legacy aircraft history may contain
+    // valid >10 h values and can be reordered or normalized while the pilot
+    // submits a new flight. The write-path guard already requires each new
+    // pilot history row to carry this registryId, so skip unrelated history.
+    if(options.pilotSave&&!checkedEntryIds.has(String(identity||'')))continue;
+    const identityRows=identity?priorByIdentity.get(String(identity)):null,prior=identityRows?.shift();
     const currentSignature=historySignature(row);
     if(prior){
      const priorSignature=historySignature(prior),count=priorSignatureCounts.get(priorSignature)||0;
