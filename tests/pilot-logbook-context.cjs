@@ -42,9 +42,9 @@ function newFlightRequest(root,accountOverride=account,policy=policyFor(true)){
 test('el rechazo de campos identifica rutas sintéticas sin imprimir sus valores',()=>{
  const root=data(),request=newFlightRequest(root),entry=request.after.school.registry.entries.at(-1);
  entry.campoFicticio='NO DEBE MOSTRAR ESTE VALOR';
- assert.throws(()=>flightContext(request.before,request.after,root,account),error=>/entry\\.campoFicticio/.test(error.message)&&!error.message.includes('NO DEBE MOSTRAR ESTE VALOR'));
+ assert.throws(()=>flightContext(request.before,request.after,root,account),error=>/entry\.campoFicticio/.test(error.message)&&!error.message.includes('NO DEBE MOSTRAR ESTE VALOR'));
  const nested=newFlightRequest(root);nested.after.school.registry.entries.at(-1).aircraftBefore.campoFicticio='VALOR PRIVADO FICTICIO';
- assert.throws(()=>flightContext(nested.before,nested.after,root,account),error=>/entry\\.aircraftBefore\\.campoFicticio/.test(error.message)&&!error.message.includes('VALOR PRIVADO FICTICIO'));
+ assert.throws(()=>flightContext(nested.before,nested.after,root,account),error=>/entry\.aircraftBefore\.campoFicticio/.test(error.message)&&!error.message.includes('VALOR PRIVADO FICTICIO'));
 });
 test('la Bitácora recibe TAC y tarifa mínimos sin abrir Aeronaves ni exponer otros datos',()=>{
  const source=data([flight('own','pilot-daniel','Daniel Prueba')]),policy=policyFor(false),view=boxView(source,account,policy,'bitacora'),projected=nativeView(source,account,require('../functions/boxes').normalize(policy),'bitacora');
