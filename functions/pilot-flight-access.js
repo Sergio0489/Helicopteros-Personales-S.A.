@@ -234,7 +234,13 @@ function validateFlightHourLimits(before={},after={}){
  const fleetKeys=new Set([...Object.keys(before?.fleet||{}),...Object.keys(after?.fleet||{})]);
  for(const fleetKeyName of fleetKeys){const oldFleet=before?.fleet?.[fleetKeyName]||{},newFleet=after?.fleet?.[fleetKeyName]||{};for(const field of ['bitacora_tac','bitacora_horas']){
   const oldRows=list(oldFleet[field]),oldById=new Map(oldRows.filter(row=>row?.id||row?.registryId||row?.tac_id).map(row=>[String(row.id||row.registryId||row.tac_id),row]));
-  for(const row of list(newFleet[field])){const id=String(row?.id||row?.registryId||row?.tac_id||''),old=oldById.get(id),isNew=!old;oldById.delete(id);if(!isNew&&JSON.stringify(old)===JSON.stringify(row))continue;
+  for(const [rowIndex,row] of list(newFleet[field]).entries()){
+   const id=String(row?.id||row?.registryId||row?.tac_id||''),old=id?oldById.get(id):oldRows[rowIndex],isNew=id?!old:rowIndex>=oldRows.length;
+   if(id)oldById.delete(id);
+   // Older aircraft histories may not have an id. Match those unchanged rows
+   // by their stable position so a new flight does not re-validate a legacy
+   // 900-hour reading as if it had just been entered.
+   if(!isNew&&JSON.stringify(old)===JSON.stringify(row))continue;
    if(row?.hv!==undefined)decimalHourHundredths(row.hv,'Las horas registradas');
    if(field==='bitacora_horas')continue;
    const dual=[['TAC izquierdo',row.tacLeftPrevious100,row.tacLeftCurrent100,row.tacLeftHours100],['TAC derecho',row.tacRightPrevious100,row.tacRightCurrent100,row.tacRightHours100],['Hobbs',row.hobbsPrevious100,row.hobbsCurrent100,row.hobbsHours100]];
