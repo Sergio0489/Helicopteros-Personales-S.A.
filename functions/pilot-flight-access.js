@@ -223,31 +223,67 @@ function validateDualMeterSet(row,label=''){
 function validateFlightHourLimits(before={},after={}){
  const entryFields=['bookStatus','aircraft','hours100','timeOnGround100','aircraftHours100','tacPrevious100','tacCurrent100','tacLeftPrevious100','tacLeftCurrent100','tacLeftHours100','tacRightPrevious100','tacRightCurrent100','tacRightHours100','hobbsPrevious100','hobbsCurrent100','hobbsHours100','hobbsMeasuredHours100','hobbsAccountingSource'];
  const oldEntries=new Map(list(before?.school?.registry?.entries).map(row=>[String(row?.id||''),row]));
+ const checkedEntryIds=new Set();
  for(const entry of list(after?.school?.registry?.entries)){
-  const old=oldEntries.get(String(entry?.id||'')),isNew=!old,changed=isNew||entryFields.some(field=>JSON.stringify(old?.[field])!==JSON.stringify(entry?.[field]));if(!changed)continue;oldEntries.delete(String(entry?.id||''));if(entry?.bookStatus!=='flown')continue;
+  const entryId=String(entry?.id||''),old=oldEntries.get(entryId),isNew=!old,changed=isNew||entryFields.some(field=>JSON.stringify(old?.[field])!==JSON.stringify(entry?.[field]));
+  if(!changed)continue;
+  oldEntries.delete(entryId);
+  if(entry?.bookStatus!=='flown')continue;
+  if(entryId)checkedEntryIds.add(entryId);
   if(isNew||JSON.stringify(old?.hours100)!==JSON.stringify(entry.hours100))flightHundredths(entry.hours100,'El tiempo de vuelo');
   if(isNew||JSON.stringify(old?.timeOnGround100)!==JSON.stringify(entry.timeOnGround100))flightHundredths(entry.timeOnGround100??0,'El tiempo en tierra');
   if(isNew||JSON.stringify(old?.aircraftHours100)!==JSON.stringify(entry.aircraftHours100))flightHundredths(entry.aircraftHours100??0,'Las horas para la aeronave');
   validateDualMeterSet(entry);
   if(entry.tacPrevious100!==undefined||entry.tacCurrent100!==undefined){const p=Number(entry.tacPrevious100),c=Number(entry.tacCurrent100);if(!Number.isFinite(p)||!Number.isFinite(c)||c<p||Math.round((c-p))>MAX_RECORDED_HOURS100)throw Error('La diferencia del TAC no puede superar 10.0 horas. Revisa los números ingresados.');}
  }
- const fleetKeys=new Set([...Object.keys(before?.fleet||{}),...Object.keys(after?.fleet||{})]);
- for(const fleetKeyName of fleetKeys){const oldFleet=before?.fleet?.[fleetKeyName]||{},newFleet=after?.fleet?.[fleetKeyName]||{};for(const field of ['bitacora_tac','bitacora_horas']){
-  const oldRows=list(oldFleet[field]),oldById=new Map(oldRows.filter(row=>row?.id||row?.registryId||row?.tac_id).map(row=>[String(row.id||row.registryId||row.tac_id),row]));
-  for(const [rowIndex,row] of list(newFleet[field]).entries()){
-   const id=String(row?.id||row?.registryId||row?.tac_id||''),old=id?oldById.get(id):oldRows[rowIndex],isNew=id?!old:rowIndex>=oldRows.length;
-   if(id)oldById.delete(id);
-   // Older aircraft histories may not have an id. Match those unchanged rows
-   // by their stable position so a new flight does not re-validate a legacy
-   // 900-hour reading as if it had just been entered.
-   if(!isNew&&JSON.stringify(old)===JSON.stringify(row))continue;
-   if(row?.hv!==undefined)decimalHourHundredths(row.hv,'Las horas registradas');
-   if(field==='bitacora_horas')continue;
-   const dual=[['TAC izquierdo',row.tacLeftPrevious100,row.tacLeftCurrent100,row.tacLeftHours100],['TAC derecho',row.tacRightPrevious100,row.tacRightCurrent100,row.tacRightHours100],['Hobbs',row.hobbsPrevious100,row.hobbsCurrent100,row.hobbsHours100]];
-   if(dual.some(([,p,c,h])=>p!==undefined||c!==undefined||h!==undefined))validateDualMeterSet(row,' vinculada');
-   else if(row.anterior!==undefined||row.actual!==undefined){const previous=Number(row.anterior),current=Number(row.actual);if(!Number.isFinite(previous)||!Number.isFinite(current)||current<previous||Math.round((current-previous)*100)>MAX_RECORDED_HOURS100)throw Error('La diferencia del TAC no puede superar 10.0 horas. Revisa los números ingresados.');}
+ const historyHourFields=['hv','anterior','actual','tacLeftPrevious100','tacLeftCurrent100','tacLeftHours100','tacRightPrevious100','tacRightCurrent100','tacRightHours100','hobbsPrevious100','hobbsCurrent100','hobbsHours100'];
+ const historyIdentity=row=>String(row?.registryId||row?.id||row?.tac_id||'').replace(/^registro-/,'');
+ const normalizeHistoryValue=value=>{
+  if(value===undefined)return ['undefined'];
+  if(value===null)return ['null'];
+  if(typeof value==='number')return Number.isFinite(value)?['number',value]:['number',String(value)];
+  if(typeof value==='string'){
+   const trimmed=value.trim();if(trimmed==='')return ['string',''];
+   const number=Number(trimmed);return Number.isFinite(number)?['number',number]:['string',trimmed];
   }
- }}
+  return [typeof value,String(value)];
+ };
+ const historySignature=row=>JSON.stringify(historyHourFields.map(field=>normalizeHistoryValue(row?.[field])));
+ const validateHistoryRow=(field,row)=>{
+  if(row?.hv!==undefined)decimalHourHundredths(row.hv,'Las horas registradas');
+  if(field==='bitacora_horas')return;
+  const dual=[['TAC izquierdo',row.tacLeftPrevious100,row.tacLeftCurrent100,row.tacLeftHours100],['TAC derecho',row.tacRightPrevious100,row.tacRightCurrent100,row.tacRightHours100],['Hobbs',row.hobbsPrevious100,row.hobbsCurrent100,row.hobbsHours100]];
+  if(dual.some(([,p,c,h])=>p!==undefined||c!==undefined||h!==undefined))validateDualMeterSet(row,' vinculada');
+  else if(row.anterior!==undefined||row.actual!==undefined){const previous=Number(row.anterior),current=Number(row.actual);if(!Number.isFinite(previous)||!Number.isFinite(current)||current<previous||Math.round((current-previous)*100)>MAX_RECORDED_HOURS100)throw Error('La diferencia del TAC no puede superar 10.0 horas. Revisa los números ingresados.');}
+ };
+ const fleetKeys=new Set([...Object.keys(before?.fleet||{}),...Object.keys(after?.fleet||{})]);
+ for(const fleetKeyName of fleetKeys){
+  const oldFleet=before?.fleet?.[fleetKeyName]||{},newFleet=after?.fleet?.[fleetKeyName]||{};
+  for(const field of ['bitacora_tac','bitacora_horas']){
+   const priorByIdentity=new Map(),priorSignatureCounts=new Map();
+   for(const prior of list(oldFleet[field])){
+    const identity=historyIdentity(prior);
+    if(identity){const key=String(identity),rows=priorByIdentity.get(key)||[];rows.push(prior);priorByIdentity.set(key,rows);}
+    const signature=historySignature(prior);priorSignatureCounts.set(signature,(priorSignatureCounts.get(signature)||0)+1);
+   }
+   for(const row of list(newFleet[field])){
+    const identity=historyIdentity(row),identityRows=identity?priorByIdentity.get(String(identity)):null,prior=identityRows?.shift();
+    const currentSignature=historySignature(row);
+    if(prior){
+     const priorSignature=historySignature(prior),count=priorSignatureCounts.get(priorSignature)||0;
+     if(count>1)priorSignatureCounts.set(priorSignature,count-1);else priorSignatureCounts.delete(priorSignature);
+     if(priorSignature===currentSignature&&!checkedEntryIds.has(String(identity)))continue;
+     validateHistoryRow(field,row);continue;
+    }
+    // Legacy history can be reordered or normalized during a save. Compare its
+    // measured values as a multiset rather than assuming that row positions stay
+    // fixed. Any genuinely new or edited row still passes through the 10-hour cap.
+    const matchingCount=priorSignatureCounts.get(currentSignature)||0;
+    if(matchingCount>0){if(matchingCount>1)priorSignatureCounts.set(currentSignature,matchingCount-1);else priorSignatureCounts.delete(currentSignature);if(!checkedEntryIds.has(String(identity||'')))continue;}
+    validateHistoryRow(field,row);
+   }
+  }
+ }
 }
 
 function linkedFlights(data,registryId){
