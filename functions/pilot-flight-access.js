@@ -61,6 +61,14 @@ const flightAircraftFields=new Set('tac_anterior tac_izq_anterior tac_der_anteri
 const linkedFlightFields=new Set('id registryId observation operationType serviceType book pilot pilotId origin destinations fee date aircraft equipmentKind hours100 timeOnGround100 rateCents costCents instructor note createdAt'.split(' '));
 const entryFields=new Set('id observation operationType serviceType aircraftBefore aircraftPreviousTacId aircraft equipmentKind book bookStatus noLogbook timeOnGround100 fuelGallons100 fuelStatus fuelTypeId fuelPriceCents fuelGallonsPerHour100 fuelHourlyCostCents date pilot pilotId copilot copilotId personId personKind personName courseId mechanicId mechanicName maintenanceType maintenanceOther maintenanceFuelDate maintenanceFuelCostCents origin destinations routePassengers cancellationReason createdAt modifications tacPrevious100 tacCurrent100 aircraftHours100 tacLeftPrevious100 tacLeftCurrent100 tacLeftHours100 tacRightPrevious100 tacRightCurrent100 tacRightHours100 hobbsPrevious100 hobbsCurrent100 hobbsHours100 hobbsMeasuredHours100 hobbsAccountingSource hours100 rateCents costCents charge paxOut paxBack'.split(' '));
 const aircraftBeforeFields=new Set('tac_anterior tac_izq_anterior tac_der_anterior hobbs_anterior tac_izq_actual tac_der_actual hobbs_actual horas_diarias fecha_diaria horas_acum_50 horas_acum_100 ciclos_totales ciclos_limite helice1_ciclos helice2_ciclos fecha_motor fecha_helices fecha_helice1 fecha_helice2 ultimo_venc_hv ultimo_venc_fecha ultimo_venc_registry_id'.split(' '));
+function assertSupportedFlightEntry(entry){
+ const paths=[];
+ for(const key of Object.keys(entry||{}))if(!entryFields.has(key))paths.push('entry.'+key);
+ if(entry?.aircraftBefore&&typeof entry.aircraftBefore==='object')for(const key of Object.keys(entry.aircraftBefore))if(!aircraftBeforeFields.has(key))paths.push('entry.aircraftBefore.'+key);
+ if(Array.isArray(entry?.modifications)&&entry.modifications.length)paths.push('entry.modifications');
+ if(paths.length)throw Error('La bitácora contiene campos no compatibles con el registro: '+paths.slice(0,8).join(', ')+'.');
+}
+
 const fleetKey=value=>String(value||'').replace(/[^a-z0-9]/gi,'').toUpperCase();
 const FUEL_REQUIRED_FROM='2027-01-01';
 function panamaToday(now=Date.now()){return new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Panama'}).format(new Date(now));}
@@ -89,7 +97,7 @@ function flightContext(before,after,data,account){
  for(const old of oldRows){const now=nextRows.find(entry=>String(entry?.id||'')===String(old?.id||''));if(!now||JSON.stringify(old)!==JSON.stringify(now))throw Error('Guarda la bitácora nueva por separado de otras correcciones.');}
  if(added.length!==1)throw Error('Guarda una sola bitácora por operación.');
  const entry=added[0];if(list(data?.school?.registry?.entries).some(old=>String(old?.id||'')===String(entry.id)))throw Error('La bitácora ya existe. Actualiza la página antes de volver a guardar.');
- if(Object.keys(entry).some(key=>!entryFields.has(key))||entry.aircraftBefore&&Object.keys(entry.aircraftBefore).some(key=>!aircraftBeforeFields.has(key))||Array.isArray(entry.modifications)&&entry.modifications.length)throw Error('La bitácora contiene campos que no forman parte del registro de vuelo.');
+ assertSupportedFlightEntry(entry);
  validateFuelEntry(entry);
  if(entry.bookStatus==='flown')validateRoutePassengers(entry);
  if(entry.bookStatus!=='maintenance-entry'&&!ownsNewEntry(entry,data,account))throw Error('Como piloto, solo puedes registrar bitácoras a tu nombre.');
@@ -108,7 +116,7 @@ function logbookWriteContext(before,after,data,account){
  for(const old of oldRows){const now=nextRows.find(entry=>String(entry?.id||'')===String(old?.id||''));if(!now||JSON.stringify(old)!==JSON.stringify(now))throw Error('Guarda la bitácora nueva por separado de otras correcciones.');}
  if(added.length!==1)throw Error('Guarda una sola bitácora por operación.');
  const entry=added[0];if(list(data?.school?.registry?.entries).some(old=>String(old?.id||'')===String(entry.id)))throw Error('La bitácora ya existe. Actualiza la página antes de volver a guardar.');
- if(Object.keys(entry).some(key=>!entryFields.has(key))||entry.aircraftBefore&&Object.keys(entry.aircraftBefore).some(key=>!aircraftBeforeFields.has(key))||Array.isArray(entry.modifications)&&entry.modifications.length)throw Error('La bitácora contiene campos que no forman parte del registro de vuelo.');
+ assertSupportedFlightEntry(entry);
  validateFuelEntry(entry);
  if(entry.bookStatus==='flown')validateRoutePassengers(entry);
  if(entry.bookStatus==='flown'){
