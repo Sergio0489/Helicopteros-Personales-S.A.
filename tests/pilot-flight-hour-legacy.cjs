@@ -66,3 +66,11 @@ test('una edición de una fila histórica sin ID sigue validándose', () => {
   after.fleet.HP_1815.bitacora_horas[0].hv = '901.41';
   assert.throws(() => validateFlightHourLimits(before, after), /10\.0 horas/i);
 });
+
+test('un vuelo de 1.00 h no se bloquea si la sincronización mueve la fila histórica sin ID', () => {
+  const before = baseWithLegacyHistory();
+  const after = appendOneHourFlight(before);
+  after.fleet.HP_1815.bitacora_tac.reverse();
+  after.fleet.HP_1815.bitacora_horas.reverse();
+  assert.doesNotThrow(() => validateFlightHourLimits(before, after));
+});
